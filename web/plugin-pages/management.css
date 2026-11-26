@@ -3,7 +3,7 @@
   overflow: hidden;
   border: 1px solid var(--line);
   border-radius: 13px;
-  background: #fff;
+  background: var(--mas-surface);
 }
 .management-heading {
   display: flex;
@@ -41,10 +41,10 @@
 .management-action-primary {
   padding: 0 11px;
   border-radius: 7px;
-  color: #fff;
+  color: var(--mas-on-primary);
   background: var(--el-color-primary);
 }
-.management-action-primary:hover { color: #fff; background: var(--el-color-primary-dark-2); text-decoration: none; }
+.management-action-primary:hover { color: var(--mas-on-primary); background: var(--el-color-primary-dark-2); text-decoration: none; }
 .management-status { flex: none; }
 .management-log {
   max-height: 65vh;
@@ -53,8 +53,8 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  background: #111b30;
-  color: #e3eafd;
+  background: var(--mas-console);
+  color: var(--mas-console-text);
   font-size: 12px;
   line-height: 1.65;
 }
@@ -65,8 +65,8 @@
   height: 40px;
   flex: none;
   border-radius: 9px;
-  background: #edf0ff;
-  color: #4d58be;
+  background: var(--mas-selected);
+  color: var(--mas-primary);
   font-size: 20px;
 }
 @media (max-width: 560px) {

@@ -94,10 +94,10 @@ const run = computed(() => runs.value[0])
 .history-run-times div { display: grid; gap: 7px; }
 .history-run-times dt { color: var(--muted); }
 .history-run-times dd { margin: 0; overflow-wrap: anywhere; }
-.history-run-failure dd { color: #b4323b; }
+.history-run-failure dd { color: var(--mas-danger); }
 .history-timeline { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 .history-timeline th, .history-timeline td { padding: 9px 8px; vertical-align: top; border-top: 1px solid var(--line); }
-.history-timeline thead th { font-weight: 600; color: var(--muted); background: #f5f7fc; white-space: nowrap; }
+.history-timeline thead th { font-weight: 600; color: var(--muted); background: var(--mas-subtle); white-space: nowrap; }
 .history-timeline th:first-child { padding-inline-start: 18px; }
 .history-timeline td:last-child, .history-timeline th:last-child { padding-inline-end: 14px; color: var(--muted); }
 .history-stage { min-width: 5em; line-height: 1.5; }

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
 import type { AuthStatus, Page } from './api'
+import ThemeIcon from './ThemeIcon.vue'
 import WidgetSection from './WidgetSection.vue'
 import { pageIcon } from './icons'
 import { internalHref, internalUrl, pageHref } from './navigation'
 import { pluginViews } from './plugin-views'
+import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, type AppearanceSnapshot, type ThemePreview } from './theme'
 
 const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
 const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
@@ -78,6 +80,27 @@ const refreshing = ref(false)
 const refreshVersion = ref(0)
 const connected = ref(false)
 const serviceAvailable = ref(false)
+const appearance = shallowRef<AppearanceSnapshot>()
+const themePreview = ref<ThemePreview>()
+const systemColor = window.matchMedia('(prefers-color-scheme: dark)')
+const systemDark = ref(systemColor.matches)
+const appearanceScreen = computed(() => {
+  if (needsLogin.value) return false
+  return location.value.pathname === '/settings/appearance' ||
+    (location.value.pathname === '/plugins' && selectedPlugin.value?.replace(/^@auto-masc\//, '') === 'appearance')
+})
+const theme = computed(() => resolveTheme(appearance.value, appearanceScreen.value ? themePreview.value : undefined, systemDark.value))
+const themeIconLink = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
+const defaultFavicon = themeIconLink?.getAttribute('href') ?? '/masc-avatar.jpg'
+const defaultFaviconType = themeIconLink?.getAttribute('type')
+const headerThemeIcons = computed(() => {
+  const selectedPage = currentPage.value
+  if (!selectedPage) return {}
+  const navPage = navigationPages.value.find(page => page.id === activeNav.value)
+  const key = iconKey(selectedPage)
+  const navKey = iconKey(navPage ?? selectedPage)
+  return { page: asset(`page.${key}`) ?? asset(`page.${navKey}`), nav: asset(`nav.${navKey}`) }
+})
 const connectionText = computed(() => {
   if (connected.value) return '实时连接'
   if (serviceAvailable.value) return '服务已连接'
@@ -89,6 +112,42 @@ let socket: WebSocket | undefined
 let reconnectTimer: number | undefined
 let refreshTimer: number | undefined
 let reconnectDelay = 1000
+let appearanceWriteVersion = 0
+
+function iconKey(page: Page) {
+  return page.themeIcon ?? (page.id === 'queues' ? 'scheduler' : page.id)
+}
+
+function asset(key: string) {
+  return themeAsset(theme.value.assets, key)
+}
+
+function restoreFavicon() {
+  if (!themeIconLink) return
+  themeIconLink.setAttribute('href', defaultFavicon)
+  if (defaultFaviconType) themeIconLink.setAttribute('type', defaultFaviconType)
+  else themeIconLink.removeAttribute('type')
+}
+
+function updateAppearance(snapshot?: AppearanceSnapshot) {
+  const selected = themePreview.value?.themeId
+  if (!snapshot || (selected && selected !== 'default' && !snapshot.themes.some(theme => theme.id === selected))) themePreview.value = undefined
+  const previous = appearance.value
+  if (snapshot && previous?.revision === snapshot.revision && previous.preference.themeId === snapshot.preference.themeId &&
+      previous.preference.mode === snapshot.preference.mode) return
+  appearance.value = snapshot
+}
+
+function previewTheme(preview?: ThemePreview) {
+  if (appearanceScreen.value && appearance.value) themePreview.value = preview
+}
+
+function saveTheme(snapshot: AppearanceSnapshot) {
+  if (!appearanceScreen.value) return
+  appearanceWriteVersion++
+  updateAppearance(snapshot)
+  themePreview.value = undefined
+}
 
 function savedRailState() {
   try {
@@ -155,6 +214,10 @@ function changeTableLayout(event: MediaQueryListEvent) {
   compactTables.value = event.matches
 }
 
+function changeSystemColor(event: MediaQueryListEvent) {
+  systemDark.value = event.matches
+}
+
 function changeLocation() {
   const updated = new URL(window.location.href)
   if (location.value.href === updated.href) return
@@ -204,6 +267,7 @@ async function loadPages(navigation = false) {
   pageRequest?.abort()
   const controller = new AbortController()
   pageRequest = controller
+  const appearanceVersion = appearanceWriteVersion
   refreshing.value = true
   if (navigation) {
     navigating.value = true
@@ -211,9 +275,10 @@ async function loadPages(navigation = false) {
     parentRoute.value = undefined
   }
   try {
-    const loaded = await getPages(controller.signal)
+    const { pages: loaded, appearance: snapshot } = await getPages(controller.signal)
     if (controller.signal.aborted) return
     pages.value = loaded
+    if (appearanceVersion === appearanceWriteVersion) updateAppearance(isAppearanceSnapshot(snapshot) ? snapshot : undefined)
     shellError.value = ''
     serviceAvailable.value = true
     const requested = location.value
@@ -330,6 +395,7 @@ function lockConsole() {
   }
   stopEvents()
   pageRequest?.abort()
+  updateAppearance()
   pages.value = []
   currentPage.value = undefined
   parentRoute.value = undefined
@@ -414,6 +480,7 @@ async function handleSignOut() {
 
 onMounted(() => {
   tableLayout.addEventListener('change', changeTableLayout)
+  systemColor.addEventListener('change', changeSystemColor)
   window.addEventListener('hashchange', changeLocation)
   window.addEventListener('popstate', changeLocation)
   window.addEventListener('keydown', closeMenu)
@@ -423,13 +490,36 @@ onMounted(() => {
 
 onUnmounted(() => {
   tableLayout.removeEventListener('change', changeTableLayout)
+  systemColor.removeEventListener('change', changeSystemColor)
   window.removeEventListener('hashchange', changeLocation)
   window.removeEventListener('popstate', changeLocation)
   window.removeEventListener('keydown', closeMenu)
   window.removeEventListener('cordis-auth-required', requireLogin)
   pageRequest?.abort()
   stopEvents()
+  applyTheme(resolveTheme(undefined, undefined, false))
+  restoreFavicon()
 })
+
+watch(() => location.value.href, () => { themePreview.value = undefined }, { flush: 'sync' })
+watch(theme, applyTheme, { immediate: true, flush: 'sync' })
+watch(() => asset('brand.favicon'), (source, _, onCleanup) => {
+  if (!source || !themeIconLink) {
+    restoreFavicon()
+    return
+  }
+  const image = new Image()
+  image.onload = () => {
+    themeIconLink.removeAttribute('type')
+    themeIconLink.href = source
+  }
+  image.onerror = restoreFavicon
+  onCleanup(() => {
+    image.onload = null
+    image.onerror = null
+  })
+  image.src = source
+}, { immediate: true, flush: 'sync' })
 
 watch([currentPage, needsLogin], ([page, locked]) => {
   document.title = locked ? '登录控制台 · AUTO-MASC' : page ? `${page.title} · AUTO-MASC` : 'AUTO-MASC · 自动化控制台'
@@ -475,7 +565,9 @@ watch([currentPage, needsLogin], ([page, locked]) => {
     <aside id="main-navigation" class="side-rail" :class="{ 'side-rail-open': mobileNav }">
       <div class="side-rail-header">
         <a class="brand" :href="homePage ? pageHref(homePage) : '/'" aria-label="AUTO-MASC 首页" title="AUTO-MASC 首页">
-          <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
+          <ThemeIcon class="brand-icon" :src="asset('brand.avatar')">
+            <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
+          </ThemeIcon>
           <div class="brand-label"><strong>MASC</strong><span>AUTO-MASC</span></div>
         </a>
         <button class="mobile-close" type="button" aria-label="关闭导航" @click="mobileNav = false"><Close /></button>
@@ -491,7 +583,9 @@ watch([currentPage, needsLogin], ([page, locked]) => {
             :aria-current="page.id === currentPage?.id ? 'page' : page.id === activeNav ? 'location' : undefined"
             @click="mobileNav = false"
           >
-            <component :is="pageIcon(page.id, page.icon)" class="nav-icon" aria-hidden="true" />
+            <ThemeIcon class="nav-icon theme-icon" :src="asset(`nav.${iconKey(page)}`)">
+              <component :is="pageIcon(page.id, page.icon)" class="nav-icon" aria-hidden="true" />
+            </ThemeIcon>
             <span class="nav-link-label">{{ page.title }}</span>
             <ArrowRight v-if="page.id === activeNav" class="nav-arrow" aria-hidden="true" />
           </a>
@@ -545,12 +639,16 @@ watch([currentPage, needsLogin], ([page, locked]) => {
             <div class="hero-graphic" aria-hidden="true">
               <div class="orbit orbit-outer" /><div class="orbit orbit-middle" /><div class="orbit orbit-inner" />
               <i class="orbit-dot orbit-dot-top" /><i class="orbit-dot orbit-dot-right" /><i class="orbit-dot orbit-dot-bottom" />
-              <div class="orbit-core"><Connection /></div>
+              <div class="orbit-core"><ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav"><Connection /></ThemeIcon></div>
             </div>
           </section>
           <header v-else class="page-intro">
             <div class="page-intro-copy">
-              <span class="page-icon"><component :is="pageIcon(activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" /></span>
+              <span class="page-icon">
+                <ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav">
+                  <component :is="pageIcon(activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" />
+                </ThemeIcon>
+              </span>
               <div><h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1><p v-if="currentPage.description">{{ currentPage.description }}</p></div>
             </div>
             <div v-if="pageLinks.length" class="page-links">
@@ -573,7 +671,9 @@ watch([currentPage, needsLogin], ([page, locked]) => {
               <template v-for="(widget, index) in currentPage.components" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
                 <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion" :local-controls="localPluginControls.length > 0"
                   :selected-plugin="selectedPlugin" :compact-tables="compactTables"
-                  @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth" />
+                  :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
+                  @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth"
+                  @theme-preview="previewTheme" @theme-saved="saveTheme" />
                 <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" tabindex="-1">
                   <summary>本地插件管理</summary>
                   <div class="widget-list plugin-local-forms">
@@ -582,7 +682,9 @@ watch([currentPage, needsLogin], ([page, locked]) => {
                   </div>
                 </details>
                 <WidgetSection v-else-if="!localPluginControls.includes(widget)"
-                  :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+                  :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables"
+                  :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
+                  @changed="refreshSoon" @navigate="navigate" @theme-preview="previewTheme" @theme-saved="saveTheme" />
               </template>
             </template>
           </div>

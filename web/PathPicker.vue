@@ -250,7 +250,7 @@ onBeforeUnmount(closeDialog)
 .picker-toolbar :is(code, .hint) { overflow-wrap: anywhere; }
 .host-list { max-height: min(44vh, 344px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .host-list:empty { display: none; }
-.host-entry { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 39px; padding: 8px 12px; border: 0; background: white; text-align: left; color: inherit; cursor: pointer; }
+.host-entry { display: flex; width: 100%; align-items: center; gap: 10px; min-height: 39px; padding: 8px 12px; border: 0; background: var(--mas-surface); text-align: left; color: inherit; cursor: pointer; }
 .host-entry + .host-entry { border-top: 1px solid var(--line); }
 .host-entry:hover:not(:disabled), .host-entry:focus-visible, .host-entry[aria-pressed='true'] { background: var(--el-color-primary-light-9); }
 .host-entry .el-icon { color: var(--el-color-primary); }
@@ -262,7 +262,7 @@ onBeforeUnmount(closeDialog)
 .picker-actions .el-button + .el-button, .create-directory .el-button + .el-button { margin-left: 0; }
 .note { margin: 8px 0; color: var(--muted); line-height: 1.6; }
 .host-list .note { margin: 10px 12px; }
-.selected-path { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; padding: 12px; margin-top: 14px; background: #f5f7fc; border-radius: 8px; }
+.selected-path { display: flex; flex-wrap: wrap; gap: 12px; justify-content: space-between; align-items: center; padding: 12px; margin-top: 14px; background: var(--mas-subtle); border-radius: 8px; }
 .selected-path div { flex: 1 1 220px; min-width: 0; }
 .selected-path span { display: block; margin-bottom: 4px; color: var(--muted); }
 .selected-path code { overflow-wrap: anywhere; }

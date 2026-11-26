@@ -22,6 +22,8 @@ export const builtinSources: Record<string, string> = {
   'maafw-projects': './builtin-plugins/maafw-projects.ts',
   devices: './builtin-plugins/devices.ts',
   settings: './builtin-plugins/settings.ts',
+  appearance: './builtin-plugins/appearance.ts',
+  'theme-suzuran': './builtin-plugins/theme-suzuran.ts',
   notifications: './builtin-plugins/notifications.ts',
   mcp: './builtin-plugins/mcp.ts',
   home: './builtin-plugins/home.ts',

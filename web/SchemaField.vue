@@ -450,11 +450,11 @@ function updateDate(value: string) {
 .s-label { display: flex; align-items: start; justify-content: space-between; gap: 12px; overflow-wrap: anywhere; }
 .s-label p { color: var(--schema-muted); margin: 4px 0 0; font-size: .88rem; }
 .s-label a { color: var(--schema-accent); font-size: .82rem; }
-.s-required,.s-error { color: #a33a4a; }
-.s-badge { border-radius: 4px; background: #eff0ff; color: #4b49a5; margin-inline-start: 8px; padding: 2px 6px; font-size: .75rem; }
-.s-badge[data-tone='warning'] { background: #fdf0d9; color: #815910; }
+.s-required,.s-error { color: var(--mas-danger); }
+.s-badge { border-radius: 4px; background: var(--mas-hover); color: var(--mas-primary); margin-inline-start: 8px; padding: 2px 6px; font-size: .75rem; }
+.s-badge[data-tone='warning'] { background: var(--mas-warning-bg); color: var(--mas-warning); }
 .s-control { display: grid; gap: 8px; min-width: 0; align-items: start; }
-.s-control > input:not([type='radio']):not([type='checkbox']),.s-control > textarea,.s-control > select,.s-add > input,.s-add > select,.s-input-with-action > input { width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid var(--schema-border); border-radius: 7px; background: white; color: inherit; font: inherit; }
+.s-control > input:not([type='radio']):not([type='checkbox']),.s-control > textarea,.s-control > select,.s-add > input,.s-add > select,.s-input-with-action > input { width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid var(--schema-border); border-radius: 7px; background: var(--mas-surface); color: inherit; font: inherit; }
 .s-control > input[type='color'],.s-control > input[type='date'],.s-control > input[type='time'],.s-control > input[type='datetime-local'] { width: auto; justify-self: start; }
 .s-input-with-action { display: flex; align-items: center; gap: 6px; }
 .s-input-with-action a { text-decoration: none; }
@@ -464,22 +464,22 @@ function updateDate(value: string) {
 .masc-schema > .s-node > .s-control > .s-object { border: none; padding: 0; }
 .s-stack,.s-intersect { display: grid; gap: 10px; }
 .s-intersect > :deep(.s-node) { border-block-end: 1px solid var(--schema-border); padding-block-end: 9px; }
-.s-repeat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px; border-radius: 8px; background: #f7f8fb; }
+.s-repeat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px; border-radius: 8px; background: var(--mas-subtle); }
 .s-operations,.s-add,.s-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .s-add > input,.s-add > select { flex: 1 1 10rem; width: auto; min-width: 0; }
 .s-table-scroll { max-width: 100%; overflow-x: auto; }
 .s-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
 .s-table th,.s-table td { padding: 8px; border-block-end: 1px solid var(--schema-border); text-align: start; vertical-align: top; }
-.s-table thead th { background: #f6f8fc; }
+.s-table thead th { background: var(--mas-subtle); }
 .s-table td { min-width: 8rem; }
 .s-tuple { display: flex; flex-wrap: wrap; gap: 10px; }
 .s-tuple > .s-node { flex: 1 1 8rem; }
-.s-button { color: var(--schema-accent); border: 1px solid var(--schema-border); background: white; padding: 5px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-.s-button:disabled { color: #81899c; cursor: default; opacity: .65; }
+.s-button { color: var(--schema-accent); border: 1px solid var(--schema-border); background: var(--mas-surface); padding: 5px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
+.s-button:disabled { color: var(--mas-muted); cursor: default; opacity: .65; }
 .s-range input { flex: 0 1 22rem; min-width: 0; accent-color: var(--schema-accent); }
 .s-radio { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
 .s-radio input { accent-color: var(--schema-accent); }
 .s-hint,.s-error { color: var(--schema-muted); font-size: .81rem; overflow-wrap: anywhere; }
-.s-error { color: #a33a4a; }
+.s-error { color: var(--mas-danger); }
 @media (max-width: 600px) { .s-repeat { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -72,9 +72,9 @@ const scriptHref = (id: string) => `/scripts/${encodeURIComponent(id)}`
   gap: 13px;
   padding: 13px;
   border-top: 1px solid var(--line);
-  background: #f7f8fc;
+  background: var(--mas-subtle);
 }
-.script-card { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
+.script-card { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--mas-surface); }
 .script-card-header { display: flex; align-items: flex-start; gap: 11px; padding: 15px 15px 11px; }
 .script-card-name { overflow-wrap: anywhere; }
 .script-card-name h3 { margin: 0 0 4px; font-size: 15px; }

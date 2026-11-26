@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "id": "suzuran",
+  "label": "铃兰",
+  "palettes": {
+    "light": {
+      "primary": "#386650",
+      "background": "#f4f3eb",
+      "surface": "#fffef8",
+      "text": "#22362b",
+      "muted": "#516457",
+      "border": "#d5dfd3",
+      "sidebar": "#1a3028",
+      "sidebar-text": "#d3e4d2",
+      "sidebar-active": "#365546",
+      "console": "#1b3028",
+      "console-text": "#e4f1db",
+      "focus": "#497952"
+    },
+    "dark": {
+      "primary": "#a3d4ae",
+      "background": "#141e19",
+      "surface": "#1e2c25",
+      "text": "#e6f1e5",
+      "muted": "#b5c9b8",
+      "border": "#3c5145",
+      "sidebar": "#11241c",
+      "sidebar-text": "#d3e4d2",
+      "sidebar-active": "#314e3e",
+      "console": "#0f1b16",
+      "console-text": "#e4f1db",
+      "focus": "#a3d4ae"
+    }
+  },
+  "assets": {
+    "brand.avatar": "avatar.jpg",
+    "brand.favicon": "favicon.png",
+    "nav.dashboard": "dashboard.png",
+    "nav.scripts": "scripts.png",
+    "nav.emulators": "emulators.png",
+    "nav.games": "games.png",
+    "nav.scheduler": "scheduler.png",
+    "nav.plans": "plans.png",
+    "nav.history": "history.png",
+    "nav.plugins": "plugins.png",
+    "nav.settings": "settings.png",
+    "nav.community": "community.png"
+  }
+}

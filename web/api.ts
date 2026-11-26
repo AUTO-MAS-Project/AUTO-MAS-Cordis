@@ -1,4 +1,5 @@
 import type { SchemaNode } from '../server/schema'
+import type { AppearanceSnapshot } from './theme'
 
 export type FieldValue = string | number | boolean
 
@@ -81,12 +82,14 @@ export interface Widget {
   downloadAvailableQuery?: string
   binaryDownload?: boolean
   result?: boolean
+  preview?: 'theme'
 }
 
 export interface Page {
   id: string
   title: string
   icon?: string
+  themeIcon?: string
   description?: string
   path?: string
   nav?: boolean
@@ -150,8 +153,7 @@ export async function signOut() {
 }
 
 export async function getPages(signal?: AbortSignal) {
-  const { pages } = await request<{ pages: Page[] }>(`${ui}/pages`, undefined, signal)
-  return pages
+  return request<{ pages: Page[]; appearance?: AppearanceSnapshot }>(`${ui}/pages`, undefined, signal)
 }
 
 export async function getPage(path: string, signal?: AbortSignal) {

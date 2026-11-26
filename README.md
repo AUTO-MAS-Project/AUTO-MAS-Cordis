@@ -107,6 +107,46 @@ export async function mount(element, { query, signal }) {
 
 `context` 还提供 `page`、`refresh`、`act(id, input)`、`navigate(href)` 和 `changed()`。数据刷新会调用可选的 `update()`，离开时取消查询并调用 `dispose()`。启用 HMR 时，重新构建浏览器模块或修改其样式会重新挂载当前插件页面。插件的浏览器组件使用当前控制台会话的权限，随信任的插件一起安装。
 
+### 主题插件
+
+在「设置 → 外观」选择主题和显示模式。预览只应用于当前标签页，保存后所有已连接的控制台都会更新。内置 `theme-suzuran` 提供铃兰浅色、深色和工作区图标。
+
+主题插件依赖 `mas.theme`，可注册 JSON 清单或使用相同结构的对象。将清单和图片随插件发布。
+
+```js
+import { fileURLToPath } from 'node:url'
+
+export default {
+  inject: ['mas.theme'],
+  apply(ctx) {
+    const root = fileURLToPath(new URL('./theme/', import.meta.url))
+    ctx.get('mas.theme').register(ctx, 'theme.json', { root })
+  },
+}
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example",
+  "label": "示例",
+  "palettes": {
+    "light": { "primary": "#386650" },
+    "dark": { "primary": "#a3d4ae" }
+  },
+  "assets": {
+    "brand.avatar": "avatar.png",
+    "brand.favicon": "favicon.png",
+    "nav.scheduler": "icons/tasks.png",
+    "background.workspace": "images/pattern.webp"
+  }
+}
+```
+
+颜色使用 `#RRGGBB`，支持 `primary`、`background`、`surface`、`text`、`muted`、`border`、`sidebar`、`sidebar-text`、`sidebar-active`、`console`、`console-text`、`focus`、`success`、`warning` 和 `danger`。业务页可通过对应的 `--mas-*` 变量使用这些颜色。主题图片支持 PNG、JPEG、WebP 或 ICO，路径相对于已登记的主题目录。
+
+可用 `nav.<页面键>` 覆盖侧栏图标，用 `page.<页面键>` 单独设置页面标题图标。页面键默认为注册的 `id`，业务插件可声明 `themeIcon` 为长期使用的图标键。缺省时沿用内置外观。开发模式下修改 JSON 清单或图片会触发外观刷新，停用插件会回收对应资源。
+
 ## 运行引擎与调度节点
 
 所有托管经同一个执行器进入「准备模拟器和游戏 → 启动脚本 → 完成脚本 → 结束任务」。在「运行历史 → 查看详情」可查看阶段、状态和时间。流程失败或取消时，未开始的阶段标记为跳过，结束阶段仍处理已取得的资源。

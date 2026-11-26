@@ -14,11 +14,12 @@ export type Component = {
   type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form'; title: string
   query?: string; action?: string; text?: string; fields?: Field[]; download?: string; downloadAvailableQuery?: string; binaryDownload?: boolean; result?: boolean
   queryInput?: Input; initial?: Input; fixed?: Input; submitLabel?: string; successHref?: string
+  preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
   items?: { label: string; href: string; description?: string; tag?: string }[]
   columns?: { key: string; label: string }[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; visibleWhen?: Field['visibleWhen'] }[]
 }
-export type Page = { id: string; title: string; icon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean }[]; components: Component[] }
+export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean }[]; components: Component[] }
 
 export const viewAssetPrefix = '/api/ui/v1/views/'
 const assets = new Map(Object.entries({

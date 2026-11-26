@@ -241,6 +241,42 @@ test('HMR rotates a plugin page module URL when only its browser bundle changes'
   assert.match(await (await fetch(app.address + after.replace('entry.mjs', 'theme.css'))).text(), /color: blue/u)
 })
 
+test('a theme JSON can hot-reload through Cordis during a running task', { timeout: 15_000 }, async t => {
+  const app = await boot(t, true)
+  const plugins = join(app.dataDir, 'plugins')
+  const folder = join(plugins, 'theme-fixture')
+  await mkdir(folder)
+  const manifest = join(folder, 'theme.json')
+  const contents = (primary: string) => JSON.stringify({
+    schemaVersion: 1, id: 'fixture', label: 'Theme fixture', palettes: { light: { primary } },
+  })
+  await writeFile(manifest, contents('#224466'))
+  await writeFile(join(plugins, 'theme-fixture.mjs'), `
+    import { fileURLToPath } from 'node:url'
+    export default { inject: ['mas.theme'], apply(ctx) {
+      const root = fileURLToPath(new URL('./theme-fixture/', import.meta.url))
+      ctx.get('mas.theme').register(ctx, 'theme.json', { root })
+    } }
+  `)
+  const plugin = await app.call('actions', 'plugins.install', { name: 'Theme fixture', source: 'theme-fixture.mjs', trusted: true })
+  await app.call('actions', 'plugins.toggle', { id: plugin.id, enabled: true })
+  const before = await app.call('actions', 'theme.appearance.save', { themeId: 'fixture', mode: 'light' })
+  const script = await app.call('actions', 'scripts.create', { name: 'Theme guard', command: process.execPath,
+    args: JSON.stringify(['-e', 'console.log("waiting on theme"); setInterval(() => {}, 1000)']) })
+  const { id } = await app.call('actions', 'scripts.run', { id: script.id })
+  try {
+    await until(async () => (await app.call('query', 'runs.logs', { id })).includes('waiting on theme'))
+    await writeFile(manifest, contents('#447722'))
+    await until(async () => {
+      const response = await fetch(`${app.address}/api/ui/v1/pages`)
+      const { appearance } = await response.json()
+      return appearance.revision !== before.revision && appearance.preference.themeId === 'fixture' &&
+        appearance.themes.find((theme: { id: string }) => theme.id === 'fixture')?.palettes.light.primary === '#447722'
+    })
+    assert((await app.call('query', 'runs.active')).some((run: { id: string }) => run.id === id))
+  } finally { await app.call('actions', 'runs.stop', { id }) }
+})
+
 test('HMR keeps separately exported Config, refreshes details and guards concurrent starts and plugin mutations', { timeout: 15_000 }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')

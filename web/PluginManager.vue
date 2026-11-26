@@ -7,6 +7,7 @@ import type { PluginDetail, PluginSummary } from './api'
 import { internalHref } from './navigation'
 import SchemaEditor from './SchemaEditor.vue'
 import WidgetSection from './WidgetSection.vue'
+import type { AppearanceSnapshot, ThemePreference, ThemePreview } from './theme'
 
 interface Draft {
   value: unknown
@@ -14,8 +15,15 @@ interface Draft {
   valid: boolean
 }
 
-const props = defineProps<{ refresh: number; localControls?: boolean; selectedPlugin?: string; compactTables: boolean }>()
-const emit = defineEmits<{ changed: []; manageLocal: []; navigate: [href: string]; authChanged: [] }>()
+const props = defineProps<{ refresh: number; localControls?: boolean; selectedPlugin?: string; compactTables: boolean; appearancePreference?: ThemePreference }>()
+const emit = defineEmits<{
+  changed: []
+  manageLocal: []
+  navigate: [href: string]
+  authChanged: []
+  themePreview: [preview?: ThemePreview]
+  themeSaved: [snapshot: AppearanceSnapshot]
+}>()
 
 const plugins = ref<PluginSummary[]>([])
 const selectedId = ref('')
@@ -366,7 +374,10 @@ onUnmounted(() => {
           <p v-else-if="!detail.configError && !detail.panels?.length" class="plugin-no-config">此插件没有可配置项。</p>
           <section v-if="detail.panels?.length" :key="detail.id" class="plugin-panel-list widget-list" aria-label="插件工具">
             <WidgetSection v-for="(widget, index) in detail.panels" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`"
-              :widget="widget" :refresh="refresh" :compact-tables="compactTables" @changed="emit('changed')" @navigate="emit('navigate', $event)" />
+              :widget="widget" :refresh="refresh" :compact-tables="compactTables"
+              :appearance-preference="detail.id === 'appearance' ? appearancePreference : undefined"
+              @changed="emit('changed')" @navigate="emit('navigate', $event)"
+              @theme-preview="emit('themePreview', $event)" @theme-saved="emit('themeSaved', $event)" />
           </section>
         </div>
       </template>

@@ -1,0 +1,235 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync, realpathSync, statSync, watch } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import type { Context } from 'cordis'
+import type { Store } from './storage.ts'
+import type { Input } from './ui.ts'
+
+const themeColors = [
+  'primary', 'background', 'surface', 'text', 'muted', 'border', 'sidebar', 'sidebar-text', 'sidebar-active',
+  'console', 'console-text', 'focus', 'success', 'warning', 'danger',
+] as const
+type Palette = Partial<Record<typeof themeColors[number], string>>
+export type ThemeMode = 'light' | 'dark' | 'system'
+type Palettes = Partial<Record<'light' | 'dark', Palette>>
+type AssetKey = 'brand.avatar' | 'brand.favicon' | 'background.workspace' | `nav.${string}` | `page.${string}`
+
+export type ThemeManifest = {
+  schemaVersion: 1
+  id: string
+  label: string
+  palettes?: Palettes
+  assets?: Partial<Record<AssetKey, string>>
+}
+
+export type ThemeSnapshot = {
+  revision: string
+  preference: { themeId: string; mode: ThemeMode }
+  themes: { id: string; label: string; palettes: Palettes; assets: Record<string, string> }[]
+}
+
+export const themeAssetPrefix = '/api/ui/v1/themes/'
+const identifier = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
+const assetSegment = /^[\w-][\w.-]*$/u
+const modes = new Set<string>(['light', 'dark', 'system'])
+const colors = new Set<string>(themeColors)
+const imageTypes = new Map([
+  ['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.ico', 'image/vnd.microsoft.icon'],
+])
+const defaultTheme = { id: 'default', label: '内置默认' } as const
+const preferenceId = 'appearance'
+
+type Manifest = { id: string; label: string; palettes: Palettes; assets: Record<string, string> }
+type RegisteredTheme = { root: string; revision: string; manifest: Manifest }
+
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 64 && identifier.test(value)
+}
+
+function isMode(value: unknown): value is ThemeMode {
+  return typeof value === 'string' && modes.has(value)
+}
+
+function isRecord(value: unknown): value is Input {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function isLocalPath(value: unknown): value is string {
+  return typeof value === 'string' && value.split('/').every(segment => assetSegment.test(segment))
+}
+
+function inside(root: string, path: string) {
+  const tail = relative(root, path)
+  return !!tail && tail !== '..' && !tail.startsWith(`..${sep}`) && !isAbsolute(tail)
+}
+
+function isAssetKey(key: string) {
+  if (key === 'brand.avatar' || key === 'brand.favicon' || key === 'background.workspace') return true
+  return /^(?:nav|page)\./u.test(key) && isId(key.slice(key.indexOf('.') + 1))
+}
+
+function parseManifest(value: unknown): Manifest {
+  if (!isRecord(value) || value.schemaVersion !== 1 || !isId(value.id) || value.id === defaultTheme.id) throw new Error('主题清单版本或 ID 无效')
+  const label = typeof value.label === 'string' ? value.label.trim() : ''
+  if (!label || label.length > 80 || /[\x00-\x1f\x7f]/u.test(label)) throw new Error('主题名称无效')
+
+  const palettes: Palettes = {}
+  if (value.palettes !== undefined) {
+    if (!isRecord(value.palettes)) throw new Error('主题配色必须是对象')
+    for (const [mode, entries] of Object.entries(value.palettes)) {
+      if ((mode !== 'light' && mode !== 'dark') || !isRecord(entries)) throw new Error('主题配色模式无效')
+      const palette: Palette = {}
+      for (const [token, color] of Object.entries(entries)) {
+        if (!colors.has(token) || typeof color !== 'string' || !/^#[0-9a-f]{6}$/iu.test(color)) throw new Error('主题颜色必须使用支持的名称和 #RRGGBB 格式')
+        palette[token as keyof Palette] = color
+      }
+      palettes[mode] = palette
+    }
+  }
+
+  const assets: Record<string, string> = {}
+  if (value.assets !== undefined) {
+    if (!isRecord(value.assets)) throw new Error('主题图片必须是对象')
+    for (const [key, path] of Object.entries(value.assets)) {
+      if (!isAssetKey(key) || !isLocalPath(path) || !imageTypes.has(extname(path).toLowerCase())) throw new Error('主题图片名称或相对路径无效，仅支持 PNG、JPEG、WebP 和 ICO')
+      assets[key] = path
+    }
+  }
+  return { id: value.id, label, palettes, assets }
+}
+
+function readManifest(root: string, relativePath: string) {
+  const path = realpathSync.native(resolve(root, relativePath))
+  if (!inside(root, path) || !statSync(path).isFile()) throw new Error('主题清单必须位于注册的主题目录内')
+  return parseManifest(JSON.parse(readFileSync(path, 'utf8').replace(/^\uFEFF/u, '')))
+}
+
+export class ThemeService {
+  private readonly themes = new Map<string, RegisteredTheme>()
+  private readonly store: Store
+  private readonly publish: () => void
+  private revision = randomUUID()
+
+  constructor(store: Store, publish: () => void) {
+    this.store = store
+    this.publish = publish
+  }
+
+  register(ctx: Context, manifest: ThemeManifest | string, options: { root: string }) {
+    if (!isAbsolute(options.root)) throw new Error('主题目录必须使用绝对路径')
+    const root = realpathSync.native(options.root)
+    if (!statSync(root).isDirectory()) throw new Error('主题资源路径必须是目录')
+    const manifestPath = typeof manifest === 'string' ? manifest : undefined
+    if (manifestPath !== undefined && (!isLocalPath(manifestPath) || extname(manifestPath).toLowerCase() !== '.json')) throw new Error('请选择主题目录内的 JSON 清单')
+    const initial = manifestPath === undefined ? parseManifest(manifest) : readManifest(root, manifestPath)
+    const id = initial.id
+
+    ctx.effect(() => {
+      if (this.themes.has(id)) throw new Error(`重复注册主题 ${id}`)
+      this.themes.set(id, { root, revision: randomUUID(), manifest: initial })
+      this.changed()
+      return () => {
+        this.themes.delete(id)
+        this.changed()
+      }
+    })
+
+    ctx.inject(['hmr'], scope => {
+      const theme = this.themes.get(id)
+      if (theme) scope.effect(() => this.watch(scope, theme, manifestPath))
+    })
+  }
+
+  snapshot(): ThemeSnapshot {
+    const saved = this.store.get('webui', preferenceId)
+    const themeId = isId(saved?.themeId) && this.themes.has(saved.themeId) ? saved.themeId : defaultTheme.id
+    const mode = isMode(saved?.mode) ? saved.mode : 'light'
+    const themes: ThemeSnapshot['themes'] = [{ ...defaultTheme, palettes: {}, assets: {} }]
+    for (const [id, theme] of this.themes) {
+      const { label, palettes, assets } = theme.manifest
+      const prefix = `${themeAssetPrefix}${id}/${theme.revision}/`
+      themes.push({ id, label, palettes: structuredClone(palettes),
+        assets: Object.fromEntries(Object.entries(assets).map(([key, path]) => [key, `${prefix}${path}`])) })
+    }
+    return { revision: this.revision, preference: { themeId, mode }, themes }
+  }
+
+  select(input: Input) {
+    const { themeId, mode } = input
+    if (!isId(themeId) || (themeId !== defaultTheme.id && !this.themes.has(themeId))) throw new Error('所选主题已停用或不存在')
+    if (!isMode(mode)) throw new Error('请选择浅色、深色或跟随系统')
+    const saved = this.store.get('webui', preferenceId)
+    if (saved?.themeId !== themeId || saved.mode !== mode) {
+      this.store.put('webui', { id: preferenceId, themeId, mode })
+      this.changed()
+    }
+    return this.snapshot()
+  }
+
+  async asset(pathname: string) {
+    if (!pathname.startsWith(themeAssetPrefix)) return
+    const [id, revision, ...parts] = pathname.slice(themeAssetPrefix.length).split('/')
+    const theme = this.themes.get(id)
+    const name = parts.join('/')
+    const type = imageTypes.get(extname(name).toLowerCase())
+    if (!theme || revision !== theme.revision || !type || !Object.values(theme.manifest.assets).includes(name)) return
+    const path = await realpath(resolve(theme.root, name)).catch(() => undefined)
+    if (!path || !inside(theme.root, path)) return
+    const info = await stat(path).catch(() => undefined)
+    if (!info?.isFile() || this.themes.get(id) !== theme || revision !== theme.revision) return
+    return { path, type, size: info.size }
+  }
+
+  private changed() {
+    this.revision = randomUUID()
+    this.publish()
+  }
+
+  private watch(ctx: Context, theme: RegisteredTheme, manifestPath?: string) {
+    const id = theme.manifest.id
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let manifestChanged = false
+    let imagesChanged = false
+    const warn = () => ctx.logger('webui').warn('无法监听主题 %s 的资源', id)
+    const flush = () => {
+      const reloadManifest = manifestChanged
+      let changed = imagesChanged
+      manifestChanged = imagesChanged = false
+      if (this.themes.get(id) !== theme) return
+      if (reloadManifest && manifestPath) {
+        try {
+          const next = readManifest(theme.root, manifestPath)
+          if (next.id !== id) throw new Error('主题 ID 变更需要重新注册')
+          theme.manifest = next
+          changed = true
+        } catch {
+          ctx.logger('webui').warn('主题 %s 的 JSON 清单无效，继续使用上一版清单', id)
+        }
+      }
+      if (changed) {
+        theme.revision = randomUUID()
+        this.changed()
+      }
+    }
+
+    try {
+      const comparable = process.platform === 'win32' ? (path: string) => path.toLowerCase() : (path: string) => path
+      const watcher = watch(theme.root, { recursive: true, persistent: false }, (_, file) => {
+        const name = comparable(file?.replaceAll('\\', '/') ?? '')
+        const affects = (path: string) => !name || comparable(path) === name || comparable(path).startsWith(`${name}/`)
+        manifestChanged ||= !!manifestPath && affects(manifestPath)
+        imagesChanged ||= Object.values(theme.manifest.assets).some(affects)
+        if (!manifestChanged && !imagesChanged) return
+        clearTimeout(timer)
+        timer = setTimeout(flush, 150)
+        timer.unref()
+      })
+      watcher.on('error', warn)
+      return () => { clearTimeout(timer); watcher.close() }
+    } catch {
+      warn()
+      return () => {}
+    }
+  }
+}

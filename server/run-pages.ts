@@ -58,7 +58,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
   }
 
   const columns = [{ key: 'name', label: '托管' }, { key: 'status', label: '状态' }, { key: 'started', label: '开始时间' }, { key: 'error', label: '结果详情' }]
-  ui.scope(ctx, { id: 'queues', path: '/scheduler', view: 'builtin:scheduler', title: '调度中心', icon: 'queues', description: '选择本次运行的范围，查看任务进度和日志。',
+  ui.scope(ctx, { id: 'queues', path: '/scheduler', view: 'builtin:scheduler', title: '调度中心', icon: 'queues', themeIcon: 'scheduler', description: '选择本次运行的范围，查看任务进度和日志。',
     links: [{ label: '新建任务', href: '/queues/new-run', primary: true }, { label: '调度队列', href: '/queues/manage' }], components: [
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
       { type: 'logs', title: '实时日志', query: 'runs.logs' },

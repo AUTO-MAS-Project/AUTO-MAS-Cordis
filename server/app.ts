@@ -15,6 +15,7 @@ import { Store, type Row } from './storage.ts'
 import { viewAssetPrefix, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
 import type { SettingsService } from './settings.ts'
+import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import { describeSchema, isSchema, mergeConfig, parseConfig, publicConfig, type SchemaNode, type Schema } from './schema.ts'
 import { WebAuth } from './auth.ts'
@@ -186,6 +187,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   const adding = new Set<string>()
   const getStore = () => context.get('mas.store') as Store
   const getUI = () => context.get('mas.ui') as UiRegistry
+  const getThemes = () => context.get('mas.theme') as ThemeService | undefined
   const enableSetting = (id: string) => id === 'hmr' ? (options.hmr ? 'hmr:dev' : 'hmr:start') : id
   // The watcher drains its own transactions on dispose, so its definition is
   // host code rather than a module that this same watcher may replace.
@@ -220,7 +222,9 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const plugin = external.get(feature.id)
     const packageName = plugin ? (plugin.source.replaceAll('\\', '/').startsWith('market/') ? plugin.name.replace(/@[^@]+$/, '') : basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
       : feature.packageName ?? `@auto-masc/${feature.adapter ? 'adapter-' : ''}${feature.id}`
-    const group = plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'execution', 'plugins', 'settings', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
+    const shortName = packageName.slice(packageName.lastIndexOf('/') + 1)
+    const group = shortName.startsWith('theme-') || shortName.startsWith('masc-plugin-theme-') ? 'theme'
+      : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
       : ['home', 'scripts', 'plans', 'scheduler', 'history'].includes(feature.id) ? 'workspace' : 'integration'
     return { id: feature.id, name: feature.name, packageName, group, description: feature.description, enabled: !entry?.disabled,
       required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
@@ -471,15 +475,18 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     if (url.pathname.startsWith('/api/')) {
       if (!auth.authenticated(request)) return json(response, 401, { error: '请先登录' })
       const ui = getUI()
-      if (method === 'GET' && url.pathname === `${api}/pages`) return json(response, 200, { pages: [...ui.pages.values()].map(page => ui.describePage(page)), revision })
+      if (method === 'GET' && url.pathname === `${api}/pages`) {
+        return json(response, 200, { pages: [...ui.pages.values()].map(page => ui.describePage(page)), revision, appearance: getThemes()?.snapshot() })
+      }
       if (method === 'GET' && url.pathname === `${api}/page`) {
         const path = url.searchParams.get('path')
         if (!path || !path.startsWith('/') || path.startsWith('//')) return json(response, 400, { error: '页面地址无效' })
         const page = ui.resolve(path.length > 1 ? path.replace(/\/$/, '') : path)
         return json(response, page ? 200 : 404, page ? { page: ui.describePage(page) } : { error: '页面不存在或对应插件未启用' })
       }
-      if ((method === 'GET' || method === 'HEAD') && url.pathname.startsWith(viewAssetPrefix)) {
-        const asset = await ui.viewAsset(url.pathname)
+      const themeAsset = url.pathname.startsWith(themeAssetPrefix)
+      if ((method === 'GET' || method === 'HEAD') && (themeAsset || url.pathname.startsWith(viewAssetPrefix))) {
+        const asset = themeAsset ? await getThemes()?.asset(url.pathname) : await ui.viewAsset(url.pathname)
         if (!asset) return json(response, 404, { error: '页面资源不存在' })
         response.writeHead(200, { 'content-type': asset.type, 'content-length': asset.size, 'cache-control': 'no-store',
           'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' })

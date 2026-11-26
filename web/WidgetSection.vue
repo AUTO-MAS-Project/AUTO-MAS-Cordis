@@ -9,13 +9,22 @@ import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
 import PathPicker from './PathPicker.vue'
+import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 
 type Row = Record<string, unknown>
 type FormValue = FieldValue | FieldValue[] | null | undefined
 
-const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean }>()
-const emit = defineEmits<{ changed: []; navigate: [href: string] }>()
+const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean; appearancePreference?: ThemePreference }>()
+const emit = defineEmits<{
+  changed: []
+  navigate: [href: string]
+  themePreview: [preview?: ThemePreview]
+  themeSaved: [snapshot: AppearanceSnapshot]
+}>()
+const themeKeys = ['themeId', 'mode'] as const
+const themeForm = computed(() => props.widget.type === 'form' && props.widget.preview === 'theme' && props.appearancePreference !== undefined)
+const previewingTheme = ref(false)
 
 const data = ref<unknown>()
 const loading = ref(false)
@@ -122,6 +131,7 @@ function statusColor(key: string, value: unknown) {
 
 function fieldValue(field: Field): FormValue {
   if (field.key in values) return values[field.key]
+  if (themeForm.value && (field.key === 'themeId' || field.key === 'mode')) return props.appearancePreference?.[field.key]
   const value = isRecord(data.value) ? data.value[field.key] : undefined
   if (isFieldValue(value) || (Array.isArray(value) && value.every(isFieldValue))) return value
   return (Object.hasOwn(props.widget.initial ?? {}, field.key) ? props.widget.initial?.[field.key] : undefined)
@@ -132,6 +142,32 @@ function setField(field: Field, value: FormValue) {
   values[field.key] = value
   delete fieldErrors[field.key]
   actionError.value = ''
+  if (previewingTheme.value && (field.key === 'themeId' || field.key === 'mode')) previewThemeDraft()
+}
+
+function previewThemeDraft() {
+  if (!themeForm.value) return
+  const read = (key: typeof themeKeys[number]) => {
+    const field = props.widget.fields?.find(field => field.key === key)
+    return field ? fieldValue(field) : undefined
+  }
+  const id = read('themeId')
+  const mode = read('mode')
+  const preview: ThemePreview = {}
+  if (typeof id === 'string' && id) preview.themeId = id
+  if (isThemeMode(mode)) preview.mode = mode
+  previewingTheme.value = true
+  emit('themePreview', preview)
+}
+
+function cancelThemePreview() {
+  for (const key of themeKeys) {
+    delete values[key]
+    delete fieldErrors[key]
+  }
+  actionError.value = ''
+  previewingTheme.value = false
+  emit('themePreview', undefined)
 }
 
 function inputText(field: Field) {
@@ -267,6 +303,14 @@ async function invokeAction(id: string, input: Row, showResult?: boolean, succes
   try {
     const result = await act(id, input)
     if (disposed) return false
+    if (themeForm.value && id === props.widget.action) {
+      previewingTheme.value = false
+      for (const key of themeKeys) {
+        if (values[key] === input[key]) delete values[key]
+      }
+      if (isAppearanceSnapshot(result)) emit('themeSaved', result)
+      else emit('themePreview', undefined)
+    }
     if (showResult && result !== undefined) actionResult.value = typeof result === 'string' ? result : JSON.stringify(result, null, 2)
     const message = isRecord(result) && typeof result.message === 'string' ? result.message : '操作已完成'
     ElMessage.success(message)
@@ -339,6 +383,7 @@ onMounted(refreshData)
 onUnmounted(() => {
   disposed = true
   controller?.abort()
+  if (previewingTheme.value) emit('themePreview', undefined)
 })
 </script>
 
@@ -391,6 +436,10 @@ onUnmounted(() => {
       </div>
       <div v-if="widget.action || widget.query" class="form-actions">
         <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ widget.submitLabel ?? (widget.action ? '提交' : '查询') }}</el-button>
+        <template v-if="themeForm">
+          <el-button native-type="button" :aria-pressed="previewingTheme" :disabled="submitting" @click="previewThemeDraft">预览</el-button>
+          <el-button v-if="previewingTheme" native-type="button" :disabled="submitting" @click="cancelThemePreview">取消预览</el-button>
+        </template>
       </div>
     </el-form>
     <pre v-if="actionResult" class="action-result" aria-live="polite"><code>{{ actionResult }}</code></pre>

@@ -51,7 +51,7 @@ const { rows: plans, loading, error } = usePageList<Plan>(() => 'plans.list', ()
 .plan-no-tasks, .plan-tasks { margin: 9px 0 0 52px; color: var(--muted); font-size: 13px; }
 .plan-tasks summary { cursor: pointer; width: fit-content; line-height: 1.6; }
 .plan-tasks summary:hover { color: var(--el-color-primary); }
-.plan-tasks ol { margin: 8px 0 0; padding: 9px 10px 9px 28px; border-radius: 7px; background: #f6f8fd; color: #263554; }
+.plan-tasks ol { margin: 8px 0 0; padding: 9px 10px 9px 28px; border-radius: 7px; background: var(--mas-subtle); color: var(--mas-text); }
 .plan-tasks li { padding: 4px 0; overflow-wrap: anywhere; }
 .plan-tasks li::marker { color: var(--muted); }
 @media (max-width: 560px) {
