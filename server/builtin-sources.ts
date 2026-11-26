@@ -31,6 +31,7 @@ export const builtinSources: Record<string, string> = {
   scripts: './builtin-plugins/scripts.ts',
   plans: './builtin-plugins/plans.ts',
   scheduler: './builtin-plugins/scheduler.ts',
+  blockly: './builtin-plugins/blockly.ts',
   history: './builtin-plugins/history.ts',
   plugins: './builtin-plugins/plugins.ts',
   market: './builtin-plugins/market.ts',

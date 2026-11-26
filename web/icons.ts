@@ -6,6 +6,7 @@ import type { Component } from 'vue'
 
 const icons: Record<string, Component> = {
   bell: Bell,
+  blockly: Box,
   box: Box,
   calendar: Calendar,
   collection: Collection,

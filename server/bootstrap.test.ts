@@ -204,6 +204,23 @@ test('Cordis HMR replaces local and market plugin dependencies after active runs
   await app.call('actions', 'plugins.toggle', { id: 'hmr', enabled: true })
   await writeFile(join(plugins, 'value.mts'), 'export const version: number = 5')
   await until(async () => await app.call('query', 'hmr.local') === 5)
+
+  const accounts = await app.call('query', 'accounts.list', { scriptId: script.id })
+  const workflow = await app.call('actions', 'workflows.save', { workflow: {
+    name: 'HMR workflow', revision: 0, entry: 'node', nodes: [{
+      id: 'node', label: 'Hold for reload', position: { x: 0, y: 0 }, kind: 'script', scriptId: script.id, accountId: accounts[0].id,
+    }],
+  } })
+  const flowRun = await app.call('actions', 'workflows.start', { id: workflow.id })
+  await until(async () => (await app.call('query', 'workflows.run', { id: flowRun.id })).steps[0].status === 'running')
+  const deferred = () => app.output().match(/\[I\] hmr Reload deferred while tasks are active/gu)?.length ?? 0
+  const beforeWorkflowEdit = deferred()
+  await writeFile(join(plugins, 'value.mts'), 'export const version: number = 6')
+  await until(async () => deferred() > beforeWorkflowEdit)
+  assert.equal(await app.call('query', 'hmr.local'), 5)
+  await app.call('actions', 'workflows.stop', { id: flowRun.id })
+  await until(async () => (await app.call('query', 'workflows.run', { id: flowRun.id })).status === 'cancelled')
+  await until(async () => await app.call('query', 'hmr.local') === 6)
   await app.close()
   assert.match(app.output(), /\[I\] loader unload component hmr/u)
   assert.match(app.output(), /\[I\] hmr Reconciled \d+ component fiber\(s\)\./u)

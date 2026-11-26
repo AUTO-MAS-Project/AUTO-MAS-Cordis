@@ -27,7 +27,7 @@ const api = '/api/ui/v1'
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json',
-  '.woff2': 'font/woff2',
+  '.woff2': 'font/woff2', '.cur': 'image/x-icon', '.gif': 'image/gif',
 }
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -240,7 +240,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const shortName = packageName.slice(packageName.lastIndexOf('/') + 1)
     const group = shortName.startsWith('theme-') || shortName.startsWith('masc-plugin-theme-') ? 'theme'
       : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
-      : ['home', 'scripts', 'plans', 'scheduler', 'history'].includes(feature.id) ? 'workspace' : 'integration'
+      : ['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'].includes(feature.id) ? 'workspace' : 'integration'
     return { id: feature.id, name: feature.name, packageName, group, description: feature.description, enabled: !entry?.disabled,
       required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
   }
@@ -264,7 +264,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       const schema = schemas.get(id)
       const wire = schema ? describeSchema(schema) : database.get('plugin-schema', id)?.schema as SchemaNode | undefined
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', 'script-manager': '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
-        settings: '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games' }
+        settings: '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games', blockly: '/blockly' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const config = credential ? { username: credential.username } : await readConfig(id).catch(() => undefined)

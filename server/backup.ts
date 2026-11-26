@@ -1,14 +1,28 @@
 import { homedir } from 'node:os'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { delimiter, isAbsolute, relative, sep } from 'node:path'
+import { blocklyCollections } from './blockly.ts'
 import { Store, type Row } from './storage.ts'
-import { workflowCollections } from './workflow-model.ts'
+import { interruptWorkflowRun, readWorkflow, workflowCollections, type WorkflowRun } from './workflow-model.ts'
 
-const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', ...workflowCollections] as const
+const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', ...workflowCollections, ...blocklyCollections] as const
 
 export function makeBackup(store: Store) {
   const data = Object.fromEntries(collections.map(name => [name, store.list(name)]))
   return { format: 'cordis-mas-backup', version: 1, created: new Date().toISOString(), data }
+}
+
+function importedEntry(name: string, row: Row): Row {
+  if (name === 'workflows') {
+    const workflow = readWorkflow(row)
+    if (workflow.schedule) workflow.schedule.enabled = false
+    return workflow
+  }
+  if (name === 'workflow-runs' && row.status === 'running') {
+    if (!Array.isArray(row.steps)) throw new Error('备份中的工作流运行记录格式无效')
+    return interruptWorkflowRun(row as WorkflowRun, '备份包含未结束的运行')
+  }
+  return ['scripts', 'accounts', 'queues'].includes(name) ? { ...row, enabled: false } : row
 }
 
 export function restoreBackup(store: Store, source: string) {
@@ -28,8 +42,7 @@ export function restoreBackup(store: Store, source: string) {
       counts[name] = 0
       for (const row of rows) {
         if (store.get(name, row.id)) continue
-        const entry = ['scripts', 'accounts', 'queues'].includes(name) ? { ...row, enabled: false } : row
-        store.put(name, entry)
+        store.put(name, importedEntry(name, row))
         counts[name]++
       }
     }

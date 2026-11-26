@@ -3,14 +3,14 @@ import { type Runner, type Script } from './execution.ts'
 import { decodeNodeModuleInput } from './node-module.ts'
 import type { ScriptManager } from './script-manager.ts'
 import { type Row, type Store } from './storage.ts'
-import { encodeWorkflowValue, readWorkflow, readWorkflowOutput, type Workflow, type WorkflowNode, type WorkflowRun, type WorkflowStep } from './workflow-model.ts'
+import { encodeWorkflowValue, interruptWorkflowRun, readWorkflow, readWorkflowOutput, type Workflow, type WorkflowNode, type WorkflowRun, type WorkflowStep } from './workflow-model.ts'
 
 export type WorkflowNodeLibrary = {
   list(): { id: string; name: string; versions: number[] }[]
   resolve(id: string, version: number): Promise<{ modulePath: string; name: string }>
 }
 
-type ActiveWorkflow = { controller: AbortController; done: Promise<void> }
+type ActiveWorkflow = { runId: string; controller: AbortController; done: Promise<void> }
 type DailyReservation = Row & { day: string; times: string[] }
 type WorkflowOptions = { changed: () => void; warn: (error: unknown) => void; library?: () => WorkflowNodeLibrary | undefined }
 
@@ -32,9 +32,7 @@ export class WorkflowEngine {
     this.options = options
     for (const run of store.list<WorkflowRun>('workflow-runs')) {
       if (run.status !== 'running') continue
-      run.status = 'interrupted'
-      run.error = '后端在工作流结束前退出'
-      this.finish(run, run.steps.filter(step => step.status !== 'pending'))
+      store.put('workflow-runs', interruptWorkflowRun(run, '后端在工作流结束前退出'))
     }
   }
 
@@ -99,7 +97,7 @@ export class WorkflowEngine {
   stop(id: string) {
     const run = this.run(id)
     const active = this.active.get(run.workflowId)
-    if (run.status !== 'running' || !active) throw new Error('此工作流当前未在运行')
+    if (run.status !== 'running' || active?.runId !== id) throw new Error('此工作流当前未在运行')
     active.controller.abort()
     return { id }
   }
@@ -111,10 +109,13 @@ export class WorkflowEngine {
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
     const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
     for (const saved of this.list()) {
-      if (!saved.schedule?.times?.includes(time) || (saved.schedule.weekdays?.length && !saved.schedule.weekdays.includes(now.getDay()))) continue
+      if (!saved.schedule?.times?.includes(time) || saved.schedule.enabled === false ||
+          (saved.schedule.weekdays?.length && !saved.schedule.weekdays.includes(now.getDay()))) continue
       try {
         const due = this.store.transaction(() => {
-          const reservation = this.store.get<DailyReservation>('workflow-schedule', saved.id)
+          const reservationId = `${saved.id}:${day}`
+          const reservation = this.store.get<DailyReservation>('workflow-schedule', reservationId) ??
+            this.store.get<DailyReservation>('workflow-schedule', saved.id)
           const times = reservation?.day === day ? reservation.times : []
           if (times.includes(time)) return
           const run = this.newRun(saved, 'daily', now.toISOString())
@@ -124,7 +125,7 @@ export class WorkflowEngine {
             run.error = '已有同一工作流正在运行'
             for (const step of run.steps) step.status = 'skipped'
           }
-          this.store.put('workflow-schedule', { id: saved.id, day, times: [...times, time] })
+          this.store.put('workflow-schedule', { id: reservationId, day, times: [...times, time] })
           this.store.put('workflow-runs', run)
           return run
         })
@@ -217,7 +218,7 @@ export class WorkflowEngine {
       this.active.delete(workflow.id)
       this.finish(run, visited)
     })
-    this.active.set(workflow.id, { controller, done })
+    this.active.set(workflow.id, { runId: run.id, controller, done })
     void done.catch(this.options.warn)
     this.options.changed()
     return checked
@@ -227,6 +228,12 @@ export class WorkflowEngine {
     step.started = timestamp()
     const workflow = { workflowId: run.workflowId, workflowRunId: run.id, workflowNodeId: node.id }
     try {
+      if (node.kind === 'published') {
+        const library = this.options.library?.()
+        if (!library) throw new Error('已发布节点服务不可用')
+        const { modulePath } = await library.resolve(node.nodeId!, node.version!)
+        target = { ...target, adapterConfig: { ...target.adapterConfig as object | undefined, modulePath } }
+      }
       if (target.adapter === 'node-module') {
         const config = { ...target, ...target.adapterConfig as object | undefined }
         const binding = node.input
@@ -239,13 +246,20 @@ export class WorkflowEngine {
       }
       signal.throwIfAborted()
       const task = this.runner.start({ ...target, workflow })
-      step.status = 'running'
-      step.runId = task.run.id
-      this.store.put('workflow-runs', run)
-      this.options.changed()
       const stop = () => { if (this.runner.get(task.run.id)?.status === 'running') this.runner.stop(task.run.id) }
       signal.addEventListener('abort', stop, { once: true })
+      if (signal.aborted) stop()
+      step.status = 'running'
+      step.runId = task.run.id
       try {
+        try {
+          this.store.put('workflow-runs', run)
+          this.options.changed()
+        } catch (error) {
+          stop()
+          await task.done
+          throw error
+        }
         const child = await task.done
         step.status = child.status === 'running' ? 'interrupted' : child.status
         step.output = child.output

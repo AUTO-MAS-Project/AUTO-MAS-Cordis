@@ -10,7 +10,7 @@ type Message = { type: 'started' } | { type: 'result'; json?: string } | { type:
 
 export function decodeNodeModuleInput(raw: unknown): unknown {
   try {
-    const nodeInput = typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : {}) : raw === undefined ? {} : raw
+    const nodeInput = typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : {}) : raw ?? {}
     const encoded = JSON.stringify(nodeInput)
     if (!encoded || Buffer.byteLength(encoded) > 64 * 1024) throw new Error()
     return JSON.parse(encoded)
@@ -30,7 +30,7 @@ async function prepare(input: Input) {
 }
 
 export const nodeModule: AdapterSpec = {
-  id: 'node-module', title: 'Node.js 工作流节点', description: '将本机 JavaScript 模块作为调度队列的一步执行。', group: '通用',
+  id: 'node-module', title: 'Node.js 工作流节点', description: '执行本机 JavaScript 模块和 Blockly 发布的节点。', group: '通用',
   scriptFields: [
     { key: 'modulePath', label: 'Node.js 模块', kind: 'hostpath', required: true, hint: '选择受信任的模块。它以 AUTO-MASC 后端账户的权限运行。' },
     { key: 'nodeInput', label: '节点输入（JSON）', kind: 'textarea', hint: '传入模块的 input 参数。' },

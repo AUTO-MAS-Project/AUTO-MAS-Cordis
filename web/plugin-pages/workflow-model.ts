@@ -20,7 +20,7 @@ export type Workflow = {
   revision: number
   entry: string
   nodes: WorkflowNode[]
-  schedule?: { times: string[]; weekdays: number[] }
+  schedule?: { times: string[]; weekdays: number[]; enabled?: boolean }
 }
 
 export type WorkflowSources = {

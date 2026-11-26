@@ -10,7 +10,7 @@ export type WorkflowNode = {
 }
 export type Workflow = Row & {
   name: string; revision: number; entry: string; nodes: WorkflowNode[]
-  schedule?: { times: string[]; weekdays: number[] }
+  schedule?: { times: string[]; weekdays: number[]; enabled?: boolean }
 }
 export type WorkflowContext = { workflowId: string; workflowRunId: string; workflowNodeId: string }
 export type WorkflowStep = {
@@ -22,6 +22,11 @@ export type WorkflowRun = Row & {
   status: 'running' | 'success' | 'error' | 'cancelled' | 'interrupted' | 'skipped' | 'blocked'
   started: string; finished?: string; error?: string; steps: WorkflowStep[]
   definition: Workflow
+}
+
+export function interruptWorkflowRun(run: WorkflowRun, error: string): WorkflowRun {
+  return { ...run, status: 'interrupted', error, finished: new Date().toISOString(),
+    steps: run.steps.map(step => ({ ...step, status: step.status === 'running' ? 'interrupted' : step.status === 'pending' ? 'skipped' : step.status })) }
 }
 
 function record(value: unknown, label: string): Record<string, unknown> {
@@ -105,7 +110,9 @@ function readSchedule(value: unknown): Workflow['schedule'] {
   if (!Array.isArray(schedule.weekdays) || schedule.weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) {
     throw new Error('请选择有效的星期')
   }
-  return { times: [...new Set<string>(schedule.times)].sort(), weekdays: [...new Set<number>(schedule.weekdays)].sort() }
+  if (schedule.enabled !== undefined && typeof schedule.enabled !== 'boolean') throw new Error('定时规则的启用状态无效')
+  return { times: [...new Set<string>(schedule.times)].sort(), weekdays: [...new Set<number>(schedule.weekdays)].sort(),
+    ...(schedule.enabled === undefined ? {} : { enabled: schedule.enabled }) }
 }
 
 export function readWorkflow(value: unknown): Workflow {

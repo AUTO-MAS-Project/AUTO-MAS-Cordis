@@ -6,6 +6,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Context } from 'cordis'
 import { createApp } from './app.ts'
+import { restoreBackup } from './backup.ts'
 import { Runner } from './execution.ts'
 import { AdapterCatalog } from './adapters.ts'
 import { ScriptManager } from './script-manager.ts'
@@ -128,6 +129,9 @@ test('workflow schedules once, honours cancellation and recovers interrupted att
   const id = engine.runs()[0].id
   assert.equal(engine.run(id).trigger, 'daily')
   await assert.rejects(engine.start(workflow.id), /正在运行/u)
+  store.put('workflow-runs', { ...engine.run(id), id: 'stale' })
+  assert.throws(() => engine.stop('stale'), /当前未在运行/u)
+  store.remove('workflow-runs', 'stale')
   engine.tick(new Date(2026, 0, 5, 8, 11))
   assert.equal(engine.runs()[0].status, 'skipped')
   engine.stop(id)
@@ -146,6 +150,15 @@ test('workflow schedules once, honours cancellation and recovers interrupted att
   assert.equal(recovered.runs().length, 3)
   assert.equal(recovered.run('unfinished').status, 'interrupted')
   assert.equal(recovered.run('unfinished').steps[0].status, 'interrupted')
+  restoreBackup(store, JSON.stringify({ format: 'cordis-mas-backup', version: 1, data: {
+    workflows: [{ ...workflow, id: 'restored-workflow' }],
+    'workflow-runs': [{ ...stopped, id: 'restored-running', status: 'running', steps: [{ ...stopped.steps[0], status: 'running' }] }],
+  } }))
+  recovered.tick(due)
+  assert.equal(recovered.runs().length, 4)
+  assert.deepEqual(recovered.get('restored-workflow').schedule, { ...workflow.schedule, enabled: false })
+  assert.equal(recovered.run('restored-running').status, 'interrupted')
+  assert.equal(recovered.run('restored-running').steps[0].status, 'interrupted')
   assert.deepEqual(warnings, [])
   await recovered.close()
 })

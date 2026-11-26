@@ -113,7 +113,10 @@ async function startWorkflow(id: string) {
             <span class="management-icon" aria-hidden="true"><Connection /></span>
             <div>
               <h3><a :href="workflowHref(item.id)">{{ item.name }}</a></h3>
-              <p>{{ item.nodes.length }} 个节点 · 版本 {{ item.revision }}<template v-if="item.schedule"> · 定时 {{ item.schedule.times.join('、') }}</template></p>
+              <p>
+                {{ item.nodes.length }} 个节点 · 版本 {{ item.revision }}
+                <template v-if="item.schedule"> · {{ item.schedule.enabled === false ? '定时已停用' : '定时' }} {{ item.schedule.times.join('、') }}</template>
+              </p>
             </div>
           </div>
           <div class="management-actions">

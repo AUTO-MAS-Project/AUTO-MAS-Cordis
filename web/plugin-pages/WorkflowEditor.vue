@@ -139,9 +139,17 @@ function setInput(node: WorkflowNode, event: Event) {
   else delete node.input
 }
 
-function setSchedule(event: Event) {
-  if ((event.currentTarget as HTMLInputElement).checked) draft.value.schedule = { times: [], weekdays: [] }
-  else delete draft.value.schedule
+function addSchedule() {
+  draft.value.schedule = { times: [], weekdays: [] }
+}
+
+function setScheduleEnabled(event: Event) {
+  if (draft.value.schedule) draft.value.schedule.enabled = (event.currentTarget as HTMLInputElement).checked
+}
+
+function removeSchedule() {
+  delete draft.value.schedule
+  timesText.value = ''
 }
 
 function buildPayload(): Workflow | undefined {
@@ -326,9 +334,15 @@ async function save() {
       </div>
 
       <section class="workflow-schedule" aria-label="定时规则">
-        <h3>定时规则</h3>
-        <label class="workflow-check"><input type="checkbox" :checked="!!draft.schedule" @change="setSchedule" />启用定时执行</label>
+        <div class="workflow-diagram-toolbar">
+          <h3>定时规则</h3>
+          <el-button v-if="!draft.schedule" size="small" :icon="CirclePlus" @click="addSchedule">添加定时规则</el-button>
+          <el-button v-else size="small" plain @click="removeSchedule">移除定时规则</el-button>
+        </div>
         <template v-if="draft.schedule">
+          <label class="workflow-check">
+            <input type="checkbox" :checked="draft.schedule.enabled !== false" @change="setScheduleEnabled" />启用定时执行
+          </label>
           <label class="workflow-field">
             <span>执行时刻</span>
             <input v-model="timesText" type="text" placeholder="09:00，18:30" required />

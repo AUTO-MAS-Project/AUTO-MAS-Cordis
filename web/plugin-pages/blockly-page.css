@@ -1,0 +1,60 @@
+.blockly-workbench { display: grid; grid-template-columns: minmax(174px, 220px) minmax(0, 1fr); align-items: start; gap: 15px; }
+.blockly-editor { display: grid; gap: 12px; min-width: 0; }
+.blockly-panel { min-width: 0; border: 1px solid var(--mas-border); border-radius: 12px; background: var(--mas-surface); }
+.blockly-panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 49px;
+  padding: 9px 12px;
+}
+.blockly-panel-heading h2 { font-size: 15px; }
+.blockly-library .blockly-panel-heading { border-bottom: 1px solid var(--mas-border); }
+.blockly-library-empty { padding: 17px 12px; color: var(--mas-muted); font-size: 13px; }
+.blockly-library-error { margin: 8px; width: auto; }
+.blockly-project-list { margin: 0; padding: 5px; list-style: none; max-height: 65vh; overflow-y: auto; }
+.blockly-project {
+  display: grid;
+  gap: 5px;
+  width: 100%;
+  min-height: 50px;
+  padding: 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--mas-text);
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.blockly-project:hover:enabled, .blockly-project[aria-pressed='true'] { background: var(--mas-hover); border-color: var(--mas-accent-border); }
+.blockly-project[aria-pressed='true'] { background: var(--mas-selected); }
+.blockly-project span { color: var(--mas-muted); font-size: 11px; }
+.blockly-details { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 11px 12px; }
+.blockly-name { display: flex; flex: 1 1 245px; min-width: 0; align-items: center; flex-wrap: wrap; gap: 7px; }
+.blockly-name label { flex: none; font-size: 13px; font-weight: 600; }
+.blockly-name .el-input { flex: 1 1 160px; min-width: 0; }
+.blockly-actions, .blockly-canvas-actions, .blockly-canvas-title { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; }
+.blockly-actions .el-button, .blockly-canvas-actions .el-button { margin-inline-start: 0; }
+.blockly-canvas-title span { color: var(--mas-muted); font-size: 12px; }
+.blockly-zoom { display: flex; gap: 4px; }
+.blockly-zoom .el-button { padding-inline: 9px; }
+.blockly-canvas-panel, .blockly-preview { overflow: hidden; }
+.blockly-canvas { position: relative; width: 100%; height: clamp(384px, 59dvh, 650px); border-top: 1px solid var(--mas-border); }
+.blockly-canvas svg { width: revert; height: revert; }
+.blockly-notice { padding: 8px 11px; border-radius: 7px; color: var(--mas-success); background: var(--mas-success-bg); font-size: 13px; }
+.blockly-preview .management-log { border-top: 1px solid var(--mas-console-border); }
+@media (max-width: 1000px) {
+  .blockly-workbench { grid-template-columns: minmax(140px, 175px) minmax(0, 1fr); }
+}
+@media (max-width: 820px) {
+  .blockly-workbench { grid-template-columns: 1fr; }
+  .blockly-project-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); max-height: 180px; }
+}
+@media (max-width: 480px) {
+  .blockly-actions, .blockly-canvas-actions { row-gap: 5px; }
+  .blockly-canvas { height: 420px; }
+}

@@ -37,9 +37,10 @@ export class AdapterCatalog {
   }
 }
 
-export function adapterFeature(spec: AdapterSpec): Feature {
+export function adapterFeature(spec: AdapterSpec, services?: { inject: string[]; provide: string[]; apply(ctx: Context): void }): Feature {
   return { id: spec.id, name: spec.title, description: spec.description, adapter: true, component: {
-    inject: ['mas.runner', 'mas.adapters'],
+    inject: ['mas.runner', 'mas.adapters', ...services?.inject ?? []],
+    provide: services?.provide,
     apply(ctx: Context) {
       const catalog = ctx.get('mas.adapters') as AdapterCatalog
       const runner = ctx.get('mas.runner') as Runner
@@ -52,6 +53,7 @@ export function adapterFeature(spec: AdapterSpec): Feature {
         })
         return () => { removeRunner(); deregister() }
       })
+      services?.apply(ctx)
     },
   } }
 }
