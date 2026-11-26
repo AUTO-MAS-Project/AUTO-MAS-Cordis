@@ -49,7 +49,7 @@ const pageLinks = computed(() => (currentPage.value?.links ?? []).flatMap(link =
 }))
 const groups = computed(() => {
   const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
-  const system = ['plugins', 'settings']
+  const system = ['plugins', 'logger', 'settings']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
     { title: '系统', pages: system.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
@@ -78,6 +78,7 @@ const signingIn = ref(false)
 const signingOut = ref(false)
 const refreshing = ref(false)
 const refreshVersion = ref(0)
+const loggerVersion = ref(0)
 const connected = ref(false)
 const serviceAvailable = ref(false)
 const appearance = shallowRef<AppearanceSnapshot>()
@@ -346,8 +347,13 @@ function connectEvents() {
   stream.addEventListener('message', (event) => {
     if (socket !== stream) return
     try {
-      if (JSON.parse(event.data)?.type === 'auth-changed') {
+      const type = JSON.parse(event.data)?.type
+      if (type === 'auth-changed') {
         void refreshAuth()
+        return
+      }
+      if (type === 'logger-changed') {
+        if (currentPage.value?.view === 'builtin:logger') loggerVersion.value++
         return
       }
     } catch { /* Other messages simply trigger a refresh. */ }
@@ -661,7 +667,8 @@ watch([currentPage, needsLogin], ([page, locked]) => {
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
 
           <div :key="currentPage.path ?? currentPage.id" class="widget-list">
-            <component :is="pageView" v-if="pageView" :page="currentPage" :refresh="refreshVersion"
+            <component :is="pageView" v-if="pageView" :page="currentPage"
+              :refresh="currentPage.view === 'builtin:logger' ? refreshVersion + loggerVersion : refreshVersion"
               @changed="refreshSoon" @navigate="navigate" />
             <PluginClientPage v-else-if="currentPage.viewModule" :key="currentPage.viewModule" :entry="currentPage.viewModule"
               :page="currentPage" :refresh="refreshVersion" @changed="refreshSoon" @navigate="navigate" />

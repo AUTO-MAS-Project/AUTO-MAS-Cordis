@@ -11,6 +11,7 @@ export type FeatureRuntime = {
   database: Store
   auth: WebAuth
   publish: () => void
+  publishLogs: () => void
   consumeSchedulerStartup: () => boolean
   isReloading: () => boolean
 }

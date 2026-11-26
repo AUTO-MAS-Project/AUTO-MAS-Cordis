@@ -1,6 +1,7 @@
 export const builtinSources: Record<string, string> = {
   storage: './builtin-plugins/storage.ts',
   webui: './builtin-plugins/webui.ts',
+  logger: './builtin-plugins/logger.ts',
   'script-manager': './builtin-plugins/script-manager.ts',
   emulators: './builtin-plugins/targets.ts',
   games: './builtin-plugins/targets.ts',

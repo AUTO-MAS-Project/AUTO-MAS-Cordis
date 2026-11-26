@@ -22,27 +22,27 @@ function isAddress(host: unknown): boolean {
     (host.startsWith('[') && host.endsWith(']') && isIP(host.slice(1, -1)) === 6))
 }
 
-// Export only explicit lifecycle messages. Other log payloads can contain
-// plugin exceptions, file contents, and configuration values.
+export function lifecycleMessage(message: Message): Message | undefined {
+  const [format, first, second] = message.args
+  if (message.name === 'loader' && message.type === 'info' && format === '%s component %C' &&
+    ['apply', 'reload', 'unload'].includes(first) && typeof second === 'string') {
+    return { ...message, args: [format, first, second.replace(/[\u0000-\u001f\u007f-\u009f]/gu, '?')] }
+  }
+  if (message.name === 'hmr') {
+    if (message.type === 'info' && format === hmrLogMessages.reconciled &&
+      message.args.length === 2 && Number.isSafeInteger(first) && first > 0) return message
+    if (message.args.length === 1 && typeof format === 'string' &&
+      (message.type === 'info' && hmrInfoMessages.has(format) || message.type === 'warn' && hmrWarningMessages.has(format))) return message
+  }
+  if (message.name === 'webui' && message.type === 'info' && format === webUiListeningFormat &&
+    message.args.length === 3 && isAddress(first) && Number.isInteger(second) && second > 0 && second <= 65535) {
+    return message
+  }
+}
+
 export class LoaderConsoleExporter extends ConsoleExporter {
   override export(message: Message) {
-    const [format, first, second] = message.args
-    if (message.name === 'loader') {
-      if (message.type === 'info' && format === '%s component %C' &&
-        ['apply', 'reload', 'unload'].includes(first) && typeof second === 'string') {
-        super.export({ ...message, args: [format, first, second.replace(/[\u0000-\u001f\u007f-\u009f]/gu, '?')] })
-      }
-    } else if (message.name === 'hmr') {
-      if (message.type === 'info' && format === hmrLogMessages.reconciled &&
-        message.args.length === 2 && Number.isSafeInteger(first) && first > 0) {
-        super.export(message)
-      } else if (message.args.length === 1 && typeof format === 'string' &&
-        (message.type === 'info' && hmrInfoMessages.has(format) || message.type === 'warn' && hmrWarningMessages.has(format))) {
-        super.export(message)
-      }
-    } else if (message.name === 'webui' && message.type === 'info' && format === webUiListeningFormat &&
-      message.args.length === 3 && isAddress(first) && Number.isInteger(second) && second > 0 && second <= 65535) {
-      super.export(message)
-    }
+    const entry = lifecycleMessage(message)
+    if (entry) super.export(entry)
   }
 }

@@ -73,7 +73,9 @@ export async function createApp(options: AppOptions) {
 
 async function assembleApp(context: Context, database: Store, options: AppOptions) {
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
-  if (options.loaderLogs || options.logWebAddress || hmrCapable) await context.use(LoaderConsoleExporter)
+  if (options.loaderLogs || options.logWebAddress || hmrCapable) {
+    await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
+  }
   const ws = new WebSocketServer({ noServer: true, maxPayload: 16384 })
   const socketRequests = new WeakMap<WebSocket, IncomingMessage>()
   const closeAuthSocket = (client: WebSocket) => {
@@ -89,20 +91,31 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   }
   auth.setEnabled(authEnabled)
   let eventTimer: ReturnType<typeof setTimeout> | undefined
+  let logEventTimer: ReturnType<typeof setTimeout> | undefined
   let publishing = true
   let revision = 0
+  const broadcast = (data: string) => {
+    for (const client of ws.clients) {
+      const request = socketRequests.get(client)
+      if (!request || !auth.authenticated(request)) closeAuthSocket(client)
+      else if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 65536) client.send(data)
+    }
+  }
   const publish = () => {
     if (!publishing || eventTimer) return
     eventTimer = setTimeout(() => {
       eventTimer = undefined
-      const data = JSON.stringify({ type: 'changed', revision: ++revision })
-      for (const client of ws.clients) {
-        const request = socketRequests.get(client)
-        if (!request || !auth.authenticated(request)) closeAuthSocket(client)
-        else if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 65536) client.send(data)
-      }
+      broadcast(JSON.stringify({ type: 'changed', revision: ++revision }))
     }, 125)
     eventTimer.unref()
+  }
+  const publishLogs = () => {
+    if (!publishing || logEventTimer || !ws.clients.size) return
+    logEventTimer = setTimeout(() => {
+      logEventTimer = undefined
+      broadcast('{"type":"logger-changed"}')
+    }, 125)
+    logEventTimer.unref()
   }
 
   const pluginRoot = resolve(options.dataDir, 'plugins')
@@ -112,7 +125,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   let pluginsReady = false
   let firstSchedulerStart = true
   const builtins = createBuiltinLoader({
-    dataDir: options.dataDir, database, auth, publish, isReloading: () => hotReloading,
+    dataDir: options.dataDir, database, auth, publish, publishLogs, isReloading: () => hotReloading,
     consumeSchedulerStartup() {
       const first = firstSchedulerStart
       firstSchedulerStart = false
@@ -182,7 +195,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   }
   await context.use(MasLoader)
   const loader = context.get('loader') as Loader
-  loader.enableLogs = options.loaderLogs === true
+  loader.enableLogs = options.loaderLogs === true || !options.headless
   const ids = new Map<string, string>()
   const adding = new Set<string>()
   const getStore = () => context.get('mas.store') as Store
@@ -224,7 +237,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       : feature.packageName ?? `@auto-masc/${feature.adapter ? 'adapter-' : ''}${feature.id}`
     const shortName = packageName.slice(packageName.lastIndexOf('/') + 1)
     const group = shortName.startsWith('theme-') || shortName.startsWith('masc-plugin-theme-') ? 'theme'
-      : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
+      : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
       : ['home', 'scripts', 'plans', 'scheduler', 'history'].includes(feature.id) ? 'workspace' : 'integration'
     return { id: feature.id, name: feature.name, packageName, group, description: feature.description, enabled: !entry?.disabled,
       required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
@@ -248,7 +261,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       const schema = schemas.get(id)
       const wire = schema ? describeSchema(schema) : database.get('plugin-schema', id)?.schema as SchemaNode | undefined
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', 'script-manager': '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
-        settings: '/settings', community: '/community', emulators: '/emulators', games: '/games' }
+        settings: '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const config = credential ? { username: credential.username } : await readConfig(id).catch(() => undefined)
@@ -406,7 +419,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const credential = authEntry ? auth.configuration() : undefined
     const config = credential ? { username: credential.username } : await readConfig(feature.id).catch(() => undefined)
     const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
-    const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : !authEntry
+    const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : !authEntry && (feature.id !== 'logger' || !options.headless)
     const enabled = feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
       (typeof persisted === 'boolean' ? persisted : defaultEnabled)
     ids.set(feature.id, await loader.create({ name: feature.id, disabled: !enabled, config }))
@@ -570,6 +583,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   const close = () => closing ??= (async () => {
     publishing = false
     clearTimeout(eventTimer)
+    clearTimeout(logEventTimer)
     const hmrEntry = ids.get('hmr')
     if (hmrEntry && !loader.resolve(hmrEntry).disabled) {
       await loader.update(hmrEntry, { disabled: true })

@@ -1,6 +1,6 @@
 import {
   Bell, Box, Calendar, Collection, Connection, DataAnalysis, Download, Grid, Histogram, Iphone,
-  List, Medal, Monitor, Operation, Setting, ShoppingBag, Timer, VideoPlay, Wallet,
+  List, Medal, Monitor, Operation, Setting, ShoppingBag, Tickets, Timer, VideoPlay, Wallet,
 } from '@element-plus/icons-vue'
 import type { Component } from 'vue'
 
@@ -18,6 +18,7 @@ const icons: Record<string, Component> = {
   grid: Grid,
   history: Timer,
   list: List,
+  logger: Tickets,
   maafw: Connection,
   market: ShoppingBag,
   monitor: Monitor,

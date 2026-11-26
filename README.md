@@ -37,6 +37,12 @@ Electron 使用 `npm run desktop`。关闭窗口可隐藏到托盘，通过托�
 
 账号认证插件 `@auto-masc/auth` 默认关闭。在「插件配置」保存账号和密码后启用，已打开的控制台会进入 `/login`。登录后返回原页面，可从顶栏退出。服务端仅保存加盐密码校验值。配置 `MAS_TOKEN` 且账号认证停用时，浏览器可用令牌登录。启用账号认证后，`MAS_TOKEN` 继续作为明确携带 Bearer 头的 API 客户端凭据。
 
+## 系统日志
+
+`@auto-masc/logger` 随 Web 控制台默认启用。在侧栏「系统日志」查看 Loader、HMR、WebUI 和插件发出的 Cordis 日志。页面支持按级别和来源或消息关键词筛选，也可以暂停刷新或关闭自动滚动。后端在内存保留最近 1,000 条，重启后从新进程的启动日志开始记录。
+
+插件可用 `ctx.logger('example').info('加载了 %d 个配置', count)` 写入系统日志。WebUI 沿用控制台认证，并遮盖常见凭据值。结构化参数和异常详情以占位文字呈现。专项脚本输出可在调度中心和运行历史查看。
+
 ## 插件配置声明
 
 插件配置页按组展示英文包名和运行状态，详情显示组件提供的服务和依赖。本项目的包默认省略 `@auto-masc/`，搜索也接受完整包名。专项执行器使用 `adapter-<专项>`，通知渠道使用 `notification-<渠道>`，例如 `adapter-maa` 和 `notification-webhook`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
