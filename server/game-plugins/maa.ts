@@ -162,14 +162,16 @@ export async function validateMaaRun(script: Script, signal?: AbortSignal) {
 
 async function runMaa(script: Script, options: RunOptions) {
   const { loginAccount, task, ...run } = await resolveMaaRun(script, options.signal)
-  if (!task) return runProcess({ ...script, ...run }, options)
+  // maa-cli emits task progress at Info, above its default Warn filter.
+  const launch = { ...script, ...run, env: { ...run.env, MAA_LOG: 'info' } }
+  if (!task) return runProcess(launch, options)
   const directory = await mkdtemp(join(tmpdir(), 'masc-maa-task-'))
   const path = join(directory, 'task.json')
   try {
     await writeFile(path, JSON.stringify(task), { mode: 0o600, signal: options.signal })
     const args = [...run.args]
     args[1] = path
-    await runProcess({ ...script, ...run, args }, {
+    await runProcess({ ...launch, args }, {
       ...options, log: line => options.log(line.replaceAll(loginAccount, '[已隐藏账号]')),
     })
   } finally {

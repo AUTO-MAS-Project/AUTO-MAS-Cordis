@@ -1,16 +1,55 @@
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test, type APIRequestContext } from '@playwright/test'
 import { createApp } from '../server/app.ts'
+import { Store } from '../server/storage.ts'
 
 let app: Awaited<ReturnType<typeof createApp>>
 let dataDir: string
 let address: string
+let maaReleaseFile: string
+const maaScriptId = 'maa-live-output-fixture'
+const maaLogin = 'private-maa-login-selector'
+
+async function seedMaaFixture() {
+  const cwd = join(dataDir, 'maa-cli-fixture')
+  maaReleaseFile = join(cwd, 'finish')
+  await mkdir(join(cwd, 'tasks'), { recursive: true })
+  await writeFile(join(cwd, 'tasks', 'daily.json'), JSON.stringify({ tasks: [{ type: 'StartUp' }] }))
+  await writeFile(join(cwd, 'run'), `
+    const { existsSync, readFileSync } = require('node:fs');
+    const task = JSON.parse(readFileSync(process.argv[2], 'utf8'));
+    console.error('WARN fixture resource warning');
+    if (process.env.MAA_LOG === 'info') {
+      console.error('INFO fixture task started for ' + task.tasks[0].params.account_name);
+    }
+    const deadline = setTimeout(() => process.exit(1), 15000);
+    const wait = setInterval(() => {
+      if (!existsSync(${JSON.stringify(maaReleaseFile)})) return;
+      clearTimeout(deadline);
+      clearInterval(wait);
+      console.log('fixture task finished');
+    }, 50);
+  `)
+  const store = new Store(dataDir)
+  try {
+    store.put('scripts', {
+      id: maaScriptId, name: 'MAA 日志托管', adapter: 'maa', cwd,
+      adapterConfig: { command: process.execPath, configRoot: cwd, task: 'daily' },
+    })
+    store.put('accounts', {
+      id: 'maa-live-output-account', scriptId: maaScriptId, name: '日志验证账号', loginAccount: maaLogin, enabled: true,
+    })
+  } finally {
+    store.close()
+  }
+}
 
 test.beforeAll(async () => {
   dataDir = await mkdtemp(join(tmpdir(), 'mas-scheduler-browser-'))
+  await seedMaaFixture()
   app = await createApp({ dataDir })
   app.server.listen(0, '127.0.0.1')
   await once(app.server, 'listening')
@@ -104,4 +143,28 @@ test('stop the selected queue without starting its remaining tasks', async ({ pa
   expect(data.rows).toEqual(expect.arrayContaining([expect.objectContaining({ accountId: second.id, status: 'cancelled' })]))
   expect(data.rows.find((row: { accountId: string }) => row.accountId === second.id)).not.toHaveProperty('id')
   await expect(workbench.getByLabel('选择运行记录').getByRole('option')).toHaveCount(2)
+})
+
+test('show MAA info logs during execution and hide the login selector', async ({ page }) => {
+  const previousLevel = process.env.MAA_LOG
+  process.env.MAA_LOG = 'warn'
+  try {
+    await page.goto(`${address}/scheduler`)
+    const workbench = page.getByRole('region', { name: '调度工作台' })
+    await workbench.getByLabel('运行目标').selectOption(`script:${maaScriptId}`)
+    await workbench.getByRole('button', { name: '开始执行' }).click()
+
+    const logs = workbench.getByLabel('任务日志')
+    await expect(logs).toContainText('WARN fixture resource warning')
+    await expect(logs).toContainText('INFO fixture task started for [已隐藏账号]')
+    await expect(logs).not.toContainText(maaLogin)
+    await expect(workbench.getByRole('button', { name: '停止执行' })).toBeVisible()
+
+    await writeFile(maaReleaseFile, '')
+    await expect(logs).toContainText('fixture task finished')
+    await expect(workbench.getByRole('button', { name: '开始执行' })).toBeEnabled()
+  } finally {
+    if (previousLevel === undefined) delete process.env.MAA_LOG
+    else process.env.MAA_LOG = previousLevel
+  }
 })

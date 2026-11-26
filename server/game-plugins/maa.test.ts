@@ -43,6 +43,7 @@ test('MAA runs a private per-account task while preserving the source task and r
     const task = JSON.parse(readFileSync(file, 'utf8'));
     writeFileSync(${JSON.stringify(receipt)}, JSON.stringify({ file, args, task }));
     console.log(task.tasks[0].params.account_name);
+    if (process.env.MAA_LOG === 'info') console.error('[INFO] Task started for ' + task.tasks[0].params.account_name);
   `)
   const lines: string[] = []
   const script = { id: 'maa-test', name: 'MAA test', adapter: 'maa', cwd: root, loginAccount: '0763',
@@ -56,6 +57,7 @@ test('MAA runs a private per-account task while preserving the source task and r
   assert.deepEqual(received.args, ['--batch', '--profile', 'mumu', '--addr', '127.0.0.1:5555'])
   assert.deepEqual(JSON.parse(await readFile(original, 'utf8')), template)
   await assert.rejects(() => access(received.file), { code: 'ENOENT' })
+  assert(lines.includes('[INFO] Task started for [已隐藏账号]'))
   assert(lines.every(line => !line.includes('0763')))
 })
 
