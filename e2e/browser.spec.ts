@@ -1,5 +1,5 @@
 import { once } from 'node:events'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, test } from '@playwright/test'
@@ -24,7 +24,7 @@ test.afterAll(async () => {
   if (dataDir) await rm(dataDir, { recursive: true, force: true })
 })
 
-test('settings groups notifications and legacy utility links open their plugin panels', async ({ page }) => {
+test('settings opens the first panel and keeps tab changes in browser history', async ({ page }) => {
   await page.goto(`${address}/devices`)
   await expect(page).toHaveURL(`${address}/plugins?plugin=devices`)
   await expect(page.getByRole('heading', { name: 'devices', exact: true })).toBeVisible()
@@ -35,9 +35,95 @@ test('settings groups notifications and legacy utility links open their plugin p
   }
   await expect(nav.getByRole('link', { name: '社区签到' })).toBeVisible()
   await nav.getByRole('link', { name: '设置', exact: true }).click()
-  await page.getByRole('link', { name: '通知' }).click()
-  await expect(page).toHaveURL(`${address}/settings/notifications`)
-  await expect(page.getByRole('region', { name: 'Webhook 通知', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(`${address}/settings`)
+  const heading = page.getByRole('heading', { name: '设置', exact: true })
+  const tabs = page.getByRole('tablist', { name: '设置分类' })
+  const appearance = tabs.getByRole('tab', { name: '外观', exact: true })
+  const notifications = tabs.getByRole('tab', { name: '通知设置', exact: true })
+  const appearancePanel = page.getByRole('tabpanel', { name: '外观', exact: true })
+  const notificationPanel = page.getByRole('tabpanel', { name: '通知设置', exact: true })
+  await expect(heading).toBeVisible()
+  await expect(appearance).toHaveAttribute('aria-selected', 'true')
+  await expect(appearancePanel.getByRole('region', { name: '主题与显示模式' })).toBeVisible()
+  const headingBox = (await heading.boundingBox())!
+  const tabsBox = (await tabs.boundingBox())!
+  const panelBox = (await appearancePanel.boundingBox())!
+  expect(headingBox.y + headingBox.height).toBeLessThanOrEqual(tabsBox.y)
+  expect(tabsBox.y + tabsBox.height).toBeLessThanOrEqual(panelBox.y)
+
+  await notifications.click()
+  await expect(page).toHaveURL(`${address}/settings?tab=notifications`)
+  await expect(heading).toBeVisible()
+  await expect(notifications).toHaveAttribute('aria-selected', 'true')
+  await expect(notificationPanel.getByRole('region', { name: 'Webhook 通知' })).toBeVisible()
+  await expect(appearancePanel).not.toBeVisible()
+
+  await page.goBack()
+  await expect(page).toHaveURL(`${address}/settings`)
+  await expect(appearancePanel).toBeVisible()
+  await page.goForward()
+  await expect(page).toHaveURL(`${address}/settings?tab=notifications`)
+  await expect(notificationPanel).toBeVisible()
+  await page.reload()
+  await expect(notificationPanel.getByRole('region', { name: 'Webhook 通知' })).toBeVisible()
+
+  await notifications.focus()
+  await page.keyboard.press('ArrowLeft')
+  await expect(appearance).toBeFocused()
+  await page.keyboard.press('Space')
+  await expect(page).toHaveURL(`${address}/settings?tab=appearance`)
+  await expect(appearancePanel).toBeVisible()
+
+  await page.setViewportSize({ width: 390, height: 850 })
+  await notifications.click()
+  await expect(notificationPanel).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('legacy settings routes open their matching tabs', async ({ page }) => {
+  for (const [path, tab, name] of [
+    ['/notifications', 'notifications', '通知设置'],
+    ['/settings/notifications', 'notifications', '通知设置'],
+    ['/settings/appearance', 'appearance', '外观'],
+  ]) {
+    await page.goto(`${address}${path}`)
+    await expect(page).toHaveURL(`${address}/settings?tab=${tab}`)
+    await expect(page.getByRole('tablist', { name: '设置分类' }).getByRole('tab', { name, exact: true })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('tabpanel', { name, exact: true })).toBeVisible()
+  }
+})
+
+test('settings tabs follow plugin contributions and fall back when an active tab is removed', async ({ page }) => {
+  const source = 'settings-browser-fixture.mjs'
+  await writeFile(join(dataDir, 'plugins', source), `
+    export default { inject: ['mas.settings'], apply(ctx) {
+      ctx.get('mas.settings').section(ctx, 'browser-fixture', {
+        title: '扩展测试设置',
+        components: [{ type: 'text', title: '插件测试配置', text: '来自 Cordis 插件的设置内容' }],
+      })
+    } }
+  `)
+  const action = async (id: string, input: Record<string, unknown>) => {
+    const response = await page.request.post(`${address}/api/ui/v1/actions`, { data: { id, input } })
+    const body = await response.json()
+    expect(response.ok(), JSON.stringify(body)).toBeTruthy()
+    return body.data as { id: string }
+  }
+  await page.goto(`${address}/settings`)
+  const tabs = page.getByRole('tablist', { name: '设置分类' })
+  const contributed = tabs.getByRole('tab', { name: '扩展测试设置', exact: true })
+  await expect(tabs.getByRole('tab', { name: '外观', exact: true })).toBeVisible()
+  await expect(contributed).toHaveCount(0)
+  const plugin = await action('plugins.install', { name: '浏览器设置测试插件', source, trusted: true })
+  await action('plugins.toggle', { id: plugin.id, enabled: true })
+  await contributed.click()
+  await expect(page).toHaveURL(`${address}/settings?tab=browser-fixture`)
+  await expect(page.getByRole('tabpanel', { name: '扩展测试设置' })).toContainText('来自 Cordis 插件的设置内容')
+
+  await action('plugins.toggle', { id: plugin.id, enabled: false })
+  await expect(contributed).toHaveCount(0)
+  await expect(page).toHaveURL(`${address}/settings`)
+  await expect(page.getByRole('tabpanel', { name: '外观', exact: true })).toBeVisible()
 })
 
 test('configure a script and run only the selected account from a regular browser', async ({ page }) => {

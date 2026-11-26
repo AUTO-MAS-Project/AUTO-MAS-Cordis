@@ -97,6 +97,8 @@ export interface Page {
   view?: string
   viewModule?: string
   links?: PageLink[]
+  tabs?: { id: string; label: string; href: string }[]
+  activeTab?: string
   components: Widget[]
 }
 

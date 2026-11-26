@@ -4,8 +4,10 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { Context } from 'cordis'
 import { createApp } from './app.ts'
-import type { Component, Page } from './ui.ts'
+import { SettingsService } from './settings.ts'
+import { UiRegistry, type Component, type Page } from './ui.ts'
 
 test('settings contributions and plugin panels follow their owners', async () => {
   const root = await mkdtemp(join(tmpdir(), 'masc-settings-'))
@@ -33,18 +35,37 @@ test('settings contributions and plugin panels follow their owners', async () =>
     }
 
     const settings = await page('/settings')
-    assert(settings.components.some(component => component.items?.some(item => item.href === '/settings/notifications')))
-    assert.equal((await page('/notifications')).path, '/settings/notifications')
-    assert((await page('/settings/notifications')).components.some(component => component.action === 'notifications.add'))
+    assert.equal(settings.id, 'settings')
+    assert.equal(settings.title, '设置')
+    assert.equal(settings.path, '/settings')
+    assert.equal(settings.parent, undefined)
+    assert.equal(settings.activeTab, 'appearance')
+    assert.deepEqual(settings.tabs?.[0], { id: 'appearance', label: '外观', href: '/settings?tab=appearance' })
+    assert(settings.tabs?.some(tab => tab.id === 'notifications' && tab.href === '/settings?tab=notifications'))
+    assert(settings.components.some(component => component.action === 'theme.appearance.save'))
+    assert(!settings.components.some(component => component.action === 'notifications.add'))
+    assert(!settings.components.some(component => component.title === '设置分类'))
+
+    for (const route of ['/notifications', '/settings/notifications', '/settings?tab=notifications']) {
+      const notifications = await page(route)
+      assert.equal(notifications.id, settings.id)
+      assert.equal(notifications.title, settings.title)
+      assert.equal(notifications.path, '/settings?tab=notifications')
+      assert.equal(notifications.activeTab, 'notifications')
+      assert.equal(notifications.parent, undefined)
+      assert.deepEqual(notifications.tabs, settings.tabs)
+      assert(notifications.components.some(component => component.action === 'notifications.add'))
+      assert(!notifications.components.some(component => component.action === 'theme.appearance.save'))
+    }
     await call('actions', 'plugins.toggle', { id: 'settings', enabled: false })
     assert.equal((await requestPage('/settings')).status, 404)
     assert.deepEqual(await call('query', 'notifications.list'), [])
     const fallback = await call<{ panels: Component[] }>('query', 'plugins.detail', { id: 'notifications' })
     assert(fallback.panels.some(component => component.action === 'notifications.add'))
     await call('actions', 'plugins.toggle', { id: 'settings', enabled: true })
-    assert.equal((await page('/notifications')).path, '/settings/notifications')
+    assert.equal((await page('/notifications')).path, '/settings?tab=notifications')
     const placed = await call<{ href: string; panels: Component[] }>('query', 'plugins.detail', { id: 'notifications' })
-    assert.equal(placed.href, '/settings/notifications')
+    assert.equal(placed.href, '/settings?tab=notifications')
     assert.equal(placed.panels.length, 0)
 
     const navigation = (await (await fetch(`${api}/pages`)).json()).pages as Page[]
@@ -70,13 +91,20 @@ test('settings contributions and plugin panels follow their owners', async () =>
       name: 'Settings fixture', source: 'settings-example.mjs', trusted: true,
     })
     await call('actions', 'plugins.toggle', { id: extension.id, enabled: true })
-    assert((await page('/settings/notifications')).components.some(component => component.title === '扩展通知'))
+    const merged = await page('/settings?tab=notifications')
+    assert.equal(merged.tabs?.filter(tab => tab.id === 'notifications').length, 1)
+    assert(merged.components.some(component => component.title === '扩展通知'))
+    assert(merged.components.some(component => component.action === 'notifications.add'))
     await call('actions', 'plugins.toggle', { id: 'notifications', enabled: false })
     const remaining = await page('/settings/notifications')
     assert(remaining.components.some(component => component.title === '扩展通知'))
     assert(!remaining.components.some(component => component.action === 'notifications.add'))
     await call('actions', 'plugins.toggle', { id: extension.id, enabled: false })
     assert.equal((await requestPage('/settings/notifications')).status, 404)
+    const fallbackTab = await page('/settings?tab=notifications')
+    assert.equal(fallbackTab.path, '/settings')
+    assert.equal(fallbackTab.activeTab, 'appearance')
+    assert(!fallbackTab.tabs?.some(tab => tab.id === 'notifications'))
 
     await call('actions', 'plugins.toggle', { id: 'devices', enabled: false })
     const devices = await call<{ panels?: Component[] }>('query', 'plugins.detail', { id: 'devices' })
@@ -85,4 +113,29 @@ test('settings contributions and plugin panels follow their owners', async () =>
     await app?.close()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('settings publishes scoped tab changes and leaves an empty tab set when no plugin contributes', async () => {
+  const ctx = new Context()
+  const ui = new UiRegistry()
+  let changes = 0
+  const settings = new SettingsService(ctx, ui, () => changes++)
+  try {
+    const late = await ctx.plugin({ apply(scope) {
+      settings.section(scope, 'later', { title: '稍后', components: [{ type: 'text', title: '稍后的设置' }] })
+    } }).await()
+    const early = await ctx.plugin({ apply(scope) {
+      settings.section(scope, 'priority', { title: '优先', order: -1, components: [{ type: 'text', title: '优先设置' }] })
+    } }).await()
+    assert.equal(changes, 2)
+    assert.equal(ui.resolve('/settings')?.activeTab, 'priority')
+    await early.dispose()
+    assert.equal(ui.resolve('/settings?tab=priority')?.activeTab, 'later')
+    await late.dispose()
+    assert.equal(changes, 4)
+    const empty = ui.resolve('/settings')!
+    assert.equal(empty.activeTab, undefined)
+    assert.deepEqual(empty.tabs, [])
+    assert.deepEqual(empty.components, [])
+  } finally { await ctx.fiber.dispose() }
 })

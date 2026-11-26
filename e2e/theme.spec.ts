@@ -62,7 +62,9 @@ test('preview stays in one tab and saving a theme updates a running workbench', 
     const before = await primary(page)
     await workbench.evaluate(node => node.setAttribute('data-test-live-instance', 'same'))
 
-    await settings.goto(`${origin}/settings/appearance`)
+    await settings.goto(`${origin}/settings`)
+    const tabs = settings.getByRole('tablist', { name: '设置分类' })
+    await expect(tabs.getByRole('tab', { name: '外观' })).toHaveAttribute('aria-selected', 'true')
     const form = settings.getByRole('region', { name: '主题与显示模式' })
     await choose(settings, form, '主题', '铃兰')
     await choose(settings, form, '显示模式', '深色')
@@ -72,6 +74,15 @@ test('preview stays in one tab and saving a theme updates a running workbench', 
     expect(await primary(page)).toEqual(before)
     await form.getByRole('button', { name: '取消预览' }).click()
     await expect.poll(() => primary(settings)).toBe(before)
+
+    await choose(settings, form, '主题', '铃兰')
+    await form.getByRole('button', { name: '预览', exact: true }).click()
+    await expect.poll(() => primary(settings)).toBe('#386650')
+    await tabs.getByRole('tab', { name: '通知设置' }).click()
+    await expect(settings).toHaveURL(`${origin}/settings?tab=notifications`)
+    await expect.poll(() => primary(settings)).toBe(before)
+    await tabs.getByRole('tab', { name: '外观' }).click()
+    await expect(settings).toHaveURL(`${origin}/settings?tab=appearance`)
 
     await choose(settings, form, '主题', '铃兰')
     await choose(settings, form, '显示模式', '深色')

@@ -23,7 +23,7 @@ export default function createFeature(): Feature {
       })
       ctx.inject(['mas.settings'], scope => {
         const settings = scope.get('mas.settings') as SettingsService
-        settings.section(scope, 'appearance', { title: '外观', pluginId: 'appearance', components })
+        settings.section(scope, 'appearance', { title: '外观', pluginId: 'appearance', order: -10, components })
       })
     } },
   }

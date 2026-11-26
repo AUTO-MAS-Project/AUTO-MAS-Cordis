@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
 import type { AuthStatus, Page } from './api'
+import SettingsTabs from './SettingsTabs.vue'
 import ThemeIcon from './ThemeIcon.vue'
 import WidgetSection from './WidgetSection.vue'
 import { pageIcon } from './icons'
@@ -87,7 +88,8 @@ const systemColor = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(systemColor.matches)
 const appearanceScreen = computed(() => {
   if (needsLogin.value) return false
-  return location.value.pathname === '/settings/appearance' ||
+  return (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
+    location.value.pathname === '/settings/appearance' ||
     (location.value.pathname === '/plugins' && selectedPlugin.value?.replace(/^@auto-masc\//, '') === 'appearance')
 })
 const theme = computed(() => resolveTheme(appearance.value, appearanceScreen.value ? themePreview.value : undefined, systemDark.value))
@@ -232,7 +234,8 @@ function changeLocation() {
   mobileNav.value = false
   if (last.pathname === '/plugins' && updated.pathname === '/plugins' && last.hash === updated.hash) return
   window.scrollTo({ top: 0 })
-  if (!pending.value || pageRequest) void loadPages(true)
+  const changingTab = currentPage.value?.id === 'settings' && last.pathname === '/settings' && updated.pathname === '/settings'
+  if (!pending.value || pageRequest) void loadPages(!changingTab)
 }
 
 function navigate(href: string) {
@@ -254,8 +257,15 @@ function followLink(event: MouseEvent) {
 
 function canonicalLocation(page: Page, requested: URL, legacy?: Page) {
   const canonical = internalUrl(pageHref(page))
-  if (!canonical || (!legacy && canonical.pathname === requested.pathname)) return
-  canonical.search ||= requested.search
+  if (!canonical) return
+  const tabbedSettings = page.id === 'settings' && page.tabs !== undefined
+  if (!legacy && canonical.pathname === requested.pathname &&
+    (!tabbedSettings || canonical.searchParams.get('tab') === requested.searchParams.get('tab'))) return
+  if (tabbedSettings) {
+    for (const [key, value] of requested.searchParams) {
+      if (key !== 'tab') canonical.searchParams.append(key, value)
+    }
+  } else canonical.search ||= requested.search
   if (!legacy) canonical.hash ||= requested.hash
   window.history.replaceState(null, '', canonical.href)
   location.value = canonical
@@ -284,7 +294,11 @@ async function loadPages(navigation = false) {
     serviceAvailable.value = true
     const requested = location.value
     const legacy = legacyPage(requested, loaded)
-    const path = legacy ? pageHref(legacy) : requested.pathname
+    let path = legacy ? pageHref(legacy) : requested.pathname
+    const tab = requested.searchParams.get('tab')
+    if ((path === '/settings' || path === '/settings/') && tab !== null) {
+      path = `/settings?${new URLSearchParams({ tab })}`
+    }
     try {
       const page = await getPage(path, controller.signal)
       if (controller.signal.aborted) return
@@ -662,11 +676,17 @@ watch([currentPage, needsLogin], ([page, locked]) => {
                 {{ link.label }}<ArrowRight v-if="link.primary" aria-hidden="true" />
               </a>
             </div>
+            <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab" />
           </header>
 
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
 
-          <div :key="currentPage.path ?? currentPage.id" class="widget-list">
+          <div :key="currentPage.activeTab ? `${currentPage.id}:${currentPage.activeTab}` : currentPage.path ?? currentPage.id"
+            class="widget-list" :id="currentPage.activeTab ? 'settings-tabpanel' : undefined"
+            :role="currentPage.activeTab ? 'tabpanel' : undefined"
+            :tabindex="currentPage.activeTab ? 0 : undefined"
+            :aria-labelledby="currentPage.activeTab ? `settings-tab-${currentPage.activeTab}` : undefined"
+            :aria-busy="currentPage.activeTab && refreshing ? true : undefined">
             <component :is="pageView" v-if="pageView" :page="currentPage"
               :refresh="currentPage.view === 'builtin:logger' ? refreshVersion + loggerVersion : refreshVersion"
               @changed="refreshSoon" @navigate="navigate" />
