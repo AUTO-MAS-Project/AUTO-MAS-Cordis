@@ -1,0 +1,117 @@
+# AUTO-MASC
+
+AUTO-MASC（Make All Script Cordis，简称 MASC）是独立于旧安装目录数据的 Web 优先自动化控制台。旧项目的功能对照基线是 `d115f788ec1d046664485608db1f1776b30b57c1`。
+
+## 启动
+
+需要 Node.js 24。以下命令在 `cordis-mas` 目录运行。
+
+```sh
+npm ci
+npm run build
+npm start
+```
+
+浏览器入口为 `http://127.0.0.1:5141`。首次启动或修改正式版前端资源后执行 `npm run build`，日常基准测试直接运行 `npm start`。正式版默认使用 `~/.cordis-mas` 并输出 Cordis Loader 的组件应用、重载和卸载日志。关掉浏览器窗口后，后端继续调度。
+
+开发时运行 `npm run dev`，打开终端给出的 Vite 地址（默认 `http://127.0.0.1:5173`）。这条命令同时启动 Vite 和启用 Cordis HMR 的后端，并把同源 API 和 WebSocket 代理到实际的后端端口。开发后端默认选择空闲的回环端口，可以用 `MAS_PORT` 指定。只调试后端可运行 `npm run dev:server`。已有后端时，可运行 `npm run dev:web` 单独启动 Vite，并用 `CORDIS_MAS_WEB_BACKEND` 指定代理地址。
+
+`npm start`、`npm run dev` 和 `npm run dev:server` 默认共用 `~/.cordis-mas`。同一数据目录由一个后端独占，切换启动方式时先退出旧后端。需要同时运行两套配置时，用 `MAS_DATA_DIR` 显式指定另一份数据目录。旧版开发数据可通过指定 `~/.cordis-mas-dev` 继续访问。
+
+「插件配置」中的 `hmr` 在 `npm run dev` 和 `npm run dev:server` 下默认启用，在 `npm start` 下默认停用。手动启停只影响当前启动模式。HMR 的监听、重载和异常提示使用与 Loader 相同的 Cordis 控制台日志格式，WebUI 监听地址由 `webui` 日志输出。
+
+保存 `server/` 下发行版插件或开发数据目录 `plugins/` 下的本地、市场插件及其模块依赖，Cordis 会重新应用受影响的组件并保留已保存的配置。监听支持 JavaScript、Node.js 可直接运行的 TypeScript 和 JSON。任务或插件配置变更进行中时，重载会延后。开发本地插件时，可在 `plugins/` 下直接维护源码并登记入口。宿主启动代码及原生扩展的变更需要重启。市场包更换登记入口时需要重新安装该包。 [Cordis HMR 机制](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
+
+Electron 使用 `npm run desktop`。关闭窗口可隐藏到托盘，通过托盘退出可停止由桌面端启动的后端。运行 `npm run package:dir` 可生成当前主机上的解包目录，`npm run package:desktop` 可生成当前系统的安装产物。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `MAS_HOST`、`MAS_PORT` | 后端监听地址和端口，默认 `127.0.0.1:5141`。`npm run dev` 使用回环地址和空闲端口，也接受显式的 `MAS_PORT` |
+| `MAS_DATA_DIR` | SQLite 和本地插件目录，可以显式指定独立的测试配置 |
+| `MAS_WORK_ROOTS` | 允许浏览的后端目录，用系统路径列表分隔符连接 |
+| `MAS_TOKEN` | 设置 Web 管理令牌，非回环监听必填 |
+| `MAS_HEADLESS=1` | 保留调度和健康检查，关闭 Web 控制台 |
+| `MAS_DESKTOP_URL` | 桌面端连接已经运行的回环地址，桌面退出后独立后端继续运行 |
+
+远程访问使用 HTTPS 反向代理，保留请求的 `Host`，并转发 `/api/ui/v1/events` 的 WebSocket 升级。应用控制的是服务器上的脚本、目录和设备。
+
+账号认证插件 `@auto-masc/auth` 默认关闭。在「插件配置」保存账号和密码后启用，已打开的控制台会进入 `/login`。登录后返回原页面，可从顶栏退出。服务端仅保存加盐密码校验值。配置 `MAS_TOKEN` 且账号认证停用时，浏览器可用令牌登录。启用账号认证后，`MAS_TOKEN` 继续作为明确携带 Bearer 头的 API 客户端凭据。
+
+## 插件配置声明
+
+插件配置页按组展示英文包名和运行状态，详情显示组件提供的服务和依赖。本项目的包默认省略 `@auto-masc/`，搜索也接受完整包名。专项执行器使用 `adapter-<专项>`，通知渠道使用 `notification-<渠道>`，例如 `adapter-maa` 和 `notification-webhook`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
+
+```ts
+import Schema from 'schemastery'
+
+export const Config = Schema.intersect([
+  Schema.object({
+    endpoint: Schema.string().role('link').description('API 地址').required(),
+    token: Schema.string().role('secret').description('访问令牌'),
+    retry: Schema.boolean().default(false).description('是否重试'),
+  }).description('连接设置'),
+  Schema.union([
+    Schema.object({
+      retry: Schema.const(true).required(),
+      attempts: Schema.natural().min(1).max(10).default(3).role('slider'),
+    }),
+    Schema.object({}),
+  ]),
+])
+```
+
+可以为字段声明默认值、说明、隐藏或禁用、折叠、正则和范围，也可以组合对象、元组、字典、数组、单选和条件分支。转换函数由后端运行。密码已有值会保存在后端，浏览器将留空视为保留。默认不执行插件提供的浏览器代码，框架专用的会话计算和自定义 Vue 控件需要插件自行适配。相关接口见 [Schemastery](https://github.com/shigma/schemastery) 和 [Koishi 配置构型](https://koishi.chat/zh-CN/schema/)。
+
+路径可用 `Schema.string().role('path', { filters: ['.json', 'directory'], allowCreate: true })` 声明。仓库内部也提供 `server/schema.ts` 中等价的 `Schema.path()`。浏览器选择器提供文件名或目录名，控制台用名称查找 `MAS_WORK_ROOTS` 下的候选路径。确认后表单使用后端校验过的绝对路径。浏览器也可直接浏览后端目录，整个选择流程只提交路径。
+
+插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件可在 `ctx.inject(['mas.settings'], scope => …)` 内调用 `section(scope, id, { title, description?, aliases?, pluginId?, components })`。相同的设置分组 ID 会在 `/settings/<id>` 合并显示各插件登记的控件。声明 `pluginId` 时，设置启用期间会将该插件面板移至该分组，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
+
+## 运行引擎与调度节点
+
+所有托管经同一个执行器进入「准备模拟器和游戏 → 启动脚本 → 完成脚本 → 结束任务」。在「运行历史 → 查看详情」可查看阶段、状态和时间。流程失败或取消时，未开始的阶段标记为跳过，结束阶段仍处理已取得的资源。
+
+从「工作区」打开「模拟器管理」或「游戏管理」保存目标，再在托管配置中关联。模拟器管理等待 ADB 和 Android 启动完成，游戏管理支持 ADB 应用和 Windows/Linux 前台程序。管理器复用已运行的目标，并清理本次启动且可确认归属的进程。已有专项可以沿用原生程序的设备和游戏配置，运行步骤会显示「上游托管」。
+
+`mas.scripts` 管理保存的托管、账号及运行快照。通过 `scripts.run` 提交 `overrides.config` 或 `overrides.params` 可覆盖本次参数，系统保留保存的配置。明日方舟托管可在独立的「MAA 更新」插件配置运行前或运行后使用 `maa update --batch` 更新 MaaCore 和资源，两项默认关闭。
+
+Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。
+
+在「新建托管」中选择「Node.js 工作流节点」，填写本机模块和 JSON 输入，再把托管加入调度队列。Blockly 编辑器可生成相同契约的模块，由后端子进程执行。模块以 AUTO-MASC 后端账户的权限运行，应使用受信任的本机代码。
+
+```js
+// example.mjs
+export default async function run({ input, signal, log }) {
+  signal.throwIfAborted()
+  log('开始执行节点')
+  return { result: Number(input.value) + 1 }
+}
+```
+
+## 插件与迁移
+
+- Cordis Loader 负责发行版组件的启动和停用。业务插件在服务作用域登记查询、动作及页面，Web 渲染器按声明呈现。自定义模块可放在数据目录的 `plugins/` 中，在插件中心登记后手动启用。
+- 托管管理先选择专项，再进入独立配置页。托管详情里管理账号。调度中心的「新建任务」选择本次托管或队列、运行起点和账号范围。新建队列在独立页面保存定时规则。
+- 游戏专项按上游入口独立注册。适用版本和运行条件见 [专项说明](server/game-plugins/README.md)。线上市场查询 npm 中带 `cordis-mas-plugin` 关键字的包，安装时填写固定版本并校验 SHA-512。插件包应交付可直接导入的 JavaScript 和所需依赖，并在包清单声明入口。新安装的插件由用户单独启用。
+- 支持通用进程和 MaaFramework ProjectInterface V2 项目。MaaFramework 通过官方 `@maaxyz/maa-node` 在独立子进程运行。主机设备插件详情可检查 ADB，Windows 可使用 Win32 控制器。
+- 「社区签到」目前支持使用已签发的云原神凭据手动签到或设定每日签到。自动签到按北京时间每天最多尝试一次，失败后可以手动重试。凭据加密保存在本机。
+- 旧数据可在「插件配置」的「数据管理」中预览和导入。导入保留可识别的托管、账号、队列、计划、模拟器和游戏配置 ID 及关联，脚本路径可在对应托管详情查看。待核对的记录初始停用，旧运行历史可选导入。
+- 插件启用时可通过 `/mcp` 查询已配置的托管、队列、运行历史和日志，并启动或停止已有任务。配置 `MAS_TOKEN` 的实例使用 Bearer 令牌。
+- 基线功能的逐项实现及验证范围见 [功能对照](docs/parity.md)。
+
+## 应用更新发布源
+
+将 AUTO-MASC 安装包及发行清单放在受信的 HTTPS 地址，在「应用更新」设置清单 URL。清单需要包含 `version` 和 `assets` 数组。每个 `assets` 项包含 `platform`、`arch`、`name`、`url`、`size`（字节）和 `sha256`（64 位十六进制字符）。`platform` 与 Node 的 `process.platform` 一致，如 `win32`、`darwin`、`linux`。`arch` 使用 `x64` 或 `arm64`。检查时会按宿主平台和版本选择安装包，文件大小和摘要核对通过后才提供下载。安装由用户关闭应用后运行对应安装包。
+
+## 验证
+
+```sh
+npm test
+npm run typecheck
+npm run build
+npx playwright install chromium
+npm run test:browser
+```
+
+浏览器测试可以用 `MAS_BROWSER_EXECUTABLE` 指向已安装的 Chromium 或 Edge。它使用临时数据目录，验证纯浏览器脚本执行以及桌面、平板和窄屏布局。
+
+Windows 桌面可用 `node desktop/smoke.mjs` 检查自管后端和附接模式。打包后也可用 `MAS_PACKAGED_EXE` 指向解包目录内的应用执行同一检查。

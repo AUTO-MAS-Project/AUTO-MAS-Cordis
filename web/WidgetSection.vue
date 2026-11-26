@@ -1,0 +1,472 @@
+<script setup lang="ts">
+import { ArrowDown, ArrowRight, ArrowUp, Download, Files, Refresh, Tickets } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { act, errorMessage, query } from './api'
+import type { Field, FieldValue, Option, RowAction, Widget } from './api'
+import { desktop } from './desktop'
+import { metricIcon } from './icons'
+import { expandHref, internalHref } from './navigation'
+import RowActionButtons from './RowActionButtons.vue'
+import PathPicker from './PathPicker.vue'
+const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
+
+type Row = Record<string, unknown>
+type FormValue = FieldValue | FieldValue[] | null | undefined
+
+const props = defineProps<{ widget: Widget; refresh: number; compactTables: boolean }>()
+const emit = defineEmits<{ changed: []; navigate: [href: string] }>()
+
+const data = ref<unknown>()
+const loading = ref(false)
+const error = ref('')
+const actionError = ref('')
+const actionResult = ref('')
+const submitting = ref(false)
+const activeRowAction = ref<{ action: string; index: number }>()
+const values = reactive<Record<string, FormValue>>(Object.create(null))
+const fieldOptions = reactive<Record<string, Option[]>>({})
+const fieldErrors = reactive<Record<string, string>>({})
+const readingFiles = reactive<Record<string, File>>({})
+const canSubmit = computed(() => !Object.keys(readingFiles).length)
+const schemaDraft = ref(props.widget.initialValue)
+const schemaEdited = ref(false)
+const schemaValid = ref(true)
+const savingDownload = ref(false)
+const availableDownloadQuery = ref<string>()
+const download = computed(() => {
+  if (!props.widget.download) return undefined
+  if (props.widget.downloadAvailableQuery && availableDownloadQuery.value !== props.widget.downloadAvailableQuery) return undefined
+  try {
+    const url = new URL(props.widget.download, window.location.href)
+    if (url.origin === window.location.origin && ['http:', 'https:'].includes(url.protocol)) return url.href
+  } catch {
+    return undefined
+  }
+})
+
+const visibleFields = computed(() => (props.widget.fields ?? []).filter(field => {
+  const rule = field.visibleWhen
+  if (!rule) return true
+  if (Object.hasOwn(props.widget.fixed ?? {}, rule.key)) return props.widget.fixed?.[rule.key] === rule.equals
+  const controllingField = props.widget.fields?.find(candidate => candidate.key === rule.key)
+  const controllingValue = controllingField ? fieldValue(controllingField) : props.widget.initial?.[rule.key]
+  return controllingValue === rule.equals
+}))
+const fieldSources = computed(() => visibleFields.value.filter(field => field.source))
+const choices = computed(() => (props.widget.items ?? []).flatMap(item => {
+  const href = internalHref(item.href)
+  return href ? [{ ...item, href }] : []
+}))
+const metrics = computed(() => {
+  if (Array.isArray(data.value)) {
+    return data.value.flatMap((value, index) => isRecord(value) ? [{
+      label: value.label ?? value.key ?? index + 1,
+      value: value.value,
+      detail: value.detail,
+    }] : [])
+  }
+  if (!isRecord(data.value)) return []
+  return Object.entries(data.value).map(([label, value]) => ({ label, value, detail: undefined }))
+})
+
+const rows = computed(() => toList(data.value).filter(isRecord))
+const columns = computed(() => props.widget.columns ?? Object.keys(rows.value[0] ?? {}).map(key => ({ key, label: key })))
+const logs = computed(() => {
+  if (typeof data.value === 'string') return data.value.split(/\r?\n/).filter(Boolean)
+  return toList(data.value).map(line => {
+    if (!isRecord(line) || line.message === undefined) return display(line)
+    return [line.timestamp ?? line.time, line.level, line.message]
+      .filter(value => value !== undefined).map(display).join('  ')
+  })
+})
+
+let controller: AbortController | undefined
+let refreshQueued = false
+let disposed = false
+let queryInput: Row | undefined
+
+function isRecord(value: unknown): value is Row {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isFieldValue(value: unknown): value is FieldValue {
+  return ['string', 'number', 'boolean'].includes(typeof value)
+}
+
+function toList(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value
+  if (isRecord(value)) {
+    const items = value.rows ?? value.items ?? value.records ?? value.logs
+    if (Array.isArray(items)) return items
+  }
+  return []
+}
+
+function display(value: unknown): string {
+  if (value === undefined || value === null || value === '') return '—'
+  if (typeof value === 'boolean') return value ? '是' : '否'
+  if (Array.isArray(value)) return value.map(display).join('、') || '—'
+  if (isRecord(value)) return JSON.stringify(value)
+  return String(value)
+}
+
+function statusColor(key: string, value: unknown) {
+  if (!/status|state|enabled|loaded|running/i.test(key) || value == null || value === '') return undefined
+  if (value === true || /^(active|enabled|success|completed|succeeded|online|loaded|已启用|成功|已完成|在线)$/i.test(String(value))) return 'success'
+  if (/^(failed|error|failure|失败|错误)$/i.test(String(value))) return 'danger'
+  if (/^(running|in.progress|scheduled|paused|运行中|已计划|已暂停)$/i.test(String(value))) return 'warning'
+  if (/^(queued|pending|等待中|排队中)$/i.test(String(value))) return 'primary'
+  return 'info'
+}
+
+function fieldValue(field: Field): FormValue {
+  if (field.key in values) return values[field.key]
+  const value = isRecord(data.value) ? data.value[field.key] : undefined
+  if (isFieldValue(value) || (Array.isArray(value) && value.every(isFieldValue))) return value
+  return (Object.hasOwn(props.widget.initial ?? {}, field.key) ? props.widget.initial?.[field.key] : undefined)
+    ?? field.default ?? (field.kind === 'boolean' ? false : undefined)
+}
+
+function setField(field: Field, value: FormValue) {
+  values[field.key] = value
+  delete fieldErrors[field.key]
+  actionError.value = ''
+}
+
+function inputText(field: Field) {
+  return fieldValue(field)?.toString() ?? ''
+}
+
+function inputNumber(field: Field) {
+  const value = fieldValue(field)
+  return typeof value === 'number' ? value : null
+}
+
+function selectValue(field: Field) {
+  if (field.kind === 'multiselect') return orderedSelection(field)
+  const value = fieldValue(field)
+  return isFieldValue(value) ? value : undefined
+}
+
+function orderedSelection(field: Field) {
+  const value = fieldValue(field)
+  return Array.isArray(value) ? value : []
+}
+
+function optionsFor(field: Field) {
+  return fieldOptions[field.key] ?? field.options ?? []
+}
+
+function moveSelection(field: Field, index: number, direction: number) {
+  const selected = [...orderedSelection(field)]
+  const next = index + direction
+  if (next < 0 || next >= selected.length) return
+  const [value] = selected.splice(index, 1)
+  selected.splice(next, 0, value)
+  setField(field, selected)
+}
+
+async function readFile(field: Field, event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  setField(field, undefined)
+  delete readingFiles[field.key]
+  if (!file) return
+  readingFiles[field.key] = file
+  try {
+    if (file.size > 8 * 1024 * 1024) throw new Error('文件大小不能超过 8 MiB')
+    const contents = JSON.stringify(JSON.parse(await file.text()))
+    if (readingFiles[field.key] === file) setField(field, contents)
+  } catch (cause) {
+    if (readingFiles[field.key] !== file) return
+    fieldErrors[field.key] = cause instanceof SyntaxError ? '请选择有效的 JSON 文件' : (cause as Error).message
+    input.value = ''
+  } finally {
+    if (readingFiles[field.key] === file) delete readingFiles[field.key]
+  }
+}
+
+async function saveDownload() {
+  if (!desktop?.saveFile || !download.value || props.widget.binaryDownload || savingDownload.value) return
+  savingDownload.value = true
+  actionError.value = ''
+  try {
+    const response = await fetch(download.value, { redirect: 'error' })
+    if (!response.ok) {
+      const result = await response.json().catch(() => null)
+      throw new Error(typeof result?.error === 'string' ? result.error : `下载失败（HTTP ${response.status}）`)
+    }
+    const disposition = response.headers.get('Content-Disposition')
+    const suggestedName = disposition?.match(/filename="?([^";]+)"?/i)?.[1] ?? 'cordis-mas.json'
+    const contents = await response.text()
+    await desktop.saveFile({ title: props.widget.title, suggestedName, contents })
+  } catch (cause) {
+    actionError.value = cause instanceof Error ? cause.message : '无法保存下载文件'
+  } finally {
+    savingDownload.value = false
+  }
+}
+
+async function refreshData() {
+  if (disposed) return
+  if (controller) {
+    refreshQueued = true
+    return
+  }
+  const availability = props.widget.downloadAvailableQuery
+  if (!props.widget.query && !fieldSources.value.length && !availability) return
+
+  error.value = ''
+  loading.value = true
+  const request = new AbortController()
+  controller = request
+
+  const queries = []
+  if (props.widget.query) {
+    const input = { ...queryInput, ...props.widget.queryInput }
+    queries.push(query(props.widget.query, input, request.signal).then(result => {
+      if (!request.signal.aborted) {
+        data.value = result
+        if (props.widget.type === 'schema-form' && !schemaEdited.value) schemaDraft.value = result
+      }
+    }))
+  }
+  if (availability) {
+    queries.push(query(availability, undefined, request.signal).then(result => {
+      if (!request.signal.aborted) availableDownloadQuery.value = result === true ? availability : undefined
+    }).catch(error => {
+      if (!request.signal.aborted) availableDownloadQuery.value = undefined
+      throw error
+    }))
+  }
+  for (const field of fieldSources.value) {
+    queries.push(query(field.source!, undefined, request.signal).then(result => {
+      if (request.signal.aborted) return
+      fieldOptions[field.key] = toList(result).flatMap(option => {
+        if (!isRecord(option) || !isFieldValue(option.value)) return []
+        return [{ label: String(option.label ?? option.value), value: option.value }]
+      })
+    }))
+  }
+  const results = await Promise.allSettled(queries)
+  if (request.signal.aborted) return
+  const failure = results.find(result => result.status === 'rejected')
+  if (failure) error.value = errorMessage(failure.reason)
+  controller = undefined
+  loading.value = false
+  if (refreshQueued) {
+    refreshQueued = false
+    void refreshData()
+  }
+}
+
+async function invokeAction(id: string, input: Row, showResult?: boolean, successHref?: string) {
+  actionError.value = ''
+  actionResult.value = ''
+  try {
+    const result = await act(id, input)
+    if (disposed) return false
+    if (showResult && result !== undefined) actionResult.value = typeof result === 'string' ? result : JSON.stringify(result, null, 2)
+    const message = isRecord(result) && typeof result.message === 'string' ? result.message : '操作已完成'
+    ElMessage.success(message)
+    const href = successHref && expandHref(successHref, { ...input, ...(isRecord(result) ? result : undefined) })
+    if (href) emit('navigate', href)
+    else emit('changed')
+    return true
+  } catch (cause) {
+    actionError.value = errorMessage(cause)
+    return false
+  }
+}
+
+async function submitForm() {
+  if (submitting.value || !canSubmit.value) return
+  const input = Object.fromEntries(visibleFields.value.flatMap(field => {
+    const value = fieldValue(field)
+    const empty = value == null || (typeof value === 'string' && value.trim() === '') || (Array.isArray(value) && !value.length)
+    if (field.required && empty && !fieldErrors[field.key]) fieldErrors[field.key] = `请填写${field.label}`
+    return value == null ? [] : [[field.key, value]]
+  }))
+  if (visibleFields.value.some(field => fieldErrors[field.key])) return
+
+  if (!props.widget.action) {
+    queryInput = input
+    await refreshData()
+    return
+  }
+
+  submitting.value = true
+  try {
+    if (await invokeAction(props.widget.action, { ...input, ...props.widget.fixed }, props.widget.result, props.widget.successHref)) {
+      for (const field of props.widget.fields ?? []) {
+        if (field.kind === 'password' && Object.hasOwn(values, field.key)) setField(field, '')
+      }
+    }
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function submitSchema() {
+  if (!props.widget.action || submitting.value || !schemaValid.value) return
+  submitting.value = true
+  try {
+    const saved = await invokeAction(props.widget.action, { config: schemaDraft.value ?? null, ...props.widget.fixed }, props.widget.result, props.widget.successHref)
+    if (saved) schemaEdited.value = false
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function runRowAction(action: RowAction, row: Row, index: number) {
+  if (activeRowAction.value || !action.id) return
+  activeRowAction.value = { action: action.id, index }
+  try {
+    await invokeAction(action.id, row, action.result)
+  } finally {
+    activeRowAction.value = undefined
+  }
+}
+
+function busyAction(index: number) {
+  const active = activeRowAction.value
+  return active?.index === index ? active.action : undefined
+}
+
+watch(() => [props.refresh, props.widget.query, props.widget.downloadAvailableQuery, ...fieldSources.value.map(field => field.source)], refreshData)
+onMounted(refreshData)
+onUnmounted(() => {
+  disposed = true
+  controller?.abort()
+})
+</script>
+
+<template>
+  <section class="widget" :class="`widget-${widget.type}`" :aria-label="widget.title" :aria-busy="loading">
+    <header class="widget-heading">
+      <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ widget.title }}</h2>
+      <span v-if="widget.type === 'table' && data !== undefined && !error" class="widget-count">{{ rows.length }} 条记录</span>
+    </header>
+
+    <div v-if="error" class="widget-alert">
+      <el-alert :title="error" type="error" :closable="false" show-icon />
+      <el-button :icon="Refresh" @click="refreshData">重试</el-button>
+    </div>
+    <el-alert v-if="actionError" class="widget-action-error" :title="actionError" type="error" :closable="false" show-icon />
+
+    <form v-if="widget.type === 'schema-form' && widget.schema" @submit.prevent="submitSchema">
+      <SchemaEditor :schema="widget.schema" :model-value="schemaDraft" @validity="schemaValid = $event" @update:model-value="schemaDraft = $event; schemaEdited = true" />
+      <div v-if="widget.action" class="form-actions">
+        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!schemaValid">{{ widget.submitLabel ?? '保存配置' }}</el-button>
+      </div>
+    </form>
+    <el-form v-else-if="widget.type === 'form' || (widget.query && widget.fields?.length)" label-position="top" class="schema-form"
+      :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
+      <div class="form-fields">
+        <el-form-item v-for="field in visibleFields" :key="field.key" :label="field.label" :required="field.required" :error="fieldErrors[field.key]"
+          :class="{ 'form-field-wide': ['textarea', 'multiselect'].includes(field.kind ?? '') }">
+          <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
+            <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" placeholder="请选择" :clearable="!field.required"
+              :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
+              @update:model-value="setField(field, $event)">
+              <el-option v-for="option in optionsFor(field)" :key="`${typeof option.value}:${option.value}`" :label="option.label" :value="option.value" />
+            </el-select>
+            <ol v-if="field.kind === 'multiselect' && field.ordered !== false && orderedSelection(field).length" class="ordered-selection">
+              <li v-for="(value, index) in orderedSelection(field)" :key="`${typeof value}:${value}`">
+                <span>{{ optionsFor(field).find(option => option.value === value)?.label ?? value }}</span>
+                <el-button :icon="ArrowUp" link :disabled="index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="moveSelection(field, index, -1)" />
+                <el-button :icon="ArrowDown" link :disabled="index === orderedSelection(field).length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="moveSelection(field, index, 1)" />
+              </li>
+            </ol>
+          </template>
+          <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" controls-position="right" @update:model-value="setField(field, $event)" />
+          <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />
+          <input v-else-if="field.kind === 'file'" type="file" class="file-input" :aria-label="field.label" accept=".json,application/json" @change="readFile(field, $event)" />
+          <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="inputText(field)" :label="field.label" :directory="field.directory" @update:model-value="setField(field, $event)" />
+          <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
+            :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />
+          <p v-if="field.hint" class="field-hint">{{ field.hint }}</p>
+        </el-form-item>
+      </div>
+      <div v-if="widget.action || widget.query" class="form-actions">
+        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ widget.submitLabel ?? (widget.action ? '提交' : '查询') }}</el-button>
+      </div>
+    </el-form>
+    <pre v-if="actionResult" class="action-result" aria-live="polite"><code>{{ actionResult }}</code></pre>
+
+    <div v-if="widget.query && loading && data === undefined && widget.type !== 'form'" class="widget-loading" role="status">
+      <span class="loading-spinner" />正在加载…
+    </div>
+
+    <template v-else-if="widget.type === 'metrics'">
+      <div v-if="metrics.length" class="metric-grid">
+        <div v-for="(metric, index) in metrics" :key="index" class="metric-card" :class="`metric-tone-${index % 4}`">
+          <div class="metric-label"><span class="metric-icon"><component :is="metricIcon(index)" aria-hidden="true" /></span>{{ display(metric.label) }}</div>
+          <strong class="metric-value">{{ display(metric.value) }}</strong>
+          <p v-if="metric.detail !== undefined" class="metric-detail">{{ display(metric.detail) }}</p>
+        </div>
+      </div>
+      <p v-else-if="!error" class="widget-empty compact">暂无状态数据</p>
+    </template>
+
+    <template v-else-if="widget.type === 'table'">
+      <template v-if="rows.length">
+        <el-table v-if="!compactTables" :data="rows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0">
+          <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" min-width="125">
+            <template #default="{ row }">
+              <el-tag v-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
+              <span v-else>{{ display(row[column.key]) }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column v-if="widget.rowActions?.length" label="操作" :min-width="Math.max(108, widget.rowActions.length * 76)">
+            <template #default="{ row, $index }">
+              <RowActionButtons :actions="widget.rowActions" :row="row" :disabled="Boolean(activeRowAction)"
+                :busy="busyAction($index)" @execute="runRowAction($event, row, $index)" />
+            </template>
+          </el-table-column>
+        </el-table>
+        <ul v-else class="mobile-record-list">
+          <li v-for="(row, index) in rows" :key="String(row.id ?? index)" class="mobile-record">
+            <h3 v-if="columns[0]">{{ display(row[columns[0].key]) }}</h3>
+            <dl v-if="columns.length > 1">
+              <div v-for="column in columns.slice(1)" :key="column.key">
+                <dt>{{ column.label }}</dt>
+                <dd><el-tag v-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
+                  <span v-else>{{ display(row[column.key]) }}</span></dd>
+              </div>
+            </dl>
+            <RowActionButtons v-if="widget.rowActions?.length" :actions="widget.rowActions" :row="row" :disabled="Boolean(activeRowAction)"
+              :busy="busyAction(index)" @execute="runRowAction($event, row, index)" />
+          </li>
+        </ul>
+      </template>
+      <div v-else-if="!error" class="widget-empty">
+        <span class="empty-icon"><Files aria-hidden="true" /></span>
+        <strong>暂无记录</strong>
+      </div>
+    </template>
+
+    <template v-else-if="widget.type === 'logs'">
+      <pre v-if="logs.length" class="log-view"><code>{{ logs.join('\n') }}</code></pre>
+      <p v-else-if="!error" class="widget-empty compact">暂无日志</p>
+    </template>
+
+    <template v-else-if="widget.type === 'choices'">
+      <div v-if="choices.length" class="choice-grid">
+        <a v-for="item in choices" :key="item.href" class="choice-card" :href="item.href">
+          <div class="choice-title"><h3>{{ item.label }}</h3><ArrowRight aria-hidden="true" /></div>
+          <p v-if="item.description">{{ item.description }}</p>
+          <span v-if="item.tag" class="choice-tag">{{ item.tag }}</span>
+        </a>
+      </div>
+      <p v-else class="widget-empty compact">暂无可选项目</p>
+    </template>
+
+    <div v-else-if="widget.type === 'text'" class="widget-text">
+      <p v-if="widget.text || data !== undefined">{{ widget.text ?? display(data) }}</p>
+      <el-button v-if="download && desktop?.saveFile && !widget.binaryDownload" class="download-link" type="primary" link :icon="Download" :loading="savingDownload" @click="saveDownload">下载</el-button>
+      <a v-else-if="download" class="download-link" :href="download" download><Download aria-hidden="true" />下载</a>
+    </div>
+  </section>
+</template>

@@ -1,0 +1,576 @@
+import { randomUUID } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import { Context, Inject, type Component } from 'cordis'
+import { Loader } from '@cordisjs/loader'
+import { WebSocket, WebSocketServer } from 'ws'
+import { createBuiltinLoader } from './builtin-loader.ts'
+import type { Feature } from './features.ts'
+import type { Runner } from './execution.ts'
+import type { Scheduler } from './scheduler.ts'
+import { Store, type Row } from './storage.ts'
+import type { UiRegistry, Input } from './ui.ts'
+import { DownloadFile } from './download.ts'
+import type { SettingsService } from './settings.ts'
+import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
+import { describeSchema, isSchema, mergeConfig, parseConfig, publicConfig, type SchemaNode, type Schema } from './schema.ts'
+import { WebAuth } from './auth.ts'
+import { LoaderConsoleExporter } from './lifecycle-logs.ts'
+import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl } from './plugin-hmr.ts'
+
+const api = '/api/ui/v1'
+const mime: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json',
+  '.woff2': 'font/woff2',
+}
+
+function json(response: ServerResponse, status: number, value: unknown) {
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' })
+  response.end(JSON.stringify(value))
+}
+
+async function body(request: IncomingMessage): Promise<Input> {
+  if (!request.headers['content-type']?.toLowerCase().startsWith('application/json')) throw new Error('请求需要 application/json')
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request) {
+    size += chunk.length
+    if (size > 20 * 1024 * 1024) throw new Error('请求体超出 20 MB')
+    chunks.push(chunk)
+  }
+  const result: unknown = JSON.parse(Buffer.concat(chunks).toString())
+  if (typeof result !== 'object' || result === null || Array.isArray(result)) throw new Error('请求体需要 JSON 对象')
+  return result as Input
+}
+
+function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
+  const offer = component?.provide
+  return {
+    provides: (Array.isArray(offer) ? offer : [offer]).filter((name): name is string => typeof name === 'string' && !!name),
+    dependsOn: Object.keys(Inject.resolve(component?.inject)),
+  }
+}
+
+type AppOptions = { dataDir: string; webDir?: string; token?: string; remote?: boolean; headless?: boolean;
+  hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean }
+
+export async function createApp(options: AppOptions) {
+  if (options.remote && !options.token) throw new Error('远程访问需要 MAS_TOKEN')
+  const database = new Store(options.dataDir)
+  const context = new Context()
+  try {
+    return await assembleApp(context, database, options)
+  } catch (error) {
+    try { await context.fiber.dispose() } finally { database.close() }
+    throw error
+  }
+}
+
+async function assembleApp(context: Context, database: Store, options: AppOptions) {
+  const hmrCapable = options.hmrCapable ?? options.hmr ?? false
+  if (options.loaderLogs || options.logWebAddress || hmrCapable) await context.use(LoaderConsoleExporter)
+  const ws = new WebSocketServer({ noServer: true, maxPayload: 16384 })
+  const socketRequests = new WeakMap<WebSocket, IncomingMessage>()
+  const closeAuthSocket = (client: WebSocket) => {
+    if (client.readyState !== WebSocket.OPEN) return
+    client.send(JSON.stringify({ type: 'auth-changed' }))
+    client.close(4001, 'Authentication changed')
+  }
+  const auth = new WebAuth(database, { token: options.token, secure: options.remote,
+    changed: () => { for (const client of ws.clients) closeAuthSocket(client) } })
+  const authEnabled = database.get('plugins', 'auth')?.enabled === true
+  if (authEnabled && !auth.configuration().configured) {
+    throw new Error('控制台认证已启用，但保存的凭据无法读取。请从备份恢复认证配置。')
+  }
+  auth.setEnabled(authEnabled)
+  let eventTimer: ReturnType<typeof setTimeout> | undefined
+  let publishing = true
+  let revision = 0
+  const publish = () => {
+    if (!publishing || eventTimer) return
+    eventTimer = setTimeout(() => {
+      eventTimer = undefined
+      const data = JSON.stringify({ type: 'changed', revision: ++revision })
+      for (const client of ws.clients) {
+        const request = socketRequests.get(client)
+        if (!request || !auth.authenticated(request)) closeAuthSocket(client)
+        else if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 65536) client.send(data)
+      }
+    }, 125)
+    eventTimer.unref()
+  }
+
+  const pluginRoot = resolve(options.dataDir, 'plugins')
+  await mkdir(pluginRoot, { recursive: true })
+  const sourceRoot = fileURLToPath(new URL('./', import.meta.url))
+  let hotReloading = false
+  let pluginsReady = false
+  let firstSchedulerStart = true
+  const builtins = createBuiltinLoader({
+    dataDir: options.dataDir, database, auth, publish, isReloading: () => hotReloading,
+    consumeSchedulerStartup() {
+      const first = firstSchedulerStart
+      firstSchedulerStart = false
+      return first
+    },
+  }, hmrCapable)
+  context.effect(() => builtins.dispose)
+  const catalog = new Map<string, Feature>()
+  for (const id of builtins.ids) catalog.set(id, await builtins.load(id))
+  type External = Row & { name: string; source: string; enabled: boolean }
+  const external = new Map<string, External>()
+  const schemas = new Map<string, Schema>()
+  const inspected = new Set<string>()
+  for (const feature of catalog.values()) if (isSchema(feature.component.Config)) schemas.set(feature.id, feature.component.Config)
+  const vault = new CredentialVault(options.dataDir, 'plugin')
+  type StoredConfig = Row & { secret: EncryptedCredential }
+  const unreadableConfigs = new Set<string>()
+  const configUnavailable = '无法解密此插件的配置。请恢复正确的本机配置密钥，然后重启服务。'
+  async function readConfig(id: string) {
+    const row = database.get<StoredConfig>('plugin-config', id)
+    if (!row) return undefined
+    try { return JSON.parse(await vault.reveal(id, row.secret)) }
+    catch {
+      unreadableConfigs.add(id)
+      throw new Error(configUnavailable)
+    }
+  }
+  async function pluginModule(source: string) {
+    const root = await realpath(pluginRoot)
+    const path = await realpath(resolve(root, source))
+    const delta = relative(root, path)
+    if (!delta || delta === '..' || delta.startsWith(`..${sep}`) || isAbsolute(delta) || !isPluginModuleEntry(path)) {
+      throw new Error('插件入口必须是插件目录内的 JavaScript 或 TypeScript 模块')
+    }
+    const info = await stat(path)
+    if (!info.isFile()) throw new Error('插件入口必须是文件')
+    const url = pathToFileURL(path).href
+    return { path, url: hmrCapable && isDevelopmentModule(source) && isDevelopmentModule(delta)
+      ? reloadablePluginUrl(url) : `${url}?v=${info.mtimeMs}` }
+  }
+
+  class MasLoader extends Loader {
+    override async import(name: string) {
+      const feature = catalog.get(name)
+      if (feature) {
+        const current = hmrCapable && name !== 'hmr' ? await builtins.load(name) : feature
+        catalog.set(name, current)
+        if (isSchema(current.component.Config)) schemas.set(name, current.component.Config)
+        else schemas.delete(name)
+        return { default: current.component }
+      }
+      const plugin = external.get(name)
+      if (!plugin) throw new Error(`未知插件: ${name}`)
+      const { url } = await pluginModule(plugin.source)
+      const { component, schema } = externalComponent(await import(url))
+      database.put('plugin-services', { id: name, ...declaredServices(component) })
+      if (schema) {
+        schemas.set(name, schema)
+        database.put('plugin-schema', { id: name, schema: describeSchema(schema) })
+      } else {
+        schemas.delete(name)
+        database.remove('plugin-schema', name)
+      }
+      inspected.add(name)
+      return { default: component }
+    }
+  }
+  await context.use(MasLoader)
+  const loader = context.get('loader') as Loader
+  loader.enableLogs = options.loaderLogs === true
+  const ids = new Map<string, string>()
+  const adding = new Set<string>()
+  const getStore = () => context.get('mas.store') as Store
+  const getUI = () => context.get('mas.ui') as UiRegistry
+  const enableSetting = (id: string) => id === 'hmr' ? (options.hmr ? 'hmr:dev' : 'hmr:start') : id
+  // The watcher drains its own transactions on dispose, so its definition is
+  // host code rather than a module that this same watcher may replace.
+  catalog.set('hmr', createHmrFeature(sourceRoot, pluginRoot, {
+    acquire() {
+      const execution = context.get('mas.runner') as Runner | undefined
+      const scheduling = context.get('mas.scheduler') as Scheduler | undefined
+      if (!pluginsReady || !publishing || adding.size || execution?.busy() || scheduling?.busy()) return
+      hotReloading = true
+      return () => { hotReloading = false }
+    },
+    async settled(fibers) {
+      try {
+        const names = new Set([...catalog.keys(), ...inspected])
+        for (const fiber of fibers) {
+          const name = fiber.entry?.options.name
+          if (name && (catalog.has(name) || external.has(name))) names.add(name)
+        }
+        // Disabled components have no live fiber but can still expose their schema.
+        await Promise.allSettled([...names].map(name => loader.import(name)))
+      } finally { publish() }
+    },
+  }))
+  const describe = (feature: Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required' | 'adapter'>): Row => {
+    const entryId = ids.get(feature.id)
+    const entry = entryId ? loader.resolve(entryId) : undefined
+    let status = '等待依赖'
+    if (entry?.disabled) status = '已停用'
+    else if (entry?.innerFiber?.state === 2) status = '已启用'
+    else if (entry?.innerFiber?.state === 3) status = '启动失败'
+    if (unreadableConfigs.has(feature.id)) status = '配置不可读'
+    const plugin = external.get(feature.id)
+    const packageName = plugin ? (plugin.source.replaceAll('\\', '/').startsWith('market/') ? plugin.name.replace(/@[^@]+$/, '') : basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
+      : feature.packageName ?? `@auto-masc/${feature.adapter ? 'adapter-' : ''}${feature.id}`
+    const group = plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'execution', 'plugins', 'settings', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
+      : ['home', 'scripts', 'plans', 'scheduler', 'history'].includes(feature.id) ? 'workspace' : 'integration'
+    return { id: feature.id, name: feature.name, packageName, group, description: feature.description, enabled: !entry?.disabled,
+      required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
+  }
+  function installedFeature(id: string): Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required' | 'adapter'> | undefined {
+    const plugin = external.get(id)
+    return catalog.get(id) ?? (plugin && { id, name: plugin.name, description: `本地模块 · ${plugin.source}`, required: false })
+  }
+  function preventBusyReconfiguration(id: string) {
+    const execution = context.get('mas.runner') as Runner | undefined
+    const scheduling = context.get('mas.scheduler') as Scheduler | undefined
+    if ((execution?.busy() || scheduling?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui', 'maa-updates'].includes(id))) {
+      throw new Error('仍有任务运行，请完成或停止任务后再更改该插件')
+    }
+  }
+  const pluginManager = {
+    list: () => [...catalog.values(), ...[...external.values()].map(plugin => ({ ...plugin, description: `本地模块 · ${plugin.source}` }))].map(describe),
+    async detail(id: string) {
+      const feature = installedFeature(id)
+      if (!feature) throw new Error('插件不存在')
+      const schema = schemas.get(id)
+      const wire = schema ? describeSchema(schema) : database.get('plugin-schema', id)?.schema as SchemaNode | undefined
+      const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', 'script-manager': '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
+        settings: '/settings', community: '/community', emulators: '/emulators', games: '/games' }
+      const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
+      const credential = id === 'auth' ? auth.configuration() : undefined
+      const config = credential ? { username: credential.username } : await readConfig(id).catch(() => undefined)
+      const summary = describe(feature)
+      const target = placement ?? (feature.adapter ? `/scripts/new/${feature.id}` : featureLinks[id])
+      const href = summary.status === '已启用' && target && getUI().resolve(target) ? target : undefined
+      const configError = unreadableConfigs.has(id) ? configUnavailable : undefined
+      const entryId = ids.get(id)
+      const fiber = entryId ? loader.resolve(entryId).innerFiber : undefined
+      const staticServices = catalog.has(id) ? declaredServices(catalog.get(id)?.component)
+        : database.get<Row & ReturnType<typeof declaredServices>>('plugin-services', id)
+      const provides = [...new Set([...(staticServices?.provides ?? []), ...Array.from(fiber?.provisions ?? [], service => service.name)])].sort()
+      const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
+      return { ...summary, href, provides, dependsOn, panels: placement ? [] : getUI().panels.get(id) ?? [],
+        credentialConfigured: credential?.configured, schema: wire, editable: !!schema && !configError, configError,
+        canInspect: external.has(id) && !inspected.has(id) && !configError,
+        config: wire ? publicConfig(wire, config === undefined && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
+    },
+    async inspect(id: string) {
+      if (!external.has(id)) throw new Error('请选择已登记的第三方插件')
+      if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
+      if (unreadableConfigs.has(id)) throw new Error(configUnavailable)
+      adding.add(id)
+      try {
+        await loader.import(id)
+      } catch {
+        throw new Error('无法载入插件声明，请检查模块入口与依赖')
+      } finally {
+        adding.delete(id)
+        publish()
+      }
+    },
+    async save(id: string, draft: unknown) {
+      const schema = schemas.get(id)
+      const entryId = ids.get(id)
+      if (!schema || !entryId) throw new Error('该插件的配置 Schema 尚未加载')
+      if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
+      preventBusyReconfiguration(id)
+      adding.add(id)
+      try {
+        if (id === 'auth') {
+          const { username } = await auth.configure(draft)
+          return { username }
+        }
+        const wire = describeSchema(schema)
+        const current = await readConfig(id)
+        const next = mergeConfig(wire, current, draft)
+        parseConfig(schema, next)
+        const secret = await vault.seal(id, JSON.stringify(next ?? null))
+        preventBusyReconfiguration(id)
+        try {
+          await loader.update(entryId, { config: next })
+          await loader.await()
+          if (loader.resolve(entryId).innerFiber?.state === 3) throw new Error('插件初始化失败，已恢复旧配置')
+          database.put('plugin-config', { id, secret })
+        } catch {
+          try {
+            await loader.update(entryId, { config: current })
+            await loader.await()
+          } catch {
+            throw new Error('应用插件配置失败，旧配置未能重新加载。请重启服务。')
+          }
+          throw new Error('应用插件配置失败，已重新加载旧配置。')
+        }
+        return publicConfig(wire, next)
+      } finally { adding.delete(id); publish() }
+    },
+    async install(name: string, source: string) {
+      if (hotReloading) throw new Error('插件正在热重载，请稍后安装')
+      if (isAbsolute(source)) {
+        const selected = await realpath(source)
+        const delta = relative(await realpath(pluginRoot), selected)
+        if (!delta.startsWith(`..${sep}`) && delta !== '..' && !isAbsolute(delta)) source = delta
+        else {
+          if (!isPluginModuleEntry(selected) || !(await stat(selected)).isFile()) throw new Error('请选择独立的 JavaScript 或 TypeScript 模块')
+          const folder = `import-${randomUUID()}`
+          await mkdir(resolve(pluginRoot, folder))
+          source = `${folder}/${basename(selected)}`
+          await copyFile(selected, resolve(pluginRoot, source))
+        }
+      }
+      await pluginModule(source)
+      const id = `local:${source.replaceAll('\\', '/')}`
+      if (hotReloading) throw new Error('插件正在热重载，请稍后安装')
+      if (external.has(id) || adding.has(id)) throw new Error('插件已登记')
+      adding.add(id)
+      try {
+        const plugin = { id, name, source, enabled: false }
+        external.set(id, plugin)
+        try {
+          ids.set(id, await loader.create({ name: id, disabled: true }))
+          getStore().put('external-plugins', plugin)
+        } catch (error) {
+          external.delete(id)
+          throw error
+        }
+        return { id }
+      } finally { adding.delete(id) }
+    },
+    async uninstall(id: string) {
+      if (!external.has(id)) throw new Error('只能卸载额外登记的本地插件')
+      if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
+      adding.add(id)
+      try {
+        const entry = ids.get(id)!
+        await loader.update(entry, { disabled: true })
+        loader.remove(entry)
+        await loader.await()
+        getStore().remove('external-plugins', id)
+        getStore().remove('plugins', id)
+        getStore().remove('plugin-schema', id)
+        getStore().remove('plugin-services', id)
+        getStore().remove('plugin-config', id)
+        schemas.delete(id)
+        inspected.delete(id)
+        unreadableConfigs.delete(id)
+        ids.delete(id)
+        external.delete(id)
+      } finally { adding.delete(id) }
+    },
+    async toggle(id: string, requested?: boolean) {
+      const feature = installedFeature(id)
+      const entryId = ids.get(id)
+      if (!feature || !entryId) throw new Error('插件不存在')
+      if (feature.required) throw new Error('该运行组件为必需组件')
+      if (hotReloading || adding.has(id)) throw new Error('插件配置正在更新')
+      const enabled = requested ?? loader.resolve(entryId).disabled
+      if (enabled && id === 'hmr' && !hmrCapable) throw new Error('当前后端缺少 HMR 所需的 Node.js 启动参数')
+      if (enabled && unreadableConfigs.has(id)) throw new Error(configUnavailable)
+      if (enabled && id === 'auth') auth.assertConfigured()
+      if (!enabled || id === 'maa-updates') preventBusyReconfiguration(id)
+      adding.add(id)
+      try {
+        try {
+          await loader.update(entryId, { disabled: !enabled,
+            ...(enabled && id === 'auth' ? { config: { username: auth.configuration().username } } : {}) })
+          await loader.await()
+          if (enabled && loader.resolve(entryId).innerFiber?.state === 3) throw new Error('Plugin start failed')
+        } catch {
+          if (enabled) await loader.update(entryId, { disabled: true }).catch(() => undefined)
+          throw new Error(enabled ? '插件启动失败，请查看后端日志' : '插件停用失败，请查看后端日志')
+        }
+        getStore().put('plugins', { id: enableSetting(id), enabled })
+        if (id === 'auth') auth.setEnabled(enabled)
+        return describe(feature)
+      } finally {
+        adding.delete(id)
+        publish()
+      }
+    },
+  }
+  await context.use({ name: 'mas-plugin-manager', apply(ctx) { ctx.provide('mas.plugins', pluginManager) } })
+  for (const feature of catalog.values()) {
+    const authEntry = feature.id === 'auth'
+    const credential = authEntry ? auth.configuration() : undefined
+    const config = credential ? { username: credential.username } : await readConfig(feature.id).catch(() => undefined)
+    const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
+    const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : !authEntry
+    const enabled = feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
+      (typeof persisted === 'boolean' ? persisted : defaultEnabled)
+    ids.set(feature.id, await loader.create({ name: feature.id, disabled: !enabled, config }))
+    await loader.await()
+  }
+  for (const plugin of getStore().list<External>('external-plugins')) {
+    external.set(plugin.id, plugin)
+    const config = await readConfig(plugin.id).catch(() => undefined)
+    const disabled = unreadableConfigs.has(plugin.id) || getStore().get('plugins', plugin.id)?.enabled !== true
+    ids.set(plugin.id, await loader.create({ name: plugin.id, disabled, config }))
+    await loader.await()
+  }
+  pluginsReady = true
+  const root = options.webDir || fileURLToPath(new URL('../dist/web/', import.meta.url))
+  const loopback = new Set(['localhost', '127.0.0.1', '[::1]'])
+  function sameOrigin(request: IncomingMessage): boolean {
+    try {
+      const host = request.headers.host
+      if (!host || (!options.remote && !loopback.has(new URL(`http://${host}`).hostname))) return false
+      const origin = request.headers.origin
+      if (!origin) return true
+      const address = new URL(origin)
+      return (address.protocol === 'http:' || address.protocol === 'https:') && address.host.toLowerCase() === host.toLowerCase()
+    } catch { return false }
+  }
+
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (!sameOrigin(request)) return json(response, 403, { error: '来源地址无权访问' })
+    const url = new URL(request.url || '/', 'http://mas.local')
+    const method = request.method
+    if (method === 'GET' && url.pathname === '/health') return json(response, 200, { ok: true })
+    if (!options.headless && url.pathname === '/api/auth') {
+      if (method === 'GET') return json(response, 200, auth.status(request))
+      if (method !== 'POST') {
+        response.setHeader('allow', 'GET, POST')
+        return json(response, 405, { error: '仅支持 GET 和 POST' })
+      }
+      const result = await auth.login(request, await body(request))
+      if (result.status === 429) {
+        response.setHeader('retry-after', String(result.retryAfter))
+        return json(response, 429, { error: '登录尝试次数过多，请稍后重试' })
+      }
+      if (result.status === 401) return json(response, 401, { error: '凭据无效' })
+      response.setHeader('set-cookie', result.cookie)
+      return json(response, 200, { ...auth.status(request), authenticated: true })
+    }
+    if (!options.headless && url.pathname === '/api/auth/logout') {
+      if (method !== 'POST') {
+        response.setHeader('allow', 'POST')
+        return json(response, 405, { error: '仅支持 POST' })
+      }
+      response.setHeader('set-cookie', auth.logout(request))
+      return json(response, 200, auth.status(request))
+    }
+    const extension = getUI().routes.get(url.pathname)
+    if (extension) {
+      if (!auth.authenticated(request)) return json(response, 401, { error: '请先登录' })
+      if (method !== 'POST') {
+        response.setHeader('allow', 'POST')
+        return json(response, 405, { error: '仅支持 POST' })
+      }
+      await extension(request, response, await body(request))
+      return
+    }
+    if (options.headless) return json(response, 404, { error: 'Web 控制台已停用' })
+    if (url.pathname.startsWith('/api/')) {
+      if (!auth.authenticated(request)) return json(response, 401, { error: '请先登录' })
+      const ui = getUI()
+      if (method === 'GET' && url.pathname === `${api}/pages`) return json(response, 200, { pages: [...ui.pages.values()], revision })
+      if (method === 'GET' && url.pathname === `${api}/page`) {
+        const path = url.searchParams.get('path')
+        if (!path || !path.startsWith('/') || path.startsWith('//')) return json(response, 400, { error: '页面地址无效' })
+        const page = ui.resolve(path.length > 1 ? path.replace(/\/$/, '') : path)
+        return json(response, page ? 200 : 404, page ? { page } : { error: '页面不存在或对应插件未启用' })
+      }
+      if (method === 'GET' && url.pathname.startsWith(`${api}/download/`)) {
+        const id = url.pathname.slice(`${api}/download/`.length)
+        const download = ui.downloads.get(id)
+        if (!download) return json(response, 404, { error: '下载不存在' })
+        const data = await download()
+        if (data instanceof DownloadFile) {
+          const info = await stat(data.path).catch(() => undefined)
+          if (!info?.isFile()) return json(response, 404, { error: '下载文件不存在' })
+          response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': info.size, 'cache-control': 'no-store',
+            'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(data.name)}`, 'x-content-type-options': 'nosniff' })
+          createReadStream(data.path).on('error', error => response.destroy(error)).pipe(response)
+          return
+        }
+        response.setHeader('content-disposition', `attachment; filename="mas-${id}.json"`)
+        return json(response, 200, data)
+      }
+      if (method === 'POST' && [`${api}/query`, `${api}/actions`].includes(url.pathname)) {
+        const { id, input = {} } = await body(request)
+        if (typeof id !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查询或操作格式无效' })
+        const mutation = url.pathname.endsWith('/actions')
+        const action = (mutation ? ui.actions : ui.queries).get(id)
+        if (!action) return json(response, 404, { error: '当前插件未注册此操作' })
+        const data = await action(input as Input)
+        if (mutation) publish()
+        return json(response, 200, { data: data ?? null })
+      }
+      return json(response, 404, { error: 'API 不存在' })
+    }
+    if (method !== 'GET' && method !== 'HEAD') return json(response, 405, { error: '不支持的请求方法' })
+    const pathname = decodeURIComponent(url.pathname)
+    let file = resolve(root, `.${pathname}`)
+    const inside = relative(root, file)
+    if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return json(response, 403, { error: '路径无权访问' })
+    if (pathname === '/' || !extname(pathname)) file = resolve(root, 'index.html')
+    const info = await stat(file).catch(() => undefined)
+    if (!info?.isFile()) return json(response, 404, { error: 'WebUI 尚未构建，请运行 npm run build' })
+    response.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream', 'content-length': info.size,
+      'cache-control': extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600', 'x-content-type-options': 'nosniff',
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" })
+    if (method === 'HEAD') return response.end()
+    createReadStream(file).on('error', error => response.destroy(error)).pipe(response)
+  }
+
+  const server = createServer((request, response) => {
+    void handle(request, response).catch(error => {
+      if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error) })
+      else response.destroy()
+    })
+  })
+
+  if (options.logWebAddress && !options.headless) server.on('listening', () => {
+    const address = server.address()
+    if (address && typeof address !== 'string') context.emit('mas/web-listening', address)
+  })
+
+  server.on('upgrade', (request, socket, head) => {
+    if (options.headless || request.url !== `${api}/events` || !sameOrigin(request) || !auth.authenticated(request)) {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    ws.handleUpgrade(request, socket, head, client => {
+      socketRequests.set(client, request)
+      const expiry = auth.sessionExpiry(request)
+      if (expiry !== undefined) {
+        const timer = setTimeout(() => { if (!auth.authenticated(request)) closeAuthSocket(client) }, Math.max(0, expiry - Date.now()))
+        timer.unref()
+        client.once('close', () => clearTimeout(timer))
+      }
+      client.send(JSON.stringify({ type: 'snapshot', revision }))
+    })
+  })
+
+  let closing: Promise<void> | undefined
+  const close = () => closing ??= (async () => {
+    publishing = false
+    clearTimeout(eventTimer)
+    const hmrEntry = ids.get('hmr')
+    if (hmrEntry && !loader.resolve(hmrEntry).disabled) {
+      await loader.update(hmrEntry, { disabled: true })
+      await loader.await()
+    }
+    const scheduler = context.get('mas.scheduler') as Scheduler | undefined
+    const runner = context.get('mas.runner') as Runner | undefined
+    for (const client of ws.clients) client.terminate()
+    ws.close()
+    await Promise.all([
+      scheduler?.close(), runner?.close(),
+      new Promise<void>(resolve => server.close(() => resolve())),
+    ])
+    try {
+      for (const id of [...ids.values()].reverse()) if (id !== hmrEntry) await loader.update(id, { disabled: true })
+      await context.fiber.dispose()
+    } finally { database.close() }
+  })()
+  return { server, close }
+}

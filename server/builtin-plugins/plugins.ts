@@ -1,0 +1,35 @@
+import { field, text, ui } from '../features.ts'
+import type { Row } from '../storage.ts'
+import type { Feature } from '../features.ts'
+
+type PluginManager = {
+  list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
+  detail(id: string): Promise<unknown>; save(id: string, config: unknown): Promise<unknown>;
+  inspect(id: string): Promise<unknown>;
+  install(name: string, source: string): Promise<unknown>; uninstall(id: string): Promise<void>;
+}
+
+export default function createFeature(): Feature {
+  return { id: 'plugins', name: '插件中心', description: '控制当前发行版的 Cordis 组件', required: true, component: { inject: ['mas.ui', 'mas.plugins'], apply(ctx) {
+    const manager = ctx.get('mas.plugins') as PluginManager
+    ui(ctx).scope(ctx, { id: 'plugins', title: '插件配置', icon: 'plugins', description: '按分组管理插件、运行状态与配置', components: [
+      { type: 'plugin-manager', title: '插件配置' },
+      { type: 'form', title: '登记本地插件', action: 'plugins.install', fields: [field('name', '显示名称', { required: true }), field('source', '插件模块', { kind: 'hostpath', required: true, hint: '选择 JavaScript 或 Node.js 可直接运行的 TypeScript 模块。插件安装后初始停用。' }), field('trusted', '信任此模块在后端执行', { kind: 'boolean' })] },
+      { type: 'form', title: '卸载本地插件', action: 'plugins.uninstall', fields: [field('id', '插件', { kind: 'select', source: 'plugins.externalOptions', required: true })] },
+    ] }, {
+      'plugins.list': () => manager.list(),
+      'plugins.detail': input => manager.detail(text(input, 'id', '插件 ID')),
+      'plugins.externalOptions': () => manager.list().filter(plugin => plugin.group === 'external')
+        .map(plugin => ({ value: plugin.id, label: `${plugin.packageName} · ${plugin.name}` })),
+    }, {
+      'plugins.toggle': input => manager.toggle(text(input, 'id', '插件 ID'), typeof input.enabled === 'boolean' ? input.enabled : undefined),
+      'plugins.save': input => manager.save(text(input, 'id', '插件 ID'), input.config),
+      'plugins.inspect': input => manager.inspect(text(input, 'id', '插件 ID')),
+      'plugins.install': input => {
+        if (input.trusted !== true) throw new Error('请确认信任此插件')
+        return manager.install(text(input, 'name', '名称'), text(input, 'source', '模块路径'))
+      },
+      'plugins.uninstall': input => manager.uninstall(text(input, 'id', '插件 ID')),
+    })
+  } } }
+}

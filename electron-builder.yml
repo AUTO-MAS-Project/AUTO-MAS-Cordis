@@ -1,0 +1,20 @@
+appId: org.cordismas.desktop
+productName: Cordis MAS
+asar: false
+directories:
+  output: release
+files:
+  - desktop/**/*
+  - '!desktop/smoke.mjs'
+  - server/**/*.ts
+  - '!server/**/*.test.ts'
+  - dist/web/**/*
+  - package.json
+npmRebuild: false
+win:
+  target: nsis
+mac:
+  target: dmg
+linux:
+  target: AppImage
+  category: Utility

@@ -1,0 +1,590 @@
+<script setup lang="ts">
+import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, Warning } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
+import type { AuthStatus, Page } from './api'
+import WidgetSection from './WidgetSection.vue'
+import { pageIcon } from './icons'
+import { internalHref, internalUrl, pageHref } from './navigation'
+
+const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
+const pages = ref<Page[]>([])
+const currentPage = ref<Page>()
+const parentRoute = ref<Page>()
+const location = ref(new URL(window.location.href))
+const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
+const navigationPages = computed(() => pages.value.filter(page => page.nav !== false))
+const dashboard = computed(() => currentPage.value?.id === 'dashboard')
+const homePage = computed(() => navigationPages.value.find(page => page.id === 'dashboard') ?? navigationPages.value[0])
+const localPluginControls = computed(() => currentPage.value?.components.filter(widget => widget.action === 'plugins.install' || widget.action === 'plugins.uninstall') ?? [])
+const parentPage = computed(() => {
+  const parent = currentPage.value?.parent
+  return parent && (pages.value.find(page => matchesPage(page, parent)) ?? parentRoute.value)
+})
+const activeNav = computed(() => {
+  const active = currentPage.value
+  if (!active) return undefined
+  if (navigationPages.value.some(page => page.id === active.id)) return active.id
+  if (parentPage.value && parentPage.value.nav !== false) return parentPage.value.id
+  const ancestorPath = parentRoute.value?.parent
+  if (ancestorPath) {
+    const ancestor = navigationPages.value.find(page => matchesPage(page, ancestorPath))
+    if (ancestor) return ancestor.id
+  }
+  const branch = navigationPages.value.filter(page => {
+    const path = pageHref(page).replace(/\/$/, '')
+    return path && location.value.pathname.startsWith(`${path}/`)
+  }).sort((a, b) => pageHref(b).length - pageHref(a).length)
+  return branch[0]?.id
+})
+const pageLinks = computed(() => (currentPage.value?.links ?? []).flatMap(link => {
+  const href = internalHref(link.href)
+  return href ? [{ ...link, href }] : []
+}))
+const groups = computed(() => {
+  const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
+  const system = ['plugins', 'settings']
+  return [
+    { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
+    { title: '系统', pages: system.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
+    { title: '扩展', pages: navigationPages.value.filter(page => ![...workbench, ...system].includes(page.id)) },
+  ].filter(group => group.pages.length)
+})
+
+const pending = ref(true)
+const navigating = ref(false)
+const notFound = ref(false)
+const pageTitle = ref<HTMLElement>()
+const tableLayout = window.matchMedia('(max-width: 800px)')
+const compactTables = ref(tableLayout.matches)
+const needsLogin = ref(false)
+const authReady = ref(false)
+const authRequired = ref(false)
+const passwordMode = ref(false)
+const mobileNav = ref(false)
+const railCollapsed = ref(savedRailState())
+const shellError = ref('')
+const token = ref('')
+const username = ref('')
+const password = ref('')
+const canSignIn = computed(() => passwordMode.value ? Boolean(username.value.trim() && password.value) : Boolean(token.value))
+const signingIn = ref(false)
+const signingOut = ref(false)
+const refreshing = ref(false)
+const refreshVersion = ref(0)
+const connected = ref(false)
+const serviceAvailable = ref(false)
+const connectionText = computed(() => {
+  if (connected.value) return '实时连接'
+  if (serviceAvailable.value) return '服务已连接'
+  return '服务未连接'
+})
+
+let pageRequest: AbortController | undefined
+let socket: WebSocket | undefined
+let reconnectTimer: number | undefined
+let refreshTimer: number | undefined
+let reconnectDelay = 1000
+
+function savedRailState() {
+  try {
+    return window.localStorage.getItem('masc.rail-collapsed') === 'true'
+  } catch {
+    return false
+  }
+}
+
+function toggleRail() {
+  railCollapsed.value = !railCollapsed.value
+  try {
+    window.localStorage.setItem('masc.rail-collapsed', String(railCollapsed.value))
+  } catch {
+    // Browsers can disable storage for a session.
+  }
+}
+
+function openLocalPluginControls() {
+  const controls = document.getElementById('local-plugin-controls') as HTMLDetailsElement | null
+  if (!controls) return
+  controls.open = true
+  controls.focus({ preventScroll: true })
+  controls.scrollIntoView({ block: 'start' })
+}
+
+function legacyPage(url: URL, entries: Page[]) {
+  if (url.pathname !== '/' || !url.hash) return undefined
+  try {
+    const id = decodeURIComponent(url.hash.slice(1))
+    return entries.find(page => page.id === id || page.path === id)
+      ?? (id === 'queues' ? entries.find(page => page.id === 'scheduler' || page.path === '/scheduler') : undefined)
+  } catch {
+    return undefined
+  }
+}
+
+function matchesPage(page: Page, idOrPath: string) {
+  return page.id === idOrPath || pageHref(page) === idOrPath
+}
+
+const movedPages = new Map([
+  ['devices', 'devices'], ['maafw', 'maafw-projects'], ['market', 'market'], ['updates', 'updates'],
+])
+function canonicalPluginRoute(url: URL) {
+  const old = url.pathname === '/' ? url.hash.slice(1) : url.pathname.replace(/^\/|\/$/g, '')
+  const plugin = movedPages.get(old)
+  if (plugin) return `/plugins?plugin=${encodeURIComponent(plugin)}`
+  if (url.pathname === '/' && old === 'notifications') return '/settings/notifications'
+}
+
+function replaceLocation(href: string) {
+  const target = internalUrl(href)
+  if (!target) return
+  window.history.replaceState(null, '', target.href)
+  location.value = target
+}
+
+function closeMenu(event: KeyboardEvent) {
+  if (event.key === 'Escape') mobileNav.value = false
+}
+
+function changeTableLayout(event: MediaQueryListEvent) {
+  compactTables.value = event.matches
+}
+
+function changeLocation() {
+  const updated = new URL(window.location.href)
+  if (location.value.href === updated.href) return
+  const last = location.value
+  location.value = updated
+  if (needsLogin.value) {
+    routeToLogin()
+    return
+  }
+  if (updated.pathname === '/login' && authReady.value) leaveLogin()
+  mobileNav.value = false
+  if (last.pathname === '/plugins' && updated.pathname === '/plugins' && last.hash === updated.hash) return
+  window.scrollTo({ top: 0 })
+  if (!pending.value || pageRequest) void loadPages(true)
+}
+
+function navigate(href: string) {
+  const target = internalUrl(href)
+  if (!target) return
+  mobileNav.value = false
+  if (target.href === location.value.href) return
+  window.history.pushState(null, '', target.href)
+  changeLocation()
+}
+
+function followLink(event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  const anchor = (event.target as Element | null)?.closest('a[href]') as HTMLAnchorElement | null
+  if (!anchor || anchor.hasAttribute('download') || (anchor.target && anchor.target !== '_self') || !internalUrl(anchor.href)) return
+  event.preventDefault()
+  navigate(anchor.href)
+}
+
+function canonicalLocation(page: Page, requested: URL, legacy?: Page) {
+  const canonical = internalUrl(pageHref(page))
+  if (!canonical || (!legacy && canonical.pathname === requested.pathname)) return
+  canonical.search ||= requested.search
+  if (!legacy) canonical.hash ||= requested.hash
+  window.history.replaceState(null, '', canonical.href)
+  location.value = canonical
+}
+
+async function loadPages(navigation = false) {
+  if (needsLogin.value) return
+  const replacement = canonicalPluginRoute(location.value)
+  if (replacement) replaceLocation(replacement)
+  pageRequest?.abort()
+  const controller = new AbortController()
+  pageRequest = controller
+  refreshing.value = true
+  if (navigation) {
+    navigating.value = true
+    currentPage.value = undefined
+    parentRoute.value = undefined
+  }
+  try {
+    const loaded = await getPages(controller.signal)
+    if (controller.signal.aborted) return
+    pages.value = loaded
+    shellError.value = ''
+    serviceAvailable.value = true
+    const requested = location.value
+    const legacy = legacyPage(requested, loaded)
+    const path = legacy ? pageHref(legacy) : requested.pathname
+    try {
+      const page = await getPage(path, controller.signal)
+      if (controller.signal.aborted) return
+      currentPage.value = page
+      canonicalLocation(page, requested, legacy)
+      const parent = page.parent && internalUrl(page.parent)
+      if (parent && !loaded.some(entry => matchesPage(entry, page.parent!))) {
+        const resolved = await getPage(parent.pathname, controller.signal).catch(() => undefined)
+        if (controller.signal.aborted) return
+        parentRoute.value = resolved
+      } else parentRoute.value = undefined
+    } catch (error) {
+      if (controller.signal.aborted) return
+      if (!(error instanceof ApiError) || error.status !== 404) throw error
+      if (path === '/notifications' || path === '/settings/notifications') {
+        currentPage.value = await getPage('/plugins', controller.signal)
+        if (controller.signal.aborted) return
+        replaceLocation('/plugins?plugin=notifications')
+        parentRoute.value = undefined
+      } else currentPage.value = loaded.every(page => !page.path) ? loaded.find(page => matchesPage(page, path)) : undefined
+    }
+    notFound.value = !currentPage.value
+    refreshVersion.value++
+  } catch (error) {
+    if (controller.signal.aborted || needsLogin.value) return
+    shellError.value = errorMessage(error)
+    serviceAvailable.value = false
+  } finally {
+    if (pageRequest === controller) {
+      pageRequest = undefined
+      refreshing.value = false
+      navigating.value = false
+      if (navigation && currentPage.value) void nextTick(() => pageTitle.value?.focus({ preventScroll: true }))
+    }
+  }
+}
+
+function refreshSoon() {
+  if (refreshTimer !== undefined) return
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = undefined
+    if (pageRequest) {
+      refreshSoon()
+      return
+    }
+    void loadPages()
+  }, 350)
+}
+
+function connectEvents() {
+  if (needsLogin.value || socket) return
+  const stream = new WebSocket(eventsUrl())
+  socket = stream
+  stream.addEventListener('open', () => {
+    if (socket !== stream) return
+    connected.value = true
+    reconnectDelay = 1000
+    refreshSoon()
+  })
+  stream.addEventListener('message', (event) => {
+    if (socket !== stream) return
+    try {
+      if (JSON.parse(event.data)?.type === 'auth-changed') {
+        void refreshAuth()
+        return
+      }
+    } catch { /* Other messages simply trigger a refresh. */ }
+    refreshSoon()
+  })
+  stream.addEventListener('close', (event) => {
+    if (socket !== stream) return
+    connected.value = false
+    socket = undefined
+    if (event.code === 4001 || event.code === 1006) void refreshAuth(false)
+    reconnectTimer = window.setTimeout(connectEvents, reconnectDelay)
+    reconnectDelay = Math.min(reconnectDelay * 2, 15000)
+  })
+}
+
+function stopEvents() {
+  window.clearTimeout(reconnectTimer)
+  window.clearTimeout(refreshTimer)
+  reconnectTimer = undefined
+  refreshTimer = undefined
+  const stream = socket
+  socket = undefined
+  stream?.close()
+  connected.value = false
+}
+
+function routeToLogin() {
+  if (location.value.pathname === '/login') return
+  const current = location.value
+  const destination = `${current.pathname}${current.search}${current.hash}`
+  replaceLocation(`/login?${new URLSearchParams({ next: destination })}`)
+}
+
+function leaveLogin() {
+  if (location.value.pathname !== '/login') return
+  const next = location.value.searchParams.get('next')
+  const target = next && internalUrl(next)
+  replaceLocation(target && target.pathname !== '/login' ? target.href : '/')
+}
+
+function lockConsole() {
+  if (!needsLogin.value) {
+    shellError.value = ''
+    ElMessage.closeAll()
+  }
+  stopEvents()
+  pageRequest?.abort()
+  pages.value = []
+  currentPage.value = undefined
+  parentRoute.value = undefined
+  serviceAvailable.value = false
+  needsLogin.value = true
+  mobileNav.value = false
+  routeToLogin()
+}
+
+function applyAuth(status: AuthStatus) {
+  passwordMode.value = status.methods?.password === true
+  authRequired.value = status.required
+  if (status.required && !status.authenticated) lockConsole()
+  else {
+    needsLogin.value = false
+    leaveLogin()
+  }
+}
+
+async function refreshAuth(reconnect = true) {
+  try {
+    const before = needsLogin.value
+    applyAuth(await authStatus())
+    if (before && !needsLogin.value) await loadPages()
+    if (!needsLogin.value && reconnect) connectEvents()
+  } catch (error) {
+    if (needsLogin.value) shellError.value = errorMessage(error)
+  }
+}
+
+function requireLogin() {
+  lockConsole()
+  void refreshAuth()
+}
+
+async function initialize() {
+  pending.value = true
+  shellError.value = ''
+  try {
+    applyAuth(await authStatus())
+    if (needsLogin.value) return
+    await loadPages()
+    connectEvents()
+  } catch (error) {
+    shellError.value = errorMessage(error)
+  } finally {
+    authReady.value = true
+    pending.value = false
+  }
+}
+
+async function signIn() {
+  if (!canSignIn.value || signingIn.value) return
+  signingIn.value = true
+  shellError.value = ''
+  try {
+    const result = await authenticate(passwordMode.value ? { username: username.value.trim(), password: password.value } : { token: token.value })
+    token.value = ''
+    password.value = ''
+    applyAuth(result)
+    if (needsLogin.value) return
+    await loadPages()
+    connectEvents()
+  } catch (error) {
+    shellError.value = errorMessage(error)
+  } finally {
+    signingIn.value = false
+  }
+}
+
+async function handleSignOut() {
+  if (signingOut.value) return
+  signingOut.value = true
+  try {
+    applyAuth(await signOut())
+  } catch (error) {
+    shellError.value = errorMessage(error)
+  } finally {
+    signingOut.value = false
+  }
+}
+
+onMounted(() => {
+  tableLayout.addEventListener('change', changeTableLayout)
+  window.addEventListener('hashchange', changeLocation)
+  window.addEventListener('popstate', changeLocation)
+  window.addEventListener('keydown', closeMenu)
+  window.addEventListener('cordis-auth-required', requireLogin)
+  void initialize()
+})
+
+onUnmounted(() => {
+  tableLayout.removeEventListener('change', changeTableLayout)
+  window.removeEventListener('hashchange', changeLocation)
+  window.removeEventListener('popstate', changeLocation)
+  window.removeEventListener('keydown', closeMenu)
+  window.removeEventListener('cordis-auth-required', requireLogin)
+  pageRequest?.abort()
+  stopEvents()
+})
+
+watch([currentPage, needsLogin], ([page, locked]) => {
+  document.title = locked ? '登录控制台 · AUTO-MASC' : page ? `${page.title} · AUTO-MASC` : 'AUTO-MASC · 自动化控制台'
+})
+</script>
+
+<template>
+  <div v-if="needsLogin" class="auth-shell">
+    <div class="auth-panel">
+      <div class="brand auth-brand">
+        <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
+        <div class="brand-label"><strong>MASC</strong><span>AUTO-MASC</span></div>
+      </div>
+      <div class="auth-heading">
+        <Lock aria-hidden="true" />
+        <h1>登录控制台</h1>
+        <p>{{ passwordMode ? '使用控制台账号登录 AUTO-MASC。' : '输入访问令牌以连接 AUTO-MASC。' }}</p>
+      </div>
+      <el-form label-position="top" @submit.prevent="signIn">
+        <template v-if="passwordMode">
+          <el-form-item label="账号">
+            <el-input v-model="username" aria-label="账号" autocomplete="username" autocapitalize="none" />
+          </el-form-item>
+          <el-form-item label="密码">
+            <el-input v-model="password" aria-label="密码" type="password" show-password autocomplete="current-password" />
+          </el-form-item>
+        </template>
+        <el-form-item v-else label="访问令牌">
+          <el-input v-model="token" aria-label="访问令牌" type="password" show-password autocomplete="current-password" />
+        </el-form-item>
+        <el-alert v-if="shellError" class="auth-error" :title="shellError" type="error" :closable="false" show-icon />
+        <el-button type="primary" native-type="submit" :loading="signingIn" :disabled="!canSignIn">登录</el-button>
+      </el-form>
+    </div>
+  </div>
+
+  <div v-else-if="!authReady" class="auth-shell">
+    <div class="load-state" role="status" aria-busy="true"><span class="loading-spinner" />正在连接服务…</div>
+  </div>
+
+  <div v-else class="app-shell" :class="{ 'app-rail-collapsed': railCollapsed }" @click="followLink">
+    <button v-if="mobileNav" class="nav-scrim" type="button" aria-label="关闭导航" @click="mobileNav = false" />
+    <aside id="main-navigation" class="side-rail" :class="{ 'side-rail-open': mobileNav }">
+      <div class="side-rail-header">
+        <a class="brand" :href="homePage ? pageHref(homePage) : '/'" aria-label="AUTO-MASC 首页" title="AUTO-MASC 首页">
+          <img class="brand-icon" src="/masc-avatar.jpg" alt="" />
+          <div class="brand-label"><strong>MASC</strong><span>AUTO-MASC</span></div>
+        </a>
+        <button class="mobile-close" type="button" aria-label="关闭导航" @click="mobileNav = false"><Close /></button>
+      </div>
+
+      <nav class="nav-groups" aria-label="控制台页面">
+        <section v-for="group in groups" :key="group.title" class="nav-group" :aria-label="group.title">
+          <p>{{ group.title }}</p>
+          <a
+            v-for="page in group.pages" :key="page.id" :href="pageHref(page)"
+            class="nav-link" :class="{ 'nav-link-active': page.id === activeNav }"
+            :aria-label="page.title" :title="page.title"
+            :aria-current="page.id === currentPage?.id ? 'page' : page.id === activeNav ? 'location' : undefined"
+            @click="mobileNav = false"
+          >
+            <component :is="pageIcon(page.id, page.icon)" class="nav-icon" aria-hidden="true" />
+            <span class="nav-link-label">{{ page.title }}</span>
+            <ArrowRight v-if="page.id === activeNav" class="nav-arrow" aria-hidden="true" />
+          </a>
+        </section>
+      </nav>
+
+      <div class="rail-controls">
+        <button class="rail-toggle" type="button" :aria-label="railCollapsed ? '展开侧栏' : '收起侧栏'"
+          :title="railCollapsed ? '展开侧栏' : '收起侧栏'" @click="toggleRail">
+          <Expand v-if="railCollapsed" aria-hidden="true" /><Fold v-else aria-hidden="true" />
+          <span>收起侧栏</span>
+        </button>
+      </div>
+    </aside>
+
+    <div class="main-shell">
+      <header class="topbar">
+        <div class="breadcrumb">
+          <button class="mobile-menu" type="button" aria-label="打开导航" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
+          <a v-if="homePage" class="breadcrumb-root" :href="pageHref(homePage)">控制台</a>
+          <span v-else class="breadcrumb-root">控制台</span>
+          <template v-if="parentPage">
+            <ArrowRight aria-hidden="true" />
+            <a class="breadcrumb-parent" :href="pageHref(parentPage)">{{ parentPage.title }}</a>
+          </template>
+          <ArrowRight v-if="currentPage" aria-hidden="true" />
+          <strong v-if="currentPage">{{ currentPage.title }}</strong>
+        </div>
+        <div class="topbar-actions">
+          <span class="connection-indicator" role="status"><i class="status-dot" :class="{ online: serviceAvailable }" />{{ connectionText }}</span>
+          <el-button v-if="currentPage" class="refresh-button" :icon="Refresh" :loading="refreshing" aria-label="刷新数据" @click="loadPages()"><span>刷新</span></el-button>
+          <el-button v-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" aria-label="退出登录" title="退出登录"
+            @click="handleSignOut"><span>退出</span></el-button>
+        </div>
+      </header>
+
+      <main class="main-content" :class="{ 'main-content-detail': currentPage?.parent }">
+        <div v-if="pending || navigating" class="load-state" role="status" aria-busy="true">
+          <span class="loading-spinner" />{{ pending ? '正在连接服务…' : '正在加载页面…' }}
+        </div>
+
+        <template v-else-if="currentPage">
+          <section v-if="dashboard" class="dashboard-hero">
+            <div class="hero-content">
+              <h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1>
+              <p v-if="currentPage.description">{{ currentPage.description }}</p>
+              <div v-if="pageLinks.length" class="hero-links">
+                <a v-for="link in pageLinks" :key="link.href" class="hero-link" :href="link.href">{{ link.label }}<ArrowRight aria-hidden="true" /></a>
+              </div>
+            </div>
+            <div class="hero-graphic" aria-hidden="true">
+              <div class="orbit orbit-outer" /><div class="orbit orbit-middle" /><div class="orbit orbit-inner" />
+              <i class="orbit-dot orbit-dot-top" /><i class="orbit-dot orbit-dot-right" /><i class="orbit-dot orbit-dot-bottom" />
+              <div class="orbit-core"><Connection /></div>
+            </div>
+          </section>
+          <header v-else class="page-intro">
+            <div class="page-intro-copy">
+              <span class="page-icon"><component :is="pageIcon(activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" /></span>
+              <div><h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1><p v-if="currentPage.description">{{ currentPage.description }}</p></div>
+            </div>
+            <div v-if="pageLinks.length" class="page-links">
+              <a v-for="link in pageLinks" :key="link.href" :href="link.href" class="page-link" :class="{ 'page-link-primary': link.primary }">
+                {{ link.label }}<ArrowRight v-if="link.primary" aria-hidden="true" />
+              </a>
+            </div>
+          </header>
+
+          <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
+
+          <div :key="currentPage.path ?? currentPage.id" class="widget-list">
+            <template v-for="(widget, index) in currentPage.components" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
+              <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion" :local-controls="localPluginControls.length > 0"
+                :selected-plugin="selectedPlugin" :compact-tables="compactTables"
+                @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth" />
+              <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" tabindex="-1">
+                <summary>本地插件管理</summary>
+                <div class="widget-list plugin-local-forms">
+                  <WidgetSection v-for="localWidget in localPluginControls" :key="localWidget.action"
+                    :widget="localWidget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+                </div>
+              </details>
+              <WidgetSection v-else-if="!localPluginControls.includes(widget)"
+                :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+            </template>
+          </div>
+        </template>
+
+        <section v-else class="load-state load-error">
+          <span class="error-icon"><Warning aria-hidden="true" /></span>
+          <h1>{{ shellError ? '服务连接中断' : notFound ? '找不到页面' : '暂无可用页面' }}</h1>
+          <p v-if="shellError">{{ shellError }}</p>
+          <a v-if="notFound && !shellError && homePage" class="page-link page-link-primary" :href="pageHref(homePage)">返回控制台</a>
+          <el-button v-else type="primary" :icon="Refresh" @click="initialize">重新连接</el-button>
+        </section>
+      </main>
+    </div>
+  </div>
+</template>

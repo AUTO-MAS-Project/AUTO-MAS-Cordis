@@ -1,0 +1,180 @@
+import type { SchemaNode } from '../server/schema'
+
+export type FieldValue = string | number | boolean
+
+export interface Option {
+  label: string
+  value: FieldValue
+}
+
+export interface Field {
+  key: string
+  label: string
+  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'hostpath'
+  required?: boolean
+  options?: Option[]
+  source?: string
+  default?: FieldValue | FieldValue[]
+  directory?: boolean
+  ordered?: boolean
+  hint?: string
+  visibleWhen?: { key: string; equals: FieldValue }
+}
+
+export interface RowAction {
+  id?: string
+  label: string
+  href?: string
+  result?: boolean
+  visibleWhen?: { key: string; equals: FieldValue }
+}
+
+export interface PageLink {
+  label: string
+  href: string
+  primary?: boolean
+}
+
+export interface PluginSummary {
+  id: string
+  name: string
+  packageName: string
+  group: string
+  status: string
+  enabled: boolean
+  required: boolean
+  description: string
+  configurable: boolean
+}
+
+export interface PluginDetail extends PluginSummary {
+  schema?: SchemaNode
+  config?: unknown
+  href?: string
+  editable?: boolean
+  configError?: string
+  canInspect?: boolean
+  credentialConfigured?: boolean
+  provides?: string[]
+  dependsOn?: string[]
+  panels?: Widget[]
+}
+
+export interface Widget {
+  type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form'
+  title: string
+  query?: string
+  action?: string
+  columns?: { key: string; label: string }[]
+  fields?: Field[]
+  rowActions?: RowAction[]
+  queryInput?: Record<string, unknown>
+  initial?: Record<string, FieldValue | FieldValue[]>
+  schema?: SchemaNode
+  initialValue?: unknown
+  fixed?: Record<string, FieldValue | FieldValue[]>
+  items?: { label: string; description?: string; href: string; tag?: string }[]
+  submitLabel?: string
+  successHref?: string
+  text?: string
+  download?: string
+  downloadAvailableQuery?: string
+  binaryDownload?: boolean
+  result?: boolean
+}
+
+export interface Page {
+  id: string
+  title: string
+  icon?: string
+  description?: string
+  path?: string
+  nav?: boolean
+  parent?: string
+  links?: PageLink[]
+  components: Widget[]
+}
+
+export class ApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+    this.name = 'ApiError'
+  }
+}
+
+async function request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(path, body === undefined ? { signal } : {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  const result = await response.json().catch(() => null)
+
+  if (!response.ok || typeof result?.error === 'string') {
+    if (response.status === 401 && path !== '/api/auth') {
+      window.dispatchEvent(new Event('cordis-auth-required'))
+    }
+    throw new ApiError(response.status, result?.error ?? `请求失败（HTTP ${response.status}）`)
+  }
+
+  if (result === null) throw new ApiError(response.status, '服务器返回了无效的数据。')
+  return result as T
+}
+
+const ui = '/api/ui/v1'
+
+export type AuthStatus = {
+  required: boolean
+  authenticated: boolean
+  methods?: { password: boolean; token: boolean }
+}
+
+export async function authStatus() {
+  try {
+    return await request<AuthStatus>('/api/auth')
+  } catch (error) {
+    if (!(error instanceof ApiError) || ![404, 405].includes(error.status)) throw error
+    return { required: false, authenticated: true }
+  }
+}
+
+export async function authenticate(credentials: { token: string } | { username: string; password: string }) {
+  return await request<AuthStatus>('/api/auth', credentials)
+}
+
+export async function signOut() {
+  return await request<AuthStatus>('/api/auth/logout', {})
+}
+
+export async function getPages(signal?: AbortSignal) {
+  const { pages } = await request<{ pages: Page[] }>(`${ui}/pages`, undefined, signal)
+  return pages
+}
+
+export async function getPage(path: string, signal?: AbortSignal) {
+  const params = new URLSearchParams({ path })
+  const { page } = await request<{ page: Page }>(`${ui}/page?${params}`, undefined, signal)
+  return page
+}
+
+export async function query(id: string, input?: unknown, signal?: AbortSignal) {
+  const { data } = await request<{ data: unknown }>(`${ui}/query`, { id, input }, signal)
+  return data
+}
+
+export async function act(id: string, input?: unknown) {
+  const { data } = await request<{ data: unknown }>(`${ui}/actions`, { id, input })
+  return data
+}
+
+export function eventsUrl() {
+  const url = new URL(`${ui}/events`, window.location.href)
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+  return url.href
+}
+
+export function errorMessage(error: unknown) {
+  if (error instanceof ApiError) return error.message
+  return '无法连接到 AUTO-MASC 服务。'
+}

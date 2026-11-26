@@ -1,0 +1,101 @@
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { parse } from 'yaml'
+import type { AdapterSpec } from '../adapters.ts'
+import type { Script } from '../execution.ts'
+import type { Input } from '../ui.ts'
+import { executableField, existingPath, nativeAdapter, prepareExecutable, windowsOnly } from './native.ts'
+
+function instanceIndex(value: unknown) {
+  const instance = typeof value === 'string' && /^\d+$/u.test(value) ? Number(value) : value
+  if (typeof instance !== 'number' || !Number.isSafeInteger(instance) || instance < 1) throw new Error('一条龙实例编号必须是正整数')
+  return instance
+}
+
+async function checkInstance(directory: string, instance: number) {
+  const path = await existingPath(join(directory, 'config', 'one_dragon.yml'), '绝区零一条龙账号配置')
+  let data: { instance_list?: unknown; instance_run?: unknown }
+  try {
+    const value: unknown = parse(await readFile(path, 'utf8'), { maxAliasCount: 25 })
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error()
+    data = value
+  } catch { throw new Error('绝区零一条龙账号配置无法读取或格式无效') }
+  if (!Array.isArray(data.instance_list)) throw new Error('绝区零一条龙账号配置缺少实例列表')
+  const instances = data.instance_list.filter((item): item is { idx: number; active?: unknown } =>
+    !!item && typeof item === 'object' && Number.isSafeInteger(item.idx))
+  const matches = instances.filter(item => item.idx === instance)
+  if (!matches.length) throw new Error(`绝区零一条龙实例 ${instance} 不存在`)
+  if (matches.length > 1) throw new Error(`绝区零一条龙实例编号 ${instance} 重复`)
+  const active = instances.filter(item => item.active === true)
+  if (active.length !== 1) throw new Error('请在绝区零一条龙中设置一个当前实例')
+  if ('instance_run' in data && data.instance_run !== '全部实例' && active[0].idx !== instance) {
+    throw new Error('绝区零一条龙设置为「仅运行当前」时，所选实例必须是当前实例')
+  }
+}
+
+async function prepareZenless(input: Input, override?: unknown) {
+  const paths = await prepareExecutable(input, 'OneDragon-RuntimeLauncher.exe', ['onedragon-runtimelauncher.exe'])
+  const instance = instanceIndex(override ?? input.instance ?? 1)
+  await checkInstance(paths.installRoot, instance)
+  return { ...paths, instance }
+}
+
+export async function zenlessLaunch(config: Input, account: Input) {
+  const { command, installRoot: cwd, instance } = await prepareZenless(config, account.instance)
+  return { command, cwd, args: ['-o', '-c', '-i', String(instance)], logs: {
+    directory: join(cwd, '.log'), filenames: /^log\.txt(?:\.\d{4}-\d{2}-\d{2})?$/u,
+    success: /\[\s*一条龙\s*\]\s*执行成功\s+返回状态\s+全部结束\s*$/u,
+    failure: /\[\s*一条龙\s*\]\s*执行失败\s+返回状态/u,
+  } }
+}
+
+type CheckElevation = (signal?: AbortSignal) => Promise<boolean>
+
+async function windowsElevation(signal?: AbortSignal): Promise<boolean> {
+  const unsupported = windowsOnly()
+  if (unsupported) throw new Error(unsupported)
+  signal?.throwIfAborted()
+  const command = [
+    '$ErrorActionPreference = "Stop"',
+    '$identity = [Security.Principal.WindowsIdentity]::GetCurrent()',
+    '$principal = [Security.Principal.WindowsPrincipal]::new($identity)',
+    'if ($principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { exit 0 }',
+    'exit 1',
+  ].join('\n')
+  return new Promise((resolve, reject) => execFile(
+    'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command],
+    { signal, timeout: 8000, windowsHide: true, shell: false },
+    (error, _stdout, stderr) => {
+      if (signal?.aborted) reject(signal.reason)
+      else if (!error) resolve(true)
+      else if (error.code === 1 && !stderr.trim()) resolve(false)
+      else reject(new Error('无法读取当前后端的 Windows 管理员权限'))
+    },
+  ))
+}
+
+async function requireElevation(signal?: AbortSignal, check: CheckElevation = windowsElevation) {
+  if (!await check(signal)) throw new Error('绝区零一条龙启动器需要管理员权限。请用管理员终端启动 MASC 后端，以便调度等待游戏任务完成。')
+}
+
+export async function validateZenlessRun(script: Script, signal?: AbortSignal, check?: CheckElevation) {
+  signal?.throwIfAborted()
+  await zenlessLaunch(script.adapterConfig as Input ?? {}, script.accountConfig as Input ?? {})
+  await requireElevation(signal, check)
+}
+
+const runZenless = nativeAdapter(zenlessLaunch)
+
+export const zenless: AdapterSpec = {
+  id: 'zenless', title: '绝区零 · 原生一条龙', group: '游戏专项', supports: windowsOnly,
+  description: '使用 OneDragon 集成启动器运行指定实例，结束后由一条龙关闭游戏。',
+  scriptFields: [executableField('OneDragon-RuntimeLauncher.exe'), { key: 'instance', label: '默认一条龙实例编号', kind: 'number', default: 1 }],
+  accountFields: [{ key: 'instance', label: '一条龙实例编号覆盖（可选）', kind: 'number' }],
+  prepare: prepareZenless,
+  validateRun: validateZenlessRun,
+  async run(script, options) {
+    await requireElevation(options.signal)
+    await runZenless(script, options)
+  },
+}

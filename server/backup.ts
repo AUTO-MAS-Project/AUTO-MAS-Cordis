@@ -1,0 +1,52 @@
+import { homedir } from 'node:os'
+import { readdir, realpath, stat } from 'node:fs/promises'
+import { delimiter, isAbsolute, relative, sep } from 'node:path'
+import { Store, type Row } from './storage.ts'
+
+const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games'] as const
+
+export function makeBackup(store: Store) {
+  const data = Object.fromEntries(collections.map(name => [name, store.list(name)]))
+  return { format: 'cordis-mas-backup', version: 1, created: new Date().toISOString(), data }
+}
+
+export function restoreBackup(store: Store, source: string) {
+  const backup = JSON.parse(source)
+  if (backup?.format !== 'cordis-mas-backup' || backup.version !== 1 || !backup.data || Array.isArray(backup.data)) throw new Error('备份格式或版本不受支持')
+  const incoming = new Map<string, Row[]>()
+  for (const name of collections) {
+    const entries: unknown = backup.data[name] ?? []
+    if (!Array.isArray(entries) || entries.some(row => !row || typeof row !== 'object' || Array.isArray(row) || typeof row.id !== 'string' || !row.id)) {
+      throw new Error(`无效的备份集合: ${name}`)
+    }
+    incoming.set(name, entries)
+  }
+  return store.transaction(() => {
+    const counts: Record<string, number> = {}
+    for (const [name, rows] of incoming) {
+      counts[name] = 0
+      for (const row of rows) {
+        if (store.get(name, row.id)) continue
+        const entry = ['scripts', 'accounts', 'queues'].includes(name) ? { ...row, enabled: false } : row
+        store.put(name, entry)
+        counts[name]++
+      }
+    }
+    return { inserted: counts }
+  })
+}
+
+export async function browseHost(directory: string) {
+  const configured = (process.env.MAS_WORK_ROOTS || homedir()).split(delimiter).filter(Boolean)
+  const roots = (await Promise.all(configured.map(root => realpath(root).catch(() => null)))).filter((root): root is string => !!root)
+  if (!directory) return { roots }
+  const path = await realpath(directory)
+  if (!roots.some(root => {
+    const delta = relative(root, path)
+    return delta !== '..' && !delta.startsWith(`..${sep}`) && !isAbsolute(delta)
+  })) throw new Error('目录不在主机允许浏览的范围内')
+  if (!(await stat(path)).isDirectory()) throw new Error('路径不是目录')
+  const children = await readdir(path, { withFileTypes: true })
+  return { path, directories: children.filter(entry => entry.isDirectory()).slice(0, 500).map(entry => entry.name),
+    files: children.filter(entry => entry.isFile()).slice(0, 500).map(entry => entry.name) }
+}

@@ -1,0 +1,46 @@
+import type { Component as CordisComponent, Context } from 'cordis'
+import type { WebAuth } from './auth.ts'
+import type { Runner } from './execution.ts'
+import type { Store } from './storage.ts'
+import type { Field, Input, UiRegistry } from './ui.ts'
+
+export type Feature = { id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean }
+
+export type FeatureRuntime = {
+  dataDir: string
+  database: Store
+  auth: WebAuth
+  publish: () => void
+  consumeSchedulerStartup: () => boolean
+  isReloading: () => boolean
+}
+
+export const ui = (ctx: Context) => ctx.get('mas.ui') as UiRegistry
+export const store = (ctx: Context) => ctx.get('mas.store') as Store
+export const runner = (ctx: Context) => ctx.get('mas.runner') as Runner
+
+export function text(input: Input, key: string, label: string, required = true): string {
+  const value = input[key]
+  if (typeof value === 'string' && value.trim()) return value.trim()
+  if (required) throw new Error(`请输入${label}`)
+  return ''
+}
+
+export function strings(value: unknown): string[] {
+  if (!value) return []
+  if (Array.isArray(value) && value.every(item => typeof item === 'string')) return value
+  if (typeof value === 'string') {
+    if (value.trim().startsWith('[')) {
+      const parsed: unknown = JSON.parse(value)
+      if (Array.isArray(parsed) && parsed.every(item => typeof item === 'string')) return parsed
+      throw new Error('JSON 必须是字符串数组')
+    }
+    return value.split(/[\n,]+/).map(item => item.trim()).filter(Boolean)
+  }
+  throw new Error('请输入字符串列表')
+}
+
+export const field = (key: string, label: string, extra: Partial<Field> = {}): Field => ({ key, label, ...extra })
+export const columns = (...pairs: [string, string][]) => pairs.map(([key, label]) => ({ key, label }))
+export const action = (id: string, label: string) => ({ id, label })
+export const runColumns = columns(['name', '托管'], ['status', '状态'], ['started', '开始时间'], ['finished', '结束时间'], ['error', '结果详情'])

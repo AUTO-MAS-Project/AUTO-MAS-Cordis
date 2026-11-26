@@ -1,0 +1,313 @@
+import { spawn, type ChildProcess } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
+import { resolve, sep } from 'node:path'
+import { createInterface } from 'node:readline'
+import { Store, type Row } from './storage.ts'
+import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent } from './run-lifecycle.ts'
+
+export type Script = Row & {
+  name: string
+  adapter: string
+  command?: string
+  args?: string[]
+  cwd?: string
+  projectPath?: string
+  env?: Record<string, string>
+  emulatorId?: string
+  gameId?: string
+  loginAccount?: string
+  enabled?: boolean
+  timeoutSeconds?: number
+}
+
+export type Run = Row & {
+  name: string
+  scriptId: string
+  status: 'running' | 'success' | 'error' | 'cancelled'
+  started: string
+  finished?: string
+  error?: string
+  logs: string[]
+  stages?: RunStageEvent[]
+  output?: unknown
+}
+
+declare module 'cordis' {
+  interface Events {
+    'mas/run-finished'(run: Run): void
+  }
+}
+
+export type Adapter = (script: Script, options: RunOptions) => Promise<void>
+
+export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string }
+
+export function forAccount(store: Store, script: Script, account: Account): Script {
+  if (account.scriptId !== script.id || account.enabled === false) throw new Error('账号已停用或不属于此托管')
+  const plan = account.planId ? store.get('plans', account.planId) : undefined
+  return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
+    args: [...script.args ?? [], ...account.args ?? []], tasks: plan?.tasks ?? script.tasks }
+}
+
+export function targetsFor(store: Store, script: Script): Script[] {
+  const accounts = store.list<Account>('accounts').filter(account => account.scriptId === script.id)
+  if (!accounts.length) return [script]
+  return accounts.filter(account => account.enabled !== false).map(account => forAccount(store, script, account))
+}
+
+export function stopProcess(child: ChildProcess): void {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return
+  if (process.platform === 'win32') {
+    const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' })
+    killer.on('error', () => child.kill())
+    killer.on('exit', code => { if (code) child.kill() })
+    return
+  }
+  const pid = child.pid
+  try { process.kill(-pid, 'SIGTERM') } catch { child.kill('SIGTERM') }
+  const deadline = setTimeout(() => {
+    try { process.kill(-pid, 'SIGKILL') } catch { /* process group is gone */ }
+  }, 4000)
+  deadline.unref()
+}
+
+export const runProcess: Adapter = async (script, { signal, log, started }) => {
+  if (!script.command) throw new Error('请配置可执行文件')
+  signal.throwIfAborted()
+  const child = spawn(script.command, script.args ?? [], {
+    cwd: script.cwd || undefined,
+    env: { ...process.env, ...script.env },
+    detached: process.platform !== 'win32',
+    windowsHide: true,
+    shell: false,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  const stop = () => stopProcess(child)
+  signal.addEventListener('abort', stop, { once: true })
+  if (signal.aborted) stop()
+  for (const stream of [child.stdout, child.stderr]) createInterface({ input: stream }).on('line', log)
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once('spawn', () => {
+        try { started?.() } catch (error) { stop(); reject(error) }
+      })
+      child.once('error', reject)
+      child.once('close', (code, interruptedBy) => {
+        if (signal.aborted) reject(signal.reason)
+        else if (code === 0) resolve()
+        else reject(new Error(`进程结束 (${code ?? interruptedBy})`))
+      })
+    })
+  } finally {
+    signal.removeEventListener('abort', stop)
+  }
+}
+
+function canonicalPath(path: string) {
+  let result: string
+  try { result = realpathSync.native(path) } catch { result = resolve(path) }
+  return process.platform === 'win32' ? result.toLowerCase() : result
+}
+
+export class Runner {
+  private active = new Map<string, { controller: AbortController; done: Promise<Run>; snapshot: Run }>()
+  private claimed = new Set<string>()
+  private accepting = true
+  private startPauses = new Set<symbol>()
+  private owners = new Map<string, { execute: Adapter; owner: symbol }>()
+
+  private store: Store
+  private changed: () => void
+  private finished: (run: Run) => void
+  private options: { logLineLimit?: number; defaultTimeoutSeconds?: number }
+  private readonly lifecycle: RunnerLifecycle
+
+  constructor(store: Store, changed: () => void, finished: (run: Run) => void = () => {}, options: { logLineLimit?: number; defaultTimeoutSeconds?: number } = {},
+    lifecycle: RunnerLifecycle = {}) {
+    this.store = store
+    this.changed = changed
+    this.finished = finished
+    this.options = options
+    this.lifecycle = lifecycle
+    for (const run of this.store.list<Run>('runs').filter(run => run.status === 'running')) {
+      const finished = new Date().toISOString()
+      const stages = [...(run.stages ?? [])]
+      const adapter = stages[0]?.adapter ?? this.store.get<Script>('scripts', run.scriptId)?.adapter ?? 'unknown'
+      for (const stage of runPhases) {
+        const last = stages.findLast(event => event.stage === stage)
+        if (last && last.status !== 'started') continue
+        const status = last || stage === 'finish-task' ? 'failed' : 'skipped'
+        stages.push({ runId: run.id, scriptId: run.scriptId, adapter, sequence: stages.length + 1, stage, status, at: finished,
+          message: stage === 'finish-task' ? '上次运行中断，未能确认清理' : '上次运行中断' })
+      }
+      this.store.put('runs', { ...run, stages, status: 'error', error: '上次运行中断', finished })
+    }
+  }
+
+  register(id: string, execute: Adapter): () => void {
+    if (this.owners.has(id)) throw new Error(`执行器已注册: ${id}`)
+    const owner = Symbol(id)
+    this.owners.set(id, { execute, owner })
+    return () => { if (this.owners.get(id)?.owner === owner) this.owners.delete(id) }
+  }
+
+  adapters() { return [...this.owners.keys()] }
+
+  defaultTimeout() { return this.options.defaultTimeoutSeconds ?? 3600 }
+
+  start(input: Script): { run: Run; done: Promise<Run> } {
+    if (!this.accepting) throw new Error('执行服务正在退出')
+    if (this.startsPaused) throw new Error('插件正在热重载，请稍后启动任务')
+    const script = this.lifecycle.snapshot?.(input) ?? structuredClone(input)
+    if (script.enabled === false) throw new Error('该托管已停用')
+    const adapter = this.owners.get(script.adapter)?.execute
+    if (!adapter) throw new Error(`执行器不可用: ${script.adapter}`)
+    const config = script.adapterConfig as Record<string, unknown> | undefined
+    const directory = script.projectPath || script.cwd || config?.installRoot
+    const keys = [`script:${script.id}`]
+    if (typeof directory === 'string' && directory) keys.push(`path:${canonicalPath(directory)}`)
+    if (typeof script.device === 'string' && script.device) keys.push(`device:${script.device}`)
+    const address = config?.address || script.address
+    if (typeof address === 'string' && address) keys.push(`adb:${address.trim().toLowerCase()}`)
+    const handle = config?.windowHandle || script.windowHandle
+    if (typeof handle === 'number' && handle > 0) keys.push(`win32:${handle}`)
+    keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
+    if (keys.some(key => this.claimed.has(key) || (key.startsWith('path:') && [...this.claimed].some(held =>
+      held.startsWith('path:') && (held.startsWith(key.endsWith(sep) ? key : key + sep) || key.startsWith(held.endsWith(sep) ? held : held + sep)),
+    )))) throw new Error('脚本、工作目录或设备已被占用')
+    const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, status: 'running', started: new Date().toISOString(), logs: [], stages: [] }
+    this.store.put('runs', run)
+    keys.forEach(key => this.claimed.add(key))
+    const controller = new AbortController()
+    const done = Promise.resolve().then(async () => {
+      const timeout = setTimeout(() => controller.abort(new Error('运行超时')), (script.timeoutSeconds ?? this.defaultTimeout()) * 1000)
+      try {
+        await this.execute(run, script, adapter, controller.signal)
+      } finally {
+        clearTimeout(timeout)
+        keys.forEach(key => this.claimed.delete(key))
+        this.active.delete(run.id)
+        run.finished = new Date().toISOString()
+        this.store.put('runs', run)
+        this.changed()
+        try { this.finished(run) } catch (error) { console.error('运行结束事件处理失败', error) }
+      }
+      return run
+    })
+    this.active.set(run.id, { controller, done, snapshot: run })
+    this.changed()
+    return { run, done }
+  }
+
+  private async execute(run: Run, original: Script, adapter: Adapter, signal: AbortSignal) {
+    const stages = run.stages!
+    const log: RunOptions['log'] = line => {
+      run.logs.push(line.slice(0, 16000))
+      if (run.logs.length > (this.options.logLineLimit ?? 4000)) run.logs.shift()
+      this.changed()
+    }
+    const report: NonNullable<RunOptions['report']> = (stage, status, message) => {
+      const event = Object.freeze({ runId: run.id, scriptId: run.scriptId, adapter: original.adapter,
+        sequence: stages.length + 1, stage, status, at: new Date().toISOString(), ...(message ? { message: message.slice(0, 2000) } : {}) })
+      stages.push(event)
+      this.store.put('runs', run)
+      this.changed()
+      try { this.lifecycle.stage?.(event) } catch (error) { log(`运行事件处理失败: ${String(error)}`) }
+    }
+    const options: RunOptions = { signal, log, report }
+    let targets: PreparedTargets | undefined
+    const progress: { phase: RunPhase } = { phase: 'prepare-game' }
+    let invoked = false
+    let acceptsStart = true
+    let outcome: RunOutcome = 'success'
+    const started = (message?: string) => {
+      if (!acceptsStart || progress.phase !== 'start-script') return
+      report('start-script', 'completed', message)
+      progress.phase = 'complete-script'
+      report('complete-script', 'started')
+    }
+    try {
+      report(progress.phase, 'started')
+      signal.throwIfAborted()
+      targets = await this.lifecycle.prepare?.(original, options)
+      signal.throwIfAborted()
+      report(progress.phase, this.lifecycle.prepare ? 'completed' : 'skipped')
+      const script = targets?.script ?? original
+      progress.phase = 'start-script'
+      report(progress.phase, 'started')
+      await this.lifecycle.before?.(script, options)
+      signal.throwIfAborted()
+      invoked = true
+      await adapter(script, { ...options, started, output: value => {
+        const encoded = JSON.stringify(value)
+        if (encoded === undefined || Buffer.byteLength(encoded) > 64 * 1024) throw new Error('运行结果必须是 64 KiB 以内的 JSON')
+        run.output = JSON.parse(encoded)
+      } })
+      signal.throwIfAborted()
+      started('执行器已返回结果')
+      report('complete-script', 'completed')
+    } catch (error) {
+      run.error = error instanceof Error ? error.message : String(error)
+      outcome = signal.aborted && signal.reason?.message === '用户停止任务' ? 'cancelled' : 'error'
+      report(progress.phase, outcome === 'cancelled' ? 'cancelled' : 'failed', run.error)
+      if (progress.phase === 'prepare-game') report('start-script', 'skipped')
+      if (progress.phase !== 'complete-script') report('complete-script', 'skipped')
+    } finally {
+      acceptsStart = false
+      const failures: string[] = []
+      try {
+        report('finish-task', 'started')
+        if (invoked) await this.lifecycle.after?.(targets?.script ?? original, options, outcome)
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error))
+      }
+      try { await targets?.close() } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error))
+      }
+      if (failures.length) {
+        const message = failures.join('。')
+        log(`运行收尾失败: ${message}`)
+        report('finish-task', 'failed', message)
+        if (outcome === 'success') {
+          outcome = 'error'
+          run.error = message
+        }
+      } else report('finish-task', 'completed')
+      run.status = outcome
+    }
+  }
+
+  get(id: string): Run | undefined { return this.active.get(id)?.snapshot ?? this.store.get<Run>('runs', id) }
+
+  list(): Run[] {
+    return this.store.recentRuns<Run>().map(run => this.active.get(run.id)?.snapshot ?? run)
+  }
+
+  summary() {
+    return this.list().map(({ logs, stages, output, ...summary }) => summary)
+  }
+
+  stop(id: string): void {
+    const task = this.active.get(id)
+    if (!task) throw new Error('任务当前未在运行')
+    task.controller.abort(new Error('用户停止任务'))
+  }
+
+  busy(): boolean { return this.active.size > 0 }
+
+  get startsPaused(): boolean { return this.startPauses.size > 0 || this.lifecycle.startsPaused?.() === true }
+
+  pauseStarts(): () => void {
+    const pause = Symbol()
+    this.startPauses.add(pause)
+    return () => { this.startPauses.delete(pause) }
+  }
+
+  async close(): Promise<void> {
+    this.accepting = false
+    const active = [...this.active.values()]
+    for (const task of active) task.controller.abort(new Error('用户停止任务'))
+    await Promise.allSettled(active.map(task => task.done))
+  }
+}

@@ -1,0 +1,89 @@
+import { createHash } from 'node:crypto'
+import { posix, win32 } from 'node:path'
+import { record, text, type LegacyRecord } from './source.ts'
+
+export interface LegacyEntry {
+  id: string
+  type: string
+  data: LegacyRecord
+}
+
+export function hostPath(value: unknown, base = ''): string {
+  const path = text(value).trim().replace(/^"(.*)"$/, '$1')
+  if (!path || /^[\-[\]]/.test(path) || /[\u0000\r\n"<>|]/.test(path) || /:\/\//.test(path)) return ''
+  if (posix.isAbsolute(path) || win32.isAbsolute(path)) return path
+  if (!base || /^\w:/.test(path)) return ''
+  return posix.isAbsolute(base) ? posix.resolve(base, path) : win32.resolve(base, path)
+}
+
+export function executable(path: string) { return /\.exe$/i.test(path) }
+
+function parent(path: string) { return posix.isAbsolute(path) ? posix.dirname(path) : win32.dirname(path) }
+
+export function pathMetadata(paths: Record<string, string>) {
+  return Object.fromEntries(Object.entries(paths).filter(([, value]) => value))
+}
+
+function adbAddress(data: LegacyRecord) {
+  const value = text(data.AdbAddress ?? data.ADBAddress ?? data.Address ?? data.DeviceAddress ?? data.Serial).trim()
+  return /^(?![-])([\w.:\[\]-]{1,256})$/.test(value) && !/^unknown$/i.test(value) ? value : ''
+}
+
+function seconds(value: unknown) {
+  const count = Number(value)
+  return Number.isSafeInteger(count) && count >= 1 ? Math.min(count, 300) : 90
+}
+
+function list(value: unknown): unknown[] {
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string') return []
+  try {
+    const decoded: unknown = JSON.parse(value)
+    return Array.isArray(decoded) ? decoded : []
+  } catch { return [] }
+}
+
+export function emulatorProfile({ id, type, data }: LegacyEntry): LegacyRecord {
+  const info = { ...record(data.Data), ...record(data.Info) }
+  const product = text(info.Type)
+  const manager = hostPath(info.Path ?? info.EmulatorPath)
+  const adbExecutable = hostPath(info.AdbPath ?? info.ADBPath)
+  const address = adbAddress(info)
+  const installs = list(info.Paths).map(item => hostPath(record(item).installPath)).filter(Boolean)
+  const paths = pathMetadata({ emulatorExecutable: manager, adbExecutable })
+  return {
+    id, name: text(info.Name, id), address, timeoutSeconds: seconds(info.MaxWaitTime), enabled: false,
+    ...(adbExecutable ? { adbPath: adbExecutable } : {}),
+    // A vendor manager executable is not an instance command. Preserve the path for manual configuration.
+    legacy: { type, product, paths, ...(installs.length ? { installations: installs } : {}), slotCount: list(info.Slots).length },
+  }
+}
+
+export function deviceReference(data: LegacyRecord) {
+  const emulator = record(data.Emulator)
+  const game = record(data.Game)
+  const id = text(emulator.Id).trim()
+  const gameId = text(game.EmulatorId).trim()
+  const emulatorId = id && id !== '-' ? id : gameId && gameId !== '-' ? gameId : ''
+  const index = emulator.Index ?? game.EmulatorIndex
+  const selected = typeof index === 'number' && Number.isSafeInteger(index) && index >= 0 ? String(index) : text(index).trim()
+  return emulatorId ? { emulatorId, ...(/^[\w.-]{1,64}$/.test(selected) && selected !== '-' ? { index: selected } : {}) } : undefined
+}
+
+export function gameProfile({ id, data }: LegacyEntry, scriptName: string): LegacyRecord | undefined {
+  const config = record(data.Game)
+  const launch = text(config.Type)
+  const path = hostPath(config.Path ?? config.GamePath, hostPath(record(data.Info).RootPath))
+  const packageName = text(config.PackageName ?? config.Package).trim()
+  const packageId = /^[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+$/.test(packageName) ? packageName : ''
+  if (!path && !packageId && config.Enabled !== true) return undefined
+  const command = executable(path) ? path : ''
+  const idSuffix = createHash('sha256').update(id).digest('hex').slice(0, 24)
+  const name = text(config.Name) || scriptName
+  return {
+    id: `legacy-game-${idSuffix}`, name, kind: command || launch === 'Client' ? 'desktop' : 'adb', enabled: false,
+    timeoutSeconds: seconds(config.WaitTime), ...(command ? { command, cwd: parent(command), args: [] } : {}),
+    ...(packageId ? { packageName: packageId } : {}),
+    legacy: { type: launch, sourceScriptId: id, paths: pathMetadata({ gameExecutable: path }), omittedArguments: !!text(config.Arguments) },
+  }
+}

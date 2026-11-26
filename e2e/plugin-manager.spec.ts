@@ -1,0 +1,154 @@
+import { once } from 'node:events'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { expect, test } from '@playwright/test'
+import { createApp } from '../server/app.ts'
+
+test('find a plugin and save its conditional configuration in the MASC console', async ({ page }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'masc-plugin-browser-'))
+  let app: Awaited<ReturnType<typeof createApp>> | undefined
+  try {
+    app = await createApp({ dataDir })
+    app.server.listen(0, '127.0.0.1')
+    await once(app.server, 'listening')
+    const bound = app.server.address()
+    if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
+    const address = `http://127.0.0.1:${bound.port}`
+
+    const require = createRequire(import.meta.url)
+    const schema = pathToFileURL(require.resolve('schemastery')).href
+    await writeFile(join(dataDir, 'plugins', 'sample-config.mjs'), `
+      import Schema from ${JSON.stringify(schema)}
+      export const Config = Schema.intersect([
+        Schema.object({
+          shared: Schema.string().default('base'),
+          payload: Schema.any().default({ ready: true }),
+          rows: Schema.array(Schema.object({ value: Schema.string() }).default({ value: 'row' })).role('table'),
+          mode: Schema.union(['simple', 'advanced']).default('simple').role('radio'),
+        }),
+        Schema.union([
+          Schema.object({ mode: Schema.const('simple') }),
+          Schema.object({ mode: Schema.const('advanced').required(), extra: Schema.string().default('detail') }),
+        ]),
+      ])
+      export const inject = ['mas.ui']
+      export const provide = ['sample.service']
+      export function apply(ctx) { ctx.provide('sample.service', {}) }
+    `)
+    const installed = await page.request.post(`${address}/api/ui/v1/actions`, { data: {
+      id: 'plugins.install', input: { name: '配置示例', source: 'sample-config.mjs', trusted: true },
+    } })
+    expect(installed.ok()).toBeTruthy()
+
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await page.goto(`${address}/plugins`)
+    const brand = page.getByRole('link', { name: 'AUTO-MASC 首页' })
+    await expect(brand.getByText('MASC', { exact: true })).toBeVisible()
+    await expect(brand.locator('img')).toHaveAttribute('src', '/masc-avatar.jpg')
+
+    await page.getByRole('button', { name: '收起侧栏' }).click()
+    await page.reload()
+    await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible()
+    await expect(page.getByRole('navigation').getByRole('link', { name: '插件配置' })).toHaveAttribute('title', '插件配置')
+
+    const search = page.getByRole('textbox', { name: '搜索插件' })
+    await search.fill('@auto-masc/adapter-maa')
+    await expect(page.getByText('adapter-maa', { exact: true })).toBeVisible()
+    const plugin = page.getByRole('button', { name: /^sample-config/ })
+    await search.fill('sample-config')
+    const group = page.getByRole('button', { name: /^external/ })
+    await expect(plugin).toBeVisible()
+    await group.click()
+    await expect(plugin).toBeHidden()
+    await group.click()
+    await plugin.click()
+    await page.getByRole('button', { name: '读取配置声明' }).click()
+
+    const editor = page.getByRole('region', { name: '配置项' })
+    const shared = editor.getByRole('textbox', { name: 'shared' })
+    const extra = editor.getByRole('textbox', { name: 'extra' })
+    const payload = editor.getByRole('textbox', { name: 'payload' })
+    const save = page.getByRole('button', { name: '保存配置' })
+    await expect(shared).toHaveValue('base')
+    await shared.fill('changed')
+    await expect(extra).toBeHidden()
+    await editor.getByRole('radio', { name: 'advanced' }).check()
+    await expect(extra).toHaveValue('detail')
+    await extra.fill('custom')
+    await editor.getByRole('button', { name: '添加行' }).click()
+    const table = editor.getByRole('table')
+    await expect(table.getByRole('textbox')).toHaveValue('row')
+    await table.getByRole('textbox').fill('edited row')
+    await payload.fill('{"broken"')
+    await expect(editor.getByText('请输入有效的 JSON')).toBeVisible()
+    await expect(save).toBeDisabled()
+
+    await payload.fill('{"ready":true}')
+    await save.click()
+    await expect(page.getByText('插件配置已保存', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: '启用插件' }).click()
+    await expect(page.getByRole('button', { name: '停用插件' })).toBeVisible()
+    await expect(page.getByText('提供服务', { exact: true })).toBeVisible()
+    await expect(page.getByText('sample.service', { exact: true })).toBeVisible()
+    await expect(page.getByText('mas.ui', { exact: true })).toBeVisible()
+
+    await page.reload()
+    await search.fill('sample-config')
+    await plugin.click()
+    await expect(shared).toHaveValue('changed')
+    await expect(extra).toHaveValue('custom')
+    await expect(table.getByRole('textbox')).toHaveValue('edited row')
+  } finally {
+    await app?.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})
+
+test('enabling account authentication locks all open console tabs until login', async ({ page }) => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'masc-auth-browser-'))
+  const app = await createApp({ dataDir })
+  try {
+    app.server.listen(0, '127.0.0.1')
+    await once(app.server, 'listening')
+    const bound = app.server.address()
+    if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
+    const address = `http://127.0.0.1:${bound.port}`
+    const other = await page.context().newPage()
+    await other.goto(`${address}/scheduler`)
+    await expect(other.getByText('实时连接', { exact: true })).toBeVisible()
+    await page.goto(`${address}/plugins?plugin=auth`)
+
+    const enable = page.getByRole('button', { name: '启用插件' })
+    await expect(enable).toBeDisabled()
+    await page.getByRole('textbox', { name: 'username' }).fill('masc-admin')
+    await page.getByLabel('password', { exact: true }).fill('console-test-password')
+    await page.getByRole('button', { name: '保存配置' }).click()
+    await expect(enable).toBeEnabled()
+    await expect(page.getByLabel('password', { exact: true })).toHaveValue('')
+    await enable.click()
+
+    await expect(page).toHaveURL(/\/login\?next=/)
+    await expect(other).toHaveURL(/\/login\?next=/)
+    await expect(page.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
+    const locked = await page.request.get(`${address}/api/ui/v1/pages`)
+    expect(locked.status()).toBe(401)
+    await page.getByRole('textbox', { name: '账号' }).fill('masc-admin')
+    await page.getByLabel('密码', { exact: true }).fill('wrong-password')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page.getByRole('alert').filter({ hasText: '凭据无效' })).toBeVisible()
+    await page.getByLabel('密码', { exact: true }).fill('console-test-password')
+    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await expect(page).toHaveURL(`${address}/plugins?plugin=auth`)
+    await expect(page.getByRole('button', { name: '停用插件' })).toBeVisible()
+    await page.getByRole('button', { name: '退出登录' }).click()
+    await expect(page).toHaveURL(/\/login\?next=/)
+    await expect(page.getByRole('navigation', { name: '控制台页面' })).toHaveCount(0)
+    await other.close()
+  } finally {
+    await app.close()
+    await rm(dataDir, { recursive: true, force: true })
+  }
+})

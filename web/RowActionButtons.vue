@@ -1,0 +1,34 @@
+<script setup lang="ts">
+import { computed } from 'vue'
+import type { RowAction } from './api'
+import { expandHref } from './navigation'
+
+const props = defineProps<{
+  actions: RowAction[]
+  row: Record<string, unknown>
+  disabled?: boolean
+  busy?: string
+}>()
+const emit = defineEmits<{ execute: [action: RowAction] }>()
+
+const actions = computed(() => props.actions.flatMap(action => {
+  const condition = action.visibleWhen
+  if (condition && props.row[condition.key] !== condition.equals) return []
+  if (action.href) {
+    const href = expandHref(action.href, props.row)
+    return href ? [{ ...action, href }] : []
+  }
+  return action.id ? [action] : []
+}))
+</script>
+
+<template>
+  <div v-if="actions.length" class="action-buttons">
+    <template v-for="action in actions" :key="action.href ?? action.id">
+      <a v-if="action.href" :href="action.href" class="row-link">{{ action.label }}</a>
+      <el-button v-else type="primary" link :loading="busy === action.id" :disabled="disabled" @click="emit('execute', action)">
+        {{ action.label }}
+      </el-button>
+    </template>
+  </div>
+</template>
