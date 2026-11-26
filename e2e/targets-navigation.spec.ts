@@ -33,6 +33,19 @@ test('target management is available from both sidebar layouts and shares its pl
     const emulatorList = page.getByRole('region', { name: '模拟器配置列表' })
     await expect(emulatorList.getByText('测试模拟器')).toBeVisible()
     await expect(emulatorList.getByText('emulator-5554')).toBeVisible()
+    const emulatorSwitch = emulatorList.getByRole('switch', { name: '启用 测试模拟器' })
+    await expect(emulatorSwitch).toBeChecked()
+    const disableEmulator = page.waitForRequest(request => request.url().endsWith('/api/ui/v1/actions')
+      && request.postDataJSON()?.id === 'emulators.toggle')
+    await emulatorSwitch.press('Space')
+    const disableRequest = (await disableEmulator).postDataJSON()
+    expect(disableRequest.input.value).toBe(false)
+    await expect(emulatorSwitch).not.toBeChecked()
+    const repeated = await page.request.post(`${address}/api/ui/v1/actions`, { data: disableRequest })
+    expect(repeated.ok()).toBeTruthy()
+    expect((await repeated.json()).data.enabled).toBe(false)
+    await page.reload()
+    await expect(emulatorSwitch).not.toBeChecked()
 
     await page.setViewportSize({ width: 390, height: 850 })
     await page.getByRole('button', { name: '打开导航' }).click()
@@ -52,10 +65,26 @@ test('target management is available from both sidebar layouts and shares its pl
     await expect(gameList.getByText('example.game')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 
-    await gameList.getByRole('button', { name: '停用', exact: true }).click()
-    await expect(gameList.getByText('已停用')).toBeVisible()
-    await gameList.getByRole('button', { name: '启用', exact: true }).click()
-    await expect(gameList.getByText('已启用')).toBeVisible()
+    const gameSwitch = gameList.getByRole('switch', { name: '启用 测试游戏' })
+    const gameSwitchTrack = gameList.locator('.el-switch').filter({ has: page.getByRole('switch', { name: '启用 测试游戏' }) })
+    await expect(gameSwitch).toBeChecked()
+    const actionsUrl = `${address}/api/ui/v1/actions`
+    await page.route(actionsUrl, async route => {
+      await expect(gameSwitch).toBeDisabled()
+      expect(route.request().postDataJSON()).toMatchObject({ id: 'games.toggle', input: { value: false } })
+      await route.fulfill({ status: 400, json: { error: '测试状态保存失败' } })
+    }, { times: 1 })
+    await gameSwitchTrack.click()
+    await expect(gameList.getByRole('alert')).toContainText('测试状态保存失败')
+    await expect(gameSwitch).toBeChecked()
+    await gameSwitchTrack.click()
+    await expect(gameSwitch).not.toBeChecked()
+    const enableGame = page.waitForRequest(request => request.url().endsWith('/api/ui/v1/actions')
+      && request.postDataJSON()?.id === 'games.toggle')
+    await gameSwitchTrack.click()
+    expect((await enableGame).postDataJSON().input.value).toBe(true)
+    await expect(gameSwitch).toBeChecked()
+    await expect(gameList.getByText(/已启用|已停用/u)).toHaveCount(0)
 
     for (const id of ['emulators', 'games']) {
       const detail = await page.request.post(`${address}/api/ui/v1/query`, { data: { id: 'plugins.detail', input: { id } } })
@@ -66,10 +95,21 @@ test('target management is available from both sidebar layouts and shares its pl
       await page.goto(`${address}/plugins?plugin=${id}`)
       const list = id === 'emulators' ? '模拟器配置列表' : '游戏配置列表'
       const saved = id === 'emulators' ? '测试模拟器' : '测试游戏'
-      await expect(page.getByRole('region', { name: list }).getByText(saved)).toBeVisible()
+      const panel = page.getByRole('region', { name: list })
+      await expect(panel.getByText(saved)).toBeVisible()
+      if (id === 'games') {
+        const panelSwitch = panel.getByRole('switch', { name: `启用 ${saved}` })
+        await expect(panelSwitch).toBeChecked()
+        await expect(panel.getByRole('button', { name: '切换启用', exact: true })).toHaveCount(0)
+        await panelSwitch.press('Space')
+        await expect(panelSwitch).not.toBeChecked()
+        await panelSwitch.press('Space')
+        await expect(panelSwitch).toBeChecked()
+      }
     }
 
     await page.goto(`${address}/games`)
+    await expect(gameSwitch).toBeChecked()
     await gameList.getByRole('button', { name: '删除', exact: true }).click()
     await page.getByRole('dialog', { name: '删除游戏配置' }).getByRole('button', { name: '删除' }).click()
     await expect(gameList.getByText('测试游戏')).toHaveCount(0)

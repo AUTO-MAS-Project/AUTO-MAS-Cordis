@@ -143,7 +143,7 @@ export class CommunitySignIn {
       id: account.id, name: account.name, userId: account.userId, userName: this.store.get<CommunityUser>(userTable, account.userId)?.name,
       credentialId: account.credentialId, credentialName: this.store.get<Credential>(credentialTable, account.credentialId)?.name,
       profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
-      provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, enabled: account.enabled,
+      provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, enabled: Boolean(account.enabled),
       dailyAt: account.dailyAt, status: latest && signLabels[latest.status], time: latest?.time, message: latest?.message,
       canReadActivity: !!profile?.activity, activityStatus: activity ? activityLabels[activity.status] : undefined,
       activityTime: activity?.snapshotTime, activitySummary: activity?.metrics.map(metric => `${metric.label} ${metric.value}`).join(' · '),
@@ -327,10 +327,10 @@ export class CommunitySignIn {
     }
   }
 
-  toggle(id: string) {
+  toggle(id: string, enabled?: boolean) {
     this.mutable(id)
     const account = this.account(id)
-    return this.expose(this.store.put<Account>(accountTable, { ...account, enabled: !account.enabled }))
+    return this.expose(this.store.put<Account>(accountTable, { ...account, enabled: enabled ?? !account.enabled }))
   }
 
   schedule(id: string, time?: string) {

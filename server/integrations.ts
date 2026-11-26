@@ -46,7 +46,9 @@ export function notifications(ctx: Context) {
     }
   })
   const components: Component[] = [
-    { type: 'table', title: 'Webhook 通知', query: 'notifications.list', columns: [{ key: 'name', label: '名称' }, { key: 'enabled', label: '启用' }, { key: 'status', label: '最新发送' }], rowActions: [{ id: 'notifications.test', label: '测试' }, { id: 'notifications.toggle', label: '切换启用' }] },
+    { type: 'table', title: 'Webhook 通知', query: 'notifications.list', columns: [
+      { key: 'name', label: '名称' }, { key: 'enabled', label: '启用', toggle: 'notifications.toggle' }, { key: 'status', label: '最新发送' },
+    ], rowActions: [{ id: 'notifications.test', label: '测试' }, { id: 'notifications.toggle', label: '切换启用' }] },
     { type: 'form', title: '新增 Webhook', action: 'notifications.add', fields: [
       { key: 'name', label: '名称', required: true }, { key: 'url', label: 'Webhook URL', kind: 'password', required: true },
       { key: 'failureOnly', label: '仅失败时发送', kind: 'boolean' },
@@ -57,7 +59,7 @@ export function notifications(ctx: Context) {
     settings.section(nested, 'notifications', { title: '通知设置', description: '配置任务运行结果的通知方式', aliases: ['/notifications'], pluginId: 'notifications', components })
   })
   ui.panel(ctx, 'notifications', components, { 'notifications.list': () => store.list<Target>('notifications').map(target => ({
-    id: target.id, name: target.name, enabled: target.enabled, status: store.get('notification-results', target.id)?.status,
+    id: target.id, name: target.name, enabled: Boolean(target.enabled), status: store.get('notification-results', target.id)?.status,
   })) }, {
     'notifications.add': input => {
       const url = new URL(configured(input, 'url'))
@@ -78,7 +80,9 @@ export function notifications(ctx: Context) {
     'notifications.toggle': input => {
       const target = store.get<Target>('notifications', configured(input, 'id'))
       if (!target) throw new Error('Webhook 不存在')
-      const enabled = !target.enabled
+      const { value } = input
+      if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
+      const enabled = value ?? !target.enabled
       store.put('notifications', { ...target, enabled })
       return { enabled }
     },

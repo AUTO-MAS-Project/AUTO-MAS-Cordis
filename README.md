@@ -103,6 +103,8 @@ export const Config = Schema.intersect([
 
 常规配置由后端 Schema 生成表单。带侧边栏入口的插件可通过 `mas.ui` 注册业务页面，用自己的组件展示任务、列表和日志。导航、鉴权、路由和数据事件由控制台提供。
 
+声明式表格的布尔列可设为 `{ key: 'enabled', label: '启用', toggle: 'example.toggle' }`。查询应返回每行的 `id` 和布尔状态，开关会向操作发送 `{ id, value }`，其中 `value` 是要保存的目标状态。
+
 ```js
 import { fileURLToPath } from 'node:url'
 

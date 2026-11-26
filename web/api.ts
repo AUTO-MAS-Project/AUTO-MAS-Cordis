@@ -1,5 +1,8 @@
 import type { SchemaNode } from '../server/schema'
+import type { TableColumn } from '../server/ui'
 import type { AppearanceSnapshot } from './theme'
+
+export type { TableColumn }
 
 export type FieldValue = string | number | boolean
 
@@ -69,7 +72,7 @@ export interface Widget {
   title: string
   query?: string
   action?: string
-  columns?: { key: string; label: string }[]
+  columns?: TableColumn[]
   fields?: Field[]
   rowActions?: RowAction[]
   queryInput?: Record<string, unknown>

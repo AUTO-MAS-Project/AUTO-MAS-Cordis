@@ -10,6 +10,8 @@ export type Input = Record<string, unknown>
 type Handler = (input: Input) => unknown | Promise<unknown>
 type Registration = [Map<string, unknown>, string, unknown]
 export type Field = { key: string; label: string; kind?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
+/** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
+export type TableColumn = { key: string; label: string; toggle?: string }
 export type Component = {
   type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form'; title: string
   query?: string; action?: string; text?: string; fields?: Field[]; download?: string; downloadAvailableQuery?: string; binaryDownload?: boolean; result?: boolean
@@ -17,7 +19,7 @@ export type Component = {
   preview?: 'theme'
   schema?: SchemaNode; initialValue?: unknown
   items?: { label: string; href: string; description?: string; tag?: string }[]
-  columns?: { key: string; label: string }[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; visibleWhen?: Field['visibleWhen'] }[]
+  columns?: TableColumn[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; visibleWhen?: Field['visibleWhen'] }[]
 }
 export type PageTab = { id: string; label: string; href: string }
 export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }

@@ -76,7 +76,7 @@ export function workspace(ctx: Context) {
 
   function listAccounts(input: Input) {
     return scripts.listAccounts(optionalText(input.scriptId))
-      .map(({ id, name, enabled, scriptId, planId }) => ({ id, name, enabled, scriptId, plan: planId && data.get('plans', planId)?.name }))
+      .map(({ id, name, enabled, scriptId, planId }) => ({ id, name, enabled: enabled !== false, scriptId, plan: planId && data.get('plans', planId)?.name }))
   }
   const summary = (script: Script, accounts = scripts.listAccounts(script.id).length) => {
     const spec = adapters.get(script.adapter)
@@ -86,15 +86,17 @@ export function workspace(ctx: Context) {
       runnable: canEdit && script.enabled !== false && !spec?.supports?.(), enabled: script.enabled !== false,
       accounts }
   }
-  const accountsColumns = [{ key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '参与调度' }]
+  const accountsColumns = [
+    { key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '参与调度', toggle: 'accounts.toggle' },
+  ]
 
   ui.scope(ctx, { id: 'scripts', path: '/scripts', view: 'builtin:scripts', title: '托管管理', icon: 'scripts', description: '管理各专项、执行配置和账号。',
     links: [{ label: '新建托管', href: '/scripts/new', primary: true }], components: [
       { type: 'table', title: '托管列表', query: 'scripts.list', columns: [
-        { key: 'name', label: '托管名称' }, { key: 'adapter', label: '专项类型' }, { key: 'accounts', label: '账号数' }, { key: 'enabled', label: '启用' },
+        { key: 'name', label: '托管名称' }, { key: 'adapter', label: '专项类型' }, { key: 'accounts', label: '账号数' }, { key: 'enabled', label: '启用', toggle: 'scripts.toggle' },
       ], rowActions: [{ label: '打开', href: '/scripts/{id}' }, { label: '配置', href: '/scripts/{id}/edit', visibleWhen: { key: 'canEdit', equals: true } },
         { label: '配置执行插件', href: '/scripts/{id}/reconfigure', visibleWhen: { key: 'canReconfigure', equals: true } },
-        { label: '运行', href: '/queues/new-run/script/{id}', visibleWhen: { key: 'runnable', equals: true } }] },
+        { label: '运行', href: '/queues/new-run/script/{id}', visibleWhen: { key: 'runnable', equals: true } }, { id: 'scripts.toggle', label: '切换启用' }] },
     ] }, {
     'scripts.list': () => scripts.list().map(script => summary(script)), 'accounts.list': listAccounts,
     'scripts.workbench': () => {
@@ -126,7 +128,11 @@ export function workspace(ctx: Context) {
       await scripts.validateRun(snapshot)
       return runner.start(snapshot).run
     },
-    'scripts.toggle': input => scripts.toggle(required(input, 'id', '托管')),
+    'scripts.toggle': input => {
+      const { value } = input
+      if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
+      return scripts.toggle(required(input, 'id', '托管'), value)
+    },
     'accounts.create': input => {
       const { id, scriptId, name } = scripts.saveAccount(input)
       return { id, scriptId, name }
@@ -140,8 +146,9 @@ export function workspace(ctx: Context) {
       return runner.start(snapshot).run
     },
     'accounts.toggle': input => {
-      if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new Error('参与调度必须为布尔值')
-      const account = scripts.toggleAccount(required(input, 'id', '账号'), input.enabled)
+      const value = input.value === undefined ? input.enabled : input.value
+      if (value !== undefined && typeof value !== 'boolean') throw new Error('参与调度必须为布尔值')
+      const account = scripts.toggleAccount(required(input, 'id', '账号'), value)
       return { id: account.id, enabled: account.enabled !== false }
     },
   })

@@ -23,8 +23,11 @@ type CredentialRow = ReturnType<CommunitySignIn['credentials']>[number]
 
 const sign = { id: 'community.run', label: '签到', visibleWhen: { key: 'canSign', equals: true } }
 const refreshActivity = { id: 'community.activity.refresh', label: '刷新游戏信息', visibleWhen: { key: 'enabled', equals: true } }
-const signColumns = columns(['name', '角色'], ['game', '游戏'], ['enabled', '启用'],
-  ['dailyAt', '每日签到时间'], ['status', '最近签到'], ['message', '结果'])
+const toggleRole = { id: 'community.toggle', label: '切换启用' }
+const signColumns = [
+  ...columns(['name', '角色'], ['game', '游戏']), { key: 'enabled', label: '启用', toggle: toggleRole.id },
+  ...columns(['dailyAt', '每日签到时间'], ['status', '最近签到'], ['message', '结果']),
+]
 const activityColumns = columns(['name', '角色'], ['game', '游戏'], ['provider', '渠道'], ['activityStatus', '更新状态'],
   ['activityTime', '数据采集时间'], ['activitySummary', '数据摘要'])
 const credentialColumns = columns(['name', '凭据'], ['channel', '渠道'], ['roleCount', '游戏角色数'])
@@ -200,7 +203,11 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
         message: result.status === 'failed' || result.status === 'verification' ? '已记录签到结果' : result.message,
       }
     },
-    'community.toggle': input => community.toggle(idOf(input)),
+    [toggleRole.id]: input => {
+      const { value } = input
+      if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
+      return community.toggle(idOf(input), value)
+    },
     'community.schedule': input => community.schedule(idOf(input), input.daily === true ? text(input, 'time', '签到时间') : undefined),
     'community.remove': input => {
       if (input.confirmed !== true) throw new Error('请确认删除社区账号')
@@ -394,7 +401,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
           type: 'table', title: '签到状态', query: 'community.accounts', queryInput: { id: entry.id },
           columns: [...columns(['userName', '所属用户'], ['credentialName', '所属凭据']), ...signColumns.slice(1), ...columns(['time', '签到时间']),
             ...(entry.roleUid ? columns(['roleUid', '角色 UID']) : []), ...(entry.server ? columns(['server', '区服']) : [])],
-          rowActions: [sign, { id: 'community.toggle', label: '切换启用' }],
+          rowActions: [sign, toggleRole],
         }],
       }
     }

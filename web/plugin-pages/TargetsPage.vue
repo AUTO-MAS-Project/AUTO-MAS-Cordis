@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef } from 'vue'
 import { Cellphone, Monitor, Search } from '@element-plus/icons-vue'
-import { ElDialog, ElMessage } from 'element-plus'
+import { ElDialog, ElMessage, ElSwitch } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/switch/style/css'
 import { act, errorMessage, type Page } from '../api'
 import { usePageList } from './usePageList'
 import './management.css'
@@ -61,15 +62,22 @@ function editHref(entry: TargetEntry) {
   return `/${props.page.id}/${encodeURIComponent(entry.id)}/edit`
 }
 
-async function update(entry: TargetEntry, operation: 'toggle' | 'remove') {
+async function update(entry: TargetEntry, change: { value: boolean } | { confirmed: true }) {
   if (busy.value) return
-  const failure = operation === 'remove' ? removeError : actionError
+  const removing = 'confirmed' in change
+  const failure = removing ? removeError : actionError
   failure.value = ''
   busy.value = entry.id
   try {
-    await act(`${props.page.id}.${operation}`, { id: entry.id, ...(operation === 'remove' ? { confirmed: true } : {}) })
-    if (operation === 'remove') pendingRemoval.value = undefined
-    ElMessage.success(operation === 'remove' ? '配置已删除' : entry.enabled === false ? '配置已启用' : '配置已停用')
+    const result = await act(`${props.page.id}.${removing ? 'remove' : 'toggle'}`, { id: entry.id, ...change }) as { enabled: boolean } | null
+    if (removing) {
+      pendingRemoval.value = undefined
+      ElMessage.success('配置已删除')
+    } else {
+      const enabled = result?.enabled ?? change.value
+      rows.value = rows.value.map(row => row.id === entry.id ? { ...row, enabled } : row)
+      ElMessage.success(enabled ? '配置已启用' : '配置已停用')
+    }
     await load()
     emit('changed')
   } catch (cause) {
@@ -109,14 +117,11 @@ function requestRemoval(entry: TargetEntry) {
           <dt>{{ primaryFact(entry).label }}</dt>
           <dd>{{ primaryFact(entry).value || '未设置' }}</dd>
         </dl>
-        <el-tag class="management-status target-status" size="small" :type="entry.enabled === false ? 'info' : 'success'">
-          {{ entry.enabled === false ? '已停用' : '已启用' }}
-        </el-tag>
+        <ElSwitch class="target-switch" :model-value="entry.enabled !== false" :aria-label="`启用 ${entry.name}`"
+          :disabled="!!busy" :loading="busy === entry.id && !removalOpen"
+          @change="value => typeof value === 'boolean' && update(entry, { value })" />
         <div class="management-actions target-actions">
           <a :href="editHref(entry)" class="management-action">编辑</a>
-          <el-button link type="primary" :disabled="!!busy" :loading="busy === entry.id && !removalOpen" @click="update(entry, 'toggle')">
-            {{ entry.enabled === false ? '启用' : '停用' }}
-          </el-button>
           <el-button link type="danger" :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
         </div>
       </li>
@@ -128,7 +133,7 @@ function requestRemoval(entry: TargetEntry) {
       <el-alert v-if="removeError" :title="removeError" type="error" :closable="false" class="target-remove-error" />
       <template #footer>
         <el-button :disabled="!!busy" @click="removalOpen = false">取消</el-button>
-        <el-button type="danger" :loading="!!busy" @click="pendingRemoval && update(pendingRemoval, 'remove')">删除</el-button>
+        <el-button type="danger" :loading="!!busy" @click="pendingRemoval && update(pendingRemoval, { confirmed: true })">删除</el-button>
       </template>
     </el-dialog>
   </section>
@@ -151,7 +156,7 @@ function requestRemoval(entry: TargetEntry) {
 .target-identification p, .target-destination dt { color: var(--muted); font-size: 12px; }
 .target-destination { margin: 0; }
 .target-destination dd { margin: 4px 0 0; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
-.target-status { justify-self: start; }
+.target-switch { justify-self: end; }
 .target-remove-error { margin-top: 12px; }
 @media (max-width: 740px) {
   .target-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 13px; }

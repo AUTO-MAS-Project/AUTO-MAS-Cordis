@@ -205,9 +205,9 @@ export class ScriptManager {
     })
   }
 
-  toggle(id: string) {
+  toggle(id: string, enabled?: boolean) {
     const script = this.requireScript(id)
-    return this.store.put('scripts', { ...script, enabled: script.enabled === false })
+    return this.store.put('scripts', { ...script, enabled: enabled ?? (script.enabled === false) })
   }
 
   saveAccount(input: Input) {

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowRight, ArrowUp, Download, Files, Refresh, Tickets } fro
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, errorMessage, query } from './api'
-import type { Field, FieldValue, Option, RowAction, Widget } from './api'
+import type { Field, FieldValue, Option, RowAction, TableColumn, Widget } from './api'
 import { desktop } from './desktop'
 import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
@@ -80,7 +80,10 @@ const metrics = computed(() => {
 })
 
 const rows = computed(() => toList(data.value).filter(isRecord))
-const columns = computed(() => props.widget.columns ?? Object.keys(rows.value[0] ?? {}).map(key => ({ key, label: key })))
+const columns = computed<TableColumn[]>(() => props.widget.columns ?? Object.keys(rows.value[0] ?? {}).map(key => ({ key, label: key })))
+const compactTitle = computed(() => columns.value.find(column => !column.toggle))
+const compactColumns = computed(() => columns.value.filter(column => column !== compactTitle.value))
+const rowActionCount = computed(() => rows.value.reduce((maximum, row) => Math.max(maximum, actionsFor(row).length), 0))
 const logs = computed(() => {
   if (typeof data.value === 'string') return data.value.split(/\r?\n/).filter(Boolean)
   return toList(data.value).map(line => {
@@ -127,6 +130,20 @@ function statusColor(key: string, value: unknown) {
   if (/^(running|in.progress|scheduled|paused|运行中|已计划|已暂停)$/i.test(String(value))) return 'warning'
   if (/^(queued|pending|等待中|排队中)$/i.test(String(value))) return 'primary'
   return 'info'
+}
+
+function isToggle(column: TableColumn, row: Row) {
+  return Boolean(column.toggle) && typeof row.id === 'string' && typeof row[column.key] === 'boolean'
+}
+
+function actionsFor(row: Row) {
+  return (props.widget.rowActions ?? []).filter(action => !action.id || !columns.value.some(column =>
+    column.toggle === action.id && isToggle(column, row)))
+}
+
+function switchLabel(column: TableColumn, row: Row) {
+  const name = row.name ?? (compactTitle.value ? row[compactTitle.value.key] : undefined)
+  return typeof name === 'string' && name ? `${column.label} ${name}` : column.label
 }
 
 function fieldValue(field: Field): FormValue {
@@ -378,6 +395,19 @@ async function runRowAction(action: RowAction, row: Row, index: number) {
   }
 }
 
+async function toggleRow(column: TableColumn, row: Row, index: number, value: FieldValue) {
+  if (activeRowAction.value || !column.toggle || !isToggle(column, row) || typeof value !== 'boolean' || row[column.key] === value) return
+  activeRowAction.value = { action: column.toggle, index }
+  try {
+    if (await invokeAction(column.toggle, { id: row.id, value })) {
+      const current = rows.value.find(item => item.id === row.id)
+      if (current) current[column.key] = value
+    }
+  } finally {
+    activeRowAction.value = undefined
+  }
+}
+
 function busyAction(index: number) {
   const active = activeRowAction.value
   return active?.index === index ? active.action : undefined
@@ -469,29 +499,37 @@ onUnmounted(() => {
       <template v-if="rows.length">
         <el-table v-if="!compactTables" :data="rows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0">
           <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" min-width="125">
-            <template #default="{ row }">
-              <el-tag v-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
+            <template #default="{ row, $index }">
+              <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
+                :loading="busyAction($index) === column.toggle" :disabled="Boolean(activeRowAction)"
+                @update:model-value="toggleRow(column, row, $index, $event)" />
+              <el-tag v-else-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
               <span v-else>{{ display(row[column.key]) }}</span>
             </template>
           </el-table-column>
-          <el-table-column v-if="widget.rowActions?.length" label="操作" :min-width="Math.max(108, widget.rowActions.length * 76)">
+          <el-table-column v-if="rowActionCount" label="操作" :min-width="Math.max(108, rowActionCount * 76)">
             <template #default="{ row, $index }">
-              <RowActionButtons :actions="widget.rowActions" :row="row" :disabled="Boolean(activeRowAction)"
+              <RowActionButtons :actions="actionsFor(row)" :row="row" :disabled="Boolean(activeRowAction)"
                 :busy="busyAction($index)" @execute="runRowAction($event, row, $index)" />
             </template>
           </el-table-column>
         </el-table>
         <ul v-else class="mobile-record-list">
           <li v-for="(row, index) in rows" :key="String(row.id ?? index)" class="mobile-record">
-            <h3 v-if="columns[0]">{{ display(row[columns[0].key]) }}</h3>
-            <dl v-if="columns.length > 1">
-              <div v-for="column in columns.slice(1)" :key="column.key">
+            <h3 v-if="compactTitle">{{ display(row[compactTitle.key]) }}</h3>
+            <dl v-if="compactColumns.length">
+              <div v-for="column in compactColumns" :key="column.key">
                 <dt>{{ column.label }}</dt>
-                <dd><el-tag v-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
-                  <span v-else>{{ display(row[column.key]) }}</span></dd>
+                <dd>
+                  <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
+                    :loading="busyAction(index) === column.toggle" :disabled="Boolean(activeRowAction)"
+                    @update:model-value="toggleRow(column, row, index, $event)" />
+                  <el-tag v-else-if="statusColor(column.key, row[column.key])" round :type="statusColor(column.key, row[column.key])">{{ display(row[column.key]) }}</el-tag>
+                  <span v-else>{{ display(row[column.key]) }}</span>
+                </dd>
               </div>
             </dl>
-            <RowActionButtons v-if="widget.rowActions?.length" :actions="widget.rowActions" :row="row" :disabled="Boolean(activeRowAction)"
+            <RowActionButtons v-if="rowActionCount" :actions="actionsFor(row)" :row="row" :disabled="Boolean(activeRowAction)"
               :busy="busyAction(index)" @execute="runRowAction($event, row, index)" />
           </li>
         </ul>

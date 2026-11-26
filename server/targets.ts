@@ -576,7 +576,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
   const rows = () => store.list<Profile>(id)
   const components: Component[] = [
     { type: 'table', title: `${name}配置列表`, query: `${id}.list`, columns: [
-      { key: 'name', label: '配置' }, { key: 'target', label: '目标' }, { key: 'enabled', label: '启用' }, { key: 'id', label: '配置 ID' },
+      { key: 'name', label: '配置' }, { key: 'target', label: '目标' }, { key: 'enabled', label: '启用', toggle: `${id}.toggle` }, { key: 'id', label: '配置 ID' },
     ], rowActions: [{ href: `/${id}/{id}/edit`, label: '编辑' }, { id: `${id}.toggle`, label: '切换启用' }] },
     { type: 'form', title: `保存${name}配置`, action: `${id}.save`, fields },
     { type: 'form', title: `删除${name}配置`, action: `${id}.remove`, fields: [
@@ -612,7 +612,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
   })
   ui.panel(ctx, id, components, {
     [`${id}.list`]: () => rows().map(({ id, name, enabled, kind, address, packageName, command, instanceIndex }) =>
-      ({ id, name, enabled, kind, address, packageName, command, instanceIndex, target: address || packageName || command })),
+      ({ id, name, enabled: enabled !== false, kind, address, packageName, command, instanceIndex, target: address || packageName || command })),
     [`${id}.options`]: () => rows().filter(row => row.enabled !== false).map(row => ({ label: row.name, value: row.id })),
   }, {
     [`${id}.save`]: input => {
@@ -622,7 +622,9 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     },
     [`${id}.toggle`]: input => {
       const current = chosen(input)
-      return { enabled: store.put(id, { ...current, enabled: current.enabled === false }).enabled }
+      const { value } = input
+      if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
+      return { enabled: store.put(id, { ...current, enabled: value ?? (current.enabled === false) }).enabled }
     },
     [`${id}.remove`]: input => {
       if (input.confirmed !== true) throw new Error(`请确认删除${name}配置`)
