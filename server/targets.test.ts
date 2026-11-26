@@ -37,7 +37,10 @@ function transport() {
       if (command === 'shell am get-current-user') return { code: 0, stdout: '0' }
       if (command === 'shell pidof example.game') return { code: gamePid ? 0 : 1, stdout: gamePid }
       if (command.startsWith('shell cat /proc/')) return { code: 0, stdout: `${gamePid} (example.game) ${['S', ...Array(18).fill('0'), startIdentity].join(' ')}` }
-      if (command === 'shell am start -W --user 0 -n example.game/.MainActivity') { gamePid = '123'; return { code: 0, stdout: 'Status: ok' } }
+      if (command === 'shell am start --user 0 -n example.game/.MainActivity') {
+        gamePid = '123'
+        return { code: 0, stdout: 'Starting: Intent { cmp=example.game/.MainActivity }' }
+      }
       if (command === 'shell am force-stop --user 0 example.game') { gamePid = ''; return { code: 0, stdout: '' } }
       return { code: 0, stdout: '' }
     },
@@ -149,14 +152,47 @@ test('reports a failed game stage and releases the already prepared emulator', a
   const { store, cleanup } = await fixtures()
   const runtime = transport()
   const stages: string[] = []
+  const logs: string[] = []
   try {
     store.put<GameProfile>('games', { ...game, packageName: 'incorrect package' })
     const games = new Games(store, new Emulators(store), runtime.host)
     await assert.rejects(games.prepare({ ...script, emulatorId: 'vm', gameId: 'app' }, {
-      signal: new AbortController().signal, log() {}, report: (stage, state) => stages.push(`${stage}:${state}`),
+      signal: new AbortController().signal, log: line => logs.push(line), report: (stage, state) => stages.push(`${stage}:${state}`),
     }), /包名/)
     assert.deepEqual(stages, ['emulator:started', 'emulator:completed', 'game:started', 'game:failed'])
+    assert(logs.some(line => line.includes('游戏') && line.includes('包名')))
     assert(runtime.calls.includes('close test-emulator'))
+  } finally { await cleanup() }
+})
+
+test('resolves launcher-only Android activities and launches the matching component explicitly', async () => {
+  const { store, cleanup } = await fixtures()
+  const runtime = transport()
+  const base = runtime.host.command
+  const launchIntent = '-a android.intent.action.MAIN -c android.intent.category.LAUNCHER'
+  runtime.host.command = (executable, args, signal) => {
+    const command = args.slice(2).join(' ')
+    if (command === `shell cmd package resolve-activity --brief --user 0 ${launchIntent} -p example.game`) {
+      return Promise.resolve({ code: 0, stdout: 'priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=false\r\nexample.game/.MainActivity\r\n' })
+    }
+    if (command === `shell am start --user 0 ${launchIntent} -n example.game/.MainActivity`) {
+      return base(executable, [...args.slice(0, 7), '-n', 'example.game/.MainActivity'], signal)
+    }
+    if (args.includes('start')) {
+      return Promise.resolve({ code: 0, stdout: 'Error: Activity not started, unable to resolve Intent' })
+    }
+    return base(executable, args, signal)
+  }
+  try {
+    store.put<GameProfile>('games', { ...game, activity: '' })
+    const games = new Games(store, new Emulators(store), runtime.host)
+    const logs: string[] = []
+    const prepared = await games.prepare({ ...script, emulatorId: 'vm', gameId: 'app' }, {
+      signal: new AbortController().signal, log: line => logs.push(line),
+    })
+    await prepared.close()
+    assert(logs.some(line => line.includes('游戏已就绪') && line.includes(game.name)))
+    assert(runtime.calls.some(call => call.includes('am force-stop')))
   } finally { await cleanup() }
 })
 

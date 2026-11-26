@@ -24,6 +24,8 @@ type DesktopProcess = { pid: number; windowHandle?: number }
 type CommandResult = { code: number; stdout: string; stderr?: string }
 type Connection = { address?: string; adbPath: string }
 
+const launcherIntent = ['-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER']
+
 export type TargetHost = {
   platform: NodeJS.Platform
   command(executable: string, args: string[], signal: AbortSignal): Promise<CommandResult>
@@ -198,6 +200,14 @@ class Android {
     return result.code === 0 && /^\d{1,6}$/.test(user) ? user : undefined
   }
 
+  async launcherActivity(pkg: string, user: string, signal: AbortSignal) {
+    // Launcher activities can omit CATEGORY_DEFAULT, so Activity Manager needs an explicit component.
+    const result = await this.run(['shell', 'cmd', 'package', 'resolve-activity', '--brief', '--user', user, ...launcherIntent, '-p', pkg], signal)
+    const activity = result.stdout.split(/\r?\n/).map(line => line.trim()).find(line => line.startsWith(`${pkg}/`))?.slice(pkg.length + 1)
+    if (result.code || !activity) throw new Error(`无法找到 ${pkg} 的启动入口，请确认当前安卓用户已安装游戏或填写启动活动`)
+    return androidActivity(activity)
+  }
+
   async identity(pids: string[], signal: AbortSignal) {
     const ids: string[] = []
     for (const pid of pids) {
@@ -305,6 +315,7 @@ async function prepareMumu(
         const pid = await vmPid(state, cleanup)
         return !mumuRunning(state) || pid !== undefined && pid !== ownedPid ? true : undefined
       }, cleanup, runtime)
+      log(`已关闭本轮启动的 MuMu 实例 ${index} · ${emulator.name}`)
     })
     const acknowledged = await inspect(AbortSignal.timeout(4500))
     if (mumuRunning(acknowledged)) ownedPid = mumuVmPid(acknowledged)
@@ -402,16 +413,21 @@ export class Games {
         return undefined
       }
       options.report?.(name, 'started')
+      const label = name === 'emulator' ? '模拟器' : '游戏'
+      const targetName = (name === 'emulator' ? emulator?.name : game?.name) ?? id
       const signal = timed(options.signal, seconds)
       try {
         signal.throwIfAborted()
         const result = await operation(signal)
         signal.throwIfAborted()
+        options.log(`${label}已就绪 · ${targetName}`)
         options.report?.(name, 'completed')
         return result
       } catch (error) {
-        const cause = options.signal.aborted ? options.signal.reason : signal.aborted ? new Error(`${name === 'emulator' ? '模拟器' : '游戏'}就绪超时`) : error
-        options.report?.(name, options.signal.aborted ? 'cancelled' : 'failed', cause instanceof Error ? cause.message : String(cause))
+        const cause = options.signal.aborted ? options.signal.reason : signal.aborted ? new Error(`${label}就绪超时`) : error
+        const message = cause instanceof Error ? cause.message : String(cause)
+        options.log(`${label}${options.signal.aborted ? '已取消' : '准备失败'} · ${targetName}：${message}`)
+        options.report?.(name, options.signal.aborted ? 'cancelled' : 'failed', message)
         throw cause
       }
     }
@@ -456,13 +472,19 @@ export class Games {
             return undefined
           }
           const user = await android.currentUser(signal)
+          const launchUser = user ?? 'current'
+          const component = `${pkg}/${activity || await android.launcherActivity(pkg, launchUser, signal)}`
           signal.throwIfAborted()
-          // Wait briefly for the device to acknowledge ownership even if the caller cancels mid-command.
-          const launch = await android.run(['shell', 'am', 'start', '-W', '--user', user ?? 'current', ...(activity
-            ? ['-n', `${pkg}/${activity}`] : ['-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER', '-p', pkg])], AbortSignal.timeout(8000))
+          // Acknowledge the launch separately from process readiness, which can take longer on a cold boot.
+          const launch = await android.run(['shell', 'am', 'start', '--user', launchUser,
+            ...(activity ? [] : launcherIntent), '-n', component], AbortSignal.timeout(8000))
           const output = `${launch.stdout}\n${launch.stderr ?? ''}`
-          if (launch.code || /(?:^|\n)\s*(?:error|exception)/i.test(output) || !/Status:\s*ok\b/i.test(output)) throw new Error('安卓游戏启动失败，请核对包名和启动活动')
+          const diagnostic = /^[ \t]*(?:error\b|exception\b|security exception\b|adb:)[^\r\n]*/im.exec(output)?.[0]
+          if (launch.code || diagnostic || !/^Starting: Intent\b/im.test(output)) {
+            throw new Error(diagnostic ? `安卓游戏启动失败：${diagnostic.trim().slice(0, 240)}` : `安卓游戏启动失败，请核对启动活动 ${component}`)
+          }
           const borrowed = /Activity not started/i.test(output)
+          options.log(`${borrowed ? '正在使用现有游戏' : '已请求启动游戏'} ${game.name}`)
           let ownedIdentity = ''
           if (!borrowed) undo.push(async () => {
             if (!user || !ownedIdentity) return
