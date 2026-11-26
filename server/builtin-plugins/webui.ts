@@ -10,9 +10,9 @@ declare module 'cordis' {
   }
 }
 
-export default function createFeature({ dataDir }: FeatureRuntime): Feature {
-  return { id: 'webui', name: 'Web 控制台', description: '同源 API 与声明式界面', required: true, component: { provide: ['mas.ui'], apply(ctx) {
-    ctx.provide('mas.ui', new UiRegistry())
+export default function createFeature({ dataDir, publish }: FeatureRuntime): Feature {
+  return { id: 'webui', name: 'Web 控制台', description: '同源 API、声明式配置和插件页面', required: true, component: { provide: ['mas.ui'], apply(ctx) {
+    ctx.provide('mas.ui', new UiRegistry(publish))
     ctx.inject(['mas.ui'], nested => registerPaths(nested, dataDir))
     ctx.on('mas/web-listening', ({ address, family, port }) => {
       const host = family === 'IPv6' ? `[${address}]` : address

@@ -60,11 +60,52 @@ export const Config = Schema.intersect([
 ])
 ```
 
-可以为字段声明默认值、说明、隐藏或禁用、折叠、正则和范围，也可以组合对象、元组、字典、数组、单选和条件分支。转换函数由后端运行。密码已有值会保存在后端，浏览器将留空视为保留。默认不执行插件提供的浏览器代码，框架专用的会话计算和自定义 Vue 控件需要插件自行适配。相关接口见 [Schemastery](https://github.com/shigma/schemastery) 和 [Koishi 配置构型](https://koishi.chat/zh-CN/schema/)。
+可以为字段声明默认值、说明、隐藏或禁用、折叠、正则和范围，也可以组合对象、元组、字典、数组、单选和条件分支。转换函数由后端运行。密码已有值会保存在后端，浏览器将留空视为保留。相关接口见 [Schemastery](https://github.com/shigma/schemastery) 和 [Koishi 配置构型](https://koishi.chat/zh-CN/schema/)。
 
 路径可用 `Schema.string().role('path', { filters: ['.json', 'directory'], allowCreate: true })` 声明。仓库内部也提供 `server/schema.ts` 中等价的 `Schema.path()`。浏览器选择器提供文件名或目录名，控制台用名称查找 `MAS_WORK_ROOTS` 下的候选路径。确认后表单使用后端校验过的绝对路径。浏览器也可直接浏览后端目录，整个选择流程只提交路径。
 
 插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件可在 `ctx.inject(['mas.settings'], scope => …)` 内调用 `section(scope, id, { title, description?, aliases?, pluginId?, components })`。相同的设置分组 ID 会在 `/settings/<id>` 合并显示各插件登记的控件。声明 `pluginId` 时，设置启用期间会将该插件面板移至该分组，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
+
+### 插件业务页面
+
+常规配置由后端 Schema 生成表单。带侧边栏入口的插件可通过 `mas.ui` 注册业务页面，用自己的组件展示任务、列表和日志。导航、鉴权、路由和数据事件由控制台提供。
+
+```js
+import { fileURLToPath } from 'node:url'
+
+export default {
+  inject: ['mas.ui'],
+  apply(ctx) {
+    const ui = ctx.get('mas.ui')
+    ui.client(ctx, 'example-workbench', {
+      root: fileURLToPath(new URL('./client/', import.meta.url)),
+      entry: 'index.js',
+    })
+    ui.scope(ctx, {
+      id: 'example-workbench',
+      path: '/example',
+      title: '示例工作台',
+      view: 'example-workbench',
+      components: [],
+    }, { 'example.summary': () => ({ count: 4 }) })
+  },
+}
+```
+
+浏览器入口导出 `mount(element, context)`，可挂载 Vue 应用或其他浏览器组件。入口及依赖需要构建成可直接由浏览器加载的 ES 模块。可用相对路径导入代码分块，通过 `new URL('./style.css', import.meta.url)` 加载该注册目录内的样式。建议样式限于插件容器。控制台通过同源接口读取这些资源，插件停用时撤销注册。
+
+```js
+export async function mount(element, { query, signal }) {
+  async function update() {
+    const { count } = await query('example.summary')
+    if (!signal.aborted) element.textContent = `任务数 ${count}`
+  }
+  await update()
+  return { update, dispose: () => element.replaceChildren() }
+}
+```
+
+`context` 还提供 `page`、`refresh`、`act(id, input)`、`navigate(href)` 和 `changed()`。数据刷新会调用可选的 `update()`，离开时取消查询并调用 `dispose()`。启用 HMR 时，重新构建浏览器模块或修改其样式会重新挂载当前插件页面。插件的浏览器组件使用当前控制台会话的权限，随信任的插件一起安装。
 
 ## 运行引擎与调度节点
 

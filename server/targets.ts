@@ -584,12 +584,18 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     ] },
   ]
   ui.scope(ctx, {
-    id, path: `/${id}`, title: `${name}管理`, icon: id,
+    id, path: `/${id}`, view: `builtin:${id}`, title: `${name}管理`, icon: id,
     description: id === 'emulators' ? '管理 ADB 设备和模拟器的启动配置。' : '管理安卓应用和桌面游戏的启动配置。',
+    links: [{ label: `新建${name}配置`, href: `/${id}/new`, primary: true }],
     components,
   })
   const editorPath = new RegExp(`^/${id}/([^/]+)/edit$`)
   ui.pageRoutes(ctx, path => {
+    if (path === `/${id}/new`) {
+      const title = `新建${name}配置`
+      return { id: `${id}-new`, path, parent: `/${id}`, nav: false, title, icon: id,
+        components: [{ type: 'form', title, action: `${id}.save`, fields, submitLabel: '保存配置', successHref: `/${id}` }] }
+    }
     const match = editorPath.exec(path)
     if (!match) return undefined
     let profileId: string
@@ -605,7 +611,8 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     }
   })
   ui.panel(ctx, id, components, {
-    [`${id}.list`]: () => rows().map(row => ({ id: row.id, name: row.name, enabled: row.enabled, target: row.address || row.packageName || row.command })),
+    [`${id}.list`]: () => rows().map(({ id, name, enabled, kind, address, packageName, command, instanceIndex }) =>
+      ({ id, name, enabled, kind, address, packageName, command, instanceIndex, target: address || packageName || command })),
     [`${id}.options`]: () => rows().filter(row => row.enabled !== false).map(row => ({ label: row.name, value: row.id })),
   }, {
     [`${id}.save`]: input => {

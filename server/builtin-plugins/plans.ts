@@ -6,7 +6,7 @@ export default function createFeature(): Feature {
   return { id: 'plans', name: '计划', description: '维护可复用的任务计划', component: { inject: ['mas.ui', 'mas.store'], apply(ctx) {
     const data = store(ctx)
     const registry = ui(ctx)
-    registry.scope(ctx, { id: 'plans', title: '计划管理', icon: 'plans', description: '保存可供 MaaFramework 专项账号引用的任务名称与执行顺序。',
+    registry.scope(ctx, { id: 'plans', view: 'builtin:plans', title: '计划管理', icon: 'plans', description: '保存可供 MaaFramework 专项账号引用的任务名称与执行顺序。',
       links: [{ label: '新建计划', href: '/plans/new', primary: true }], components: [
         { type: 'table', title: '已保存计划', query: 'plans.list', columns: columns(['name', '名称'], ['description', '说明'], ['tasks', '任务']), rowActions: [{ label: '编辑', href: '/plans/{id}/edit' }] },
     ] }, { 'plans.list': () => data.list('plans') }, {

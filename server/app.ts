@@ -12,7 +12,7 @@ import type { Feature } from './features.ts'
 import type { Runner } from './execution.ts'
 import type { Scheduler } from './scheduler.ts'
 import { Store, type Row } from './storage.ts'
-import type { UiRegistry, Input } from './ui.ts'
+import { viewAssetPrefix, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
 import type { SettingsService } from './settings.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
@@ -471,12 +471,21 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     if (url.pathname.startsWith('/api/')) {
       if (!auth.authenticated(request)) return json(response, 401, { error: '请先登录' })
       const ui = getUI()
-      if (method === 'GET' && url.pathname === `${api}/pages`) return json(response, 200, { pages: [...ui.pages.values()], revision })
+      if (method === 'GET' && url.pathname === `${api}/pages`) return json(response, 200, { pages: [...ui.pages.values()].map(page => ui.describePage(page)), revision })
       if (method === 'GET' && url.pathname === `${api}/page`) {
         const path = url.searchParams.get('path')
         if (!path || !path.startsWith('/') || path.startsWith('//')) return json(response, 400, { error: '页面地址无效' })
         const page = ui.resolve(path.length > 1 ? path.replace(/\/$/, '') : path)
-        return json(response, page ? 200 : 404, page ? { page } : { error: '页面不存在或对应插件未启用' })
+        return json(response, page ? 200 : 404, page ? { page: ui.describePage(page) } : { error: '页面不存在或对应插件未启用' })
+      }
+      if ((method === 'GET' || method === 'HEAD') && url.pathname.startsWith(viewAssetPrefix)) {
+        const asset = await ui.viewAsset(url.pathname)
+        if (!asset) return json(response, 404, { error: '页面资源不存在' })
+        response.writeHead(200, { 'content-type': asset.type, 'content-length': asset.size, 'cache-control': 'no-store',
+          'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' })
+        if (method === 'HEAD') response.end()
+        else createReadStream(asset.path).on('error', error => response.destroy(error)).pipe(response)
+        return
       }
       if (method === 'GET' && url.pathname.startsWith(`${api}/download/`)) {
         const id = url.pathname.slice(`${api}/download/`.length)

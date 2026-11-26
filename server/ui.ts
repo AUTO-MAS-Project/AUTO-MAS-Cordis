@@ -1,5 +1,9 @@
 import { type Context } from 'cordis'
+import { randomUUID } from 'node:crypto'
+import { realpathSync, watch } from 'node:fs'
+import { realpath, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
 
 export type Input = Record<string, unknown>
@@ -14,7 +18,16 @@ export type Component = {
   items?: { label: string; href: string; description?: string; tag?: string }[]
   columns?: { key: string; label: string }[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; visibleWhen?: Field['visibleWhen'] }[]
 }
-export type Page = { id: string; title: string; icon?: string; description?: string; path?: string; nav?: boolean; parent?: string; links?: { label: string; href: string; primary?: boolean }[]; components: Component[] }
+export type Page = { id: string; title: string; icon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean }[]; components: Component[] }
+
+export const viewAssetPrefix = '/api/ui/v1/views/'
+const assets = new Map(Object.entries({
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.woff': 'font/woff', '.woff2': 'font/woff2',
+}))
+const assetSegment = /^[\w-][\w.-]*$/
+type ClientView = { root: string; entry: string; revision: string }
 
 export { DownloadFile } from './download.ts'
 
@@ -26,6 +39,66 @@ export class UiRegistry {
   panels = new Map<string, Component[]>()
   routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input) => Promise<void>>()
   private resolvers = new Set<(path: string) => Page | undefined>()
+  private clients = new Map<string, ClientView>()
+  private readonly changed: () => void
+
+  constructor(changed: () => void = () => {}) {
+    this.changed = changed
+  }
+
+  /** Register the browser bundle for a page's view id for this Cordis scope. */
+  client(ctx: Context, id: string, options: { root: string; entry: string }) {
+    if (!assetSegment.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
+      || !['.js', '.mjs'].includes(extname(options.entry))) throw new Error('页面客户端注册无效')
+    ctx.effect(() => {
+      if (this.clients.has(id)) throw new Error(`重复注册页面客户端: ${id}`)
+      this.clients.set(id, { ...options, root: realpathSync(options.root), revision: randomUUID() })
+      return () => { this.clients.delete(id) }
+    })
+    ctx.inject(['hmr'], scope => {
+      const client = this.clients.get(id)
+      if (!client) return
+      scope.effect(() => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        let watcher: ReturnType<typeof watch> | undefined
+        const warn = () => scope.logger('webui').warn('无法监听页面模块 %s 的资源', id)
+        try {
+          watcher = watch(client.root, { recursive: true, persistent: false }, (_, file) => {
+            if (file && !assets.has(extname(file))) return
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+              client.revision = randomUUID()
+              this.changed()
+            }, 150)
+          })
+          watcher.on('error', warn)
+        } catch { warn() }
+        return () => {
+          clearTimeout(timer)
+          watcher?.close()
+        }
+      })
+    })
+  }
+
+  describePage(page: Page) {
+    const client = page.view && this.clients.get(page.view)
+    return { ...page, viewModule: client ? `${viewAssetPrefix}${page.view}/${client.revision}/${client.entry}` : undefined }
+  }
+
+  async viewAsset(pathname: string) {
+    const [id, revision, ...parts] = pathname.slice(viewAssetPrefix.length).split('/')
+    const client = this.clients.get(id)
+    if (!client || client.revision !== revision || !parts.length || !parts.every(part => assetSegment.test(part))) return
+    const type = assets.get(extname(parts.at(-1)!))
+    if (!type) return
+    const path = await realpath(resolve(client.root, ...parts)).catch(() => undefined)
+    if (!path) return
+    const inside = relative(client.root, path)
+    if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return
+    const info = await stat(path).catch(() => undefined)
+    if (info?.isFile()) return { path, type, size: info.size }
+  }
 
   schemaForm<C extends Schema>(ctx: Context, action: string, schema: C, onSubmit: (config: ReturnType<C>, context: Input) => unknown): SchemaNode {
     this.scope(ctx, undefined, {}, { [action]: input => onSubmit(parseConfig(schema, input.config) as ReturnType<C>, input) })

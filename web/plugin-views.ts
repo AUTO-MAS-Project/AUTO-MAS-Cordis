@@ -1,0 +1,13 @@
+import { defineAsyncComponent, type Component } from 'vue'
+
+const targets = defineAsyncComponent(() => import('./plugin-pages/TargetsPage.vue'))
+
+export const pluginViews = new Map<string, Component>([
+  ['builtin:scheduler', defineAsyncComponent(() => import('./plugin-pages/SchedulerPage.vue'))],
+  ['builtin:scripts', defineAsyncComponent(() => import('./plugin-pages/ScriptsPage.vue'))],
+  ['builtin:emulators', targets],
+  ['builtin:games', targets],
+  ['builtin:plans', defineAsyncComponent(() => import('./plugin-pages/PlansPage.vue'))],
+  ['builtin:history', defineAsyncComponent(() => import('./plugin-pages/HistoryPage.vue'))],
+  ['builtin:history-run', defineAsyncComponent(() => import('./plugin-pages/HistoryRunPage.vue'))],
+])

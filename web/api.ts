@@ -91,6 +91,8 @@ export interface Page {
   path?: string
   nav?: boolean
   parent?: string
+  view?: string
+  viewModule?: string
   links?: PageLink[]
   components: Widget[]
 }

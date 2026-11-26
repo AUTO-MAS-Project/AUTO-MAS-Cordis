@@ -210,6 +210,37 @@ test('Cordis HMR replaces local and market plugin dependencies after active runs
   assert.doesNotMatch(app.output(), /^\[Cordis HMR\]/mu)
 })
 
+test('HMR rotates a plugin page module URL when only its browser bundle changes', { timeout: 15_000 }, async t => {
+  const app = await boot(t, true)
+  const plugins = join(app.dataDir, 'plugins')
+  const client = join(plugins, 'browser')
+  await mkdir(client)
+  await writeFile(join(client, 'entry.mjs'), 'export function mount() {}')
+  await writeFile(join(client, 'theme.css'), '.test { color: red }')
+  await writeFile(join(plugins, 'browser-page.mjs'), `
+    import { fileURLToPath } from 'node:url'
+    export default { inject: ['mas.ui'], apply(ctx) {
+      const ui = ctx.get('mas.ui')
+      ui.client(ctx, 'browser-page', {root: fileURLToPath(new URL('./browser/', import.meta.url)), entry: 'entry.mjs'})
+      ui.scope(ctx, {id: 'browser-page', title: 'Browser page', view: 'browser-page', components: []})
+    } }
+  `)
+  const plugin = await app.call('actions', 'plugins.install', { name: 'Browser page', source: 'browser-page.mjs', trusted: true })
+  await app.call('actions', 'plugins.toggle', { id: plugin.id, enabled: true })
+  const descriptor = async () => {
+    const response = await fetch(`${app.address}/api/ui/v1/page?path=/browser-page`)
+    return (await response.json()).page
+  }
+  // Let the module watcher settle the earlier creation of the plugin's Node entry.
+  await delay(450)
+  const before = (await descriptor()).viewModule
+  await writeFile(join(client, 'theme.css'), '.test { color: blue }')
+  await until(async () => (await descriptor()).viewModule !== before)
+  const after = (await descriptor()).viewModule
+  assert.equal((await fetch(app.address + before)).status, 404)
+  assert.match(await (await fetch(app.address + after.replace('entry.mjs', 'theme.css'))).text(), /color: blue/u)
+})
+
 test('HMR keeps separately exported Config, refreshes details and guards concurrent starts and plugin mutations', { timeout: 15_000 }, async t => {
   const app = await boot(t, true)
   const plugins = join(app.dataDir, 'plugins')

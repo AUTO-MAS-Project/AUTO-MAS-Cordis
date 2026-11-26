@@ -115,3 +115,42 @@ test('queue results retain the failed stage and continue with later selected tas
     await rm(path, { force: true, recursive: true })
   }
 })
+
+test('live queue progress identifies the running account and records pending accounts on cancellation', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mas-queue-progress-'))
+  const store = new Store(root)
+  const runner = new Runner(store, () => {})
+  const scheduler = new Scheduler(store, runner)
+  try {
+    store.put('scripts', { id: 'script', name: 'Example', adapter: 'example' })
+    for (const id of ['first', 'second']) store.put('accounts', { id, scriptId: 'script', name: id, enabled: true })
+    const entered = Promise.withResolvers<void>()
+    runner.register('example', async (_, { signal, started }) => {
+      started?.()
+      entered.resolve()
+      if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    })
+    const queue = { id: 'queue', name: 'Queue', mode: 'manual' as const, scriptIds: ['script'] }
+    await scheduler.start(queue)
+    await entered.promise
+    const live = scheduler.progress(queue.id)
+    assert.deepEqual(scheduler.activeIds(), [queue.id])
+    assert(live.running)
+    assert.deepEqual(live.rows.map(({ accountId, status, stage }) => ({ accountId, status, stage })), [
+      { accountId: 'first', status: 'running', stage: 'complete-script' },
+      { accountId: 'second', status: 'pending', stage: undefined },
+    ])
+    assert(live.rows[0].id)
+    scheduler.stop(queue.id)
+    assert(scheduler.progress(queue.id).stopping)
+    await scheduler.close()
+    const complete = scheduler.progress(queue.id)
+    assert(complete.finished)
+    assert.equal(complete.running, false)
+    assert.deepEqual(complete.rows.map(row => [row.status, row.id]), [['cancelled', live.rows[0].id], ['cancelled', undefined]])
+  } finally {
+    await scheduler.close()
+    store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})

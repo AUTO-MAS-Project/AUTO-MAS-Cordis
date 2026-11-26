@@ -58,7 +58,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
   }
 
   const columns = [{ key: 'name', label: '托管' }, { key: 'status', label: '状态' }, { key: 'started', label: '开始时间' }, { key: 'error', label: '结果详情' }]
-  ui.scope(ctx, { id: 'queues', path: '/scheduler', title: '调度中心', icon: 'queues', description: '选择本次运行的范围，查看任务进度和日志。',
+  ui.scope(ctx, { id: 'queues', path: '/scheduler', view: 'builtin:scheduler', title: '调度中心', icon: 'queues', description: '选择本次运行的范围，查看任务进度和日志。',
     links: [{ label: '新建任务', href: '/queues/new-run', primary: true }, { label: '调度队列', href: '/queues/manage' }], components: [
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
       { type: 'logs', title: '实时日志', query: 'runs.logs' },
@@ -67,6 +67,25 @@ export function runPages(ctx: Context, engine: Scheduler) {
       mode: timings.find(option => option.value === queue.mode)?.label ?? queue.mode,
       time: queue.mode === 'daily' ? queueDailyTimes(queue).join('，') : queue.time, running: engine.running(queue.id) })),
     'runs.active': () => runner.summary().filter(run => run.status === 'running'),
+    'scheduler.targets': () => {
+      const accounts = data.list<Account>('accounts')
+      return {
+        running: engine.activeIds(),
+        queues: data.list<Queue>('queues').map(({ id, name, mode, enabled, scriptIds }) => ({ id, name, mode, enabled, scriptIds })),
+        scripts: data.list<Script>('scripts').map(({ id, name, adapter, enabled }) => ({
+          id, name, adapter, enabled, accounts: accounts.filter(account => account.scriptId === id)
+            .map(({ id, name, enabled }) => ({ id, name, enabled })),
+        })),
+      }
+    },
+    'scheduler.run-state': input => {
+      const { queue } = runSelection(input)
+      const progress = engine.progress(queue.id)
+      return { ...progress, rows: progress.rows.map(row => ({
+        ...row, name: getScript(row.scriptId)?.name ?? row.scriptId,
+        accountName: row.accountId ? data.get<Account>('accounts', row.accountId)?.name : undefined,
+      })) }
+    },
     'queues.scripts': () => data.list<Script>('scripts').map(script => ({ label: script.name, value: script.id })),
     'queues.preflight': input => {
       const { queue, scope } = runSelection(input)

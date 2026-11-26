@@ -26,6 +26,7 @@ type PlannedScript = { id: string; name: string; targets: Script[]; issue?: stri
 type PreflightStatus = 'ready' | 'blocked' | 'skipped'
 type PreflightRow = { scriptId: string; name: string; status: PreflightStatus; statusLabel: string; reason: string; accountId?: string; accountName?: string }
 export type QueueResult = { scriptId: string; status: string; id?: string; error?: string; stage?: string; accountId?: string }
+type QueueProgress = { started: string; finished?: string; results: QueueResult[] }
 
 class QueuePreflightError extends Error {
   readonly blocked: PreflightRow[]
@@ -41,17 +42,19 @@ export class Scheduler {
   private store: Store
   private runner: Runner
   private scripts?: ScriptManager
-  private active = new Map<string, { done: Promise<void>; controller: AbortController }>()
+  private active = new Map<string, { done: Promise<void>; controller: AbortController; progress: QueueProgress }>()
   private closing = false
   private startup: boolean
   private startupExclusions: Set<string>
+  private readonly changed: () => void
 
-  constructor(store: Store, runner: Runner, options: { startupQueues?: 'enabled' | 'skip'; excludedStartupQueues?: string[]; scripts?: ScriptManager } = {}) {
+  constructor(store: Store, runner: Runner, options: { startupQueues?: 'enabled' | 'skip'; excludedStartupQueues?: string[]; scripts?: ScriptManager; changed?: () => void } = {}) {
     this.store = store
     this.runner = runner
     this.scripts = options.scripts
     this.startup = options.startupQueues !== 'skip'
     this.startupExclusions = new Set(options.excludedStartupQueues)
+    this.changed = options.changed ?? (() => {})
   }
 
   configurationIssues(script: Script): QueueIssue[] {
@@ -142,40 +145,63 @@ export class Scheduler {
     const plan = this.plan(queue, scope)
     const invalid = plan.filter(entry => entry.issue).map(entry => this.row(entry, 'blocked', entry.issue))
     if (invalid.length) throw new QueuePreflightError(invalid)
-    const scripts = plan.flatMap(entry => entry.targets)
-    if (!scripts.length) throw new QueuePreflightError(plan.map(entry => this.row(entry, 'blocked', entry.skipped ?? '队列没有可执行的托管。')))
+    const tasks = plan.flatMap(entry => entry.targets.map(script => ({
+      script, result: { scriptId: script.id, status: 'pending', accountId: typeof script.accountId === 'string' ? script.accountId : undefined } satisfies QueueResult,
+    })))
+    if (!tasks.length) throw new QueuePreflightError(plan.map(entry => this.row(entry, 'blocked', entry.skipped ?? '队列没有可执行的托管。')))
     const started = new Date().toISOString()
+    const progress: QueueProgress = { started, results: tasks.map(task => task.result) }
     const controller = new AbortController()
     const checked = Promise.resolve().then(async () => {
       const blocked = (await this.inspect(plan, controller.signal)).filter(row => row.status === 'blocked')
       if (blocked.length) throw new QueuePreflightError(blocked)
     })
     const execute = checked.then(async () => {
-      const results: QueueResult[] = []
-      for (const script of scripts) {
+      for (const { script, result } of tasks) {
         if (this.closing || controller.signal.aborted) break
         try {
           const task = this.runner.start(script)
+          Object.assign(result, { id: task.run.id, status: 'running' })
           const stop = () => { try { this.runner.stop(task.run.id) } catch { /* task has already finished */ } }
           controller.signal.addEventListener('abort', stop, { once: true })
           let run
           try { run = await task.done } finally { controller.signal.removeEventListener('abort', stop) }
           const failedStage = run.stages?.find(stage => stage.status === 'failed' || stage.status === 'cancelled')
-          results.push({ scriptId: script.id, status: run.status, id: run.id, error: run.error, stage: failedStage?.stage,
-            accountId: typeof script.accountId === 'string' ? script.accountId : undefined })
+          Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.stage })
         } catch (error) {
-          results.push({ scriptId: script.id, status: 'skipped', error: error instanceof Error ? error.message : String(error), stage: 'start',
-            accountId: typeof script.accountId === 'string' ? script.accountId : undefined })
+          Object.assign(result, { status: 'skipped', error: error instanceof Error ? error.message : String(error), stage: 'start' })
         }
       }
-      this.store.put('queue-results', { id: queue.id, started, finished: new Date().toISOString(), results })
+      this.recordProgress(queue.id, progress)
     }, error => {
       if (error instanceof QueuePreflightError) this.recordBlocked(queue, started, error)
-      else if (!controller.signal.aborted) throw error
-    }).finally(() => this.active.delete(queue.id))
-    this.active.set(queue.id, { done: execute, controller })
+      else if (controller.signal.aborted) this.recordProgress(queue.id, progress)
+      else throw error
+    }).finally(() => {
+      this.active.delete(queue.id)
+      this.changed()
+    })
+    this.active.set(queue.id, { done: execute, controller, progress })
+    this.changed()
     void execute.catch(error => console.error('Queue failed:', error))
     return checked
+  }
+
+  private recordProgress(id: string, progress: QueueProgress) {
+    for (const result of progress.results) {
+      if (result.status === 'pending') result.status = 'cancelled'
+    }
+    this.store.put('queue-results', { id, ...progress, finished: new Date().toISOString() })
+  }
+
+  progress(id: string) {
+    const active = this.active.get(id)
+    const result = active?.progress ?? this.store.get<Row & QueueProgress>('queue-results', id)
+    return { running: !!active, stopping: active?.controller.signal.aborted ?? false, started: result?.started, finished: result?.finished,
+      rows: Array.isArray(result?.results) ? result.results.map(row => {
+        const stages = row.status === 'running' && row.id ? this.runner.get(row.id)?.stages : undefined
+        return { ...row, stage: stages?.at(-1)?.stage ?? row.stage }
+      }) : [] }
   }
 
   private recordBlocked(queue: Queue, started: string, error: QueuePreflightError) {
@@ -185,6 +211,8 @@ export class Scheduler {
   }
 
   busy(): boolean { return this.active.size > 0 }
+
+  activeIds(): string[] { return [...this.active.keys()] }
 
   running(id: string): boolean { return this.active.has(id) }
 
@@ -217,6 +245,7 @@ export class Scheduler {
       } catch (error) {
         if (error instanceof QueuePreflightError) {
           this.recordBlocked(queue, now.toISOString(), error)
+          this.changed()
           this.store.put('schedule', attempt)
         }
         console.error('Schedule skipped:', error)

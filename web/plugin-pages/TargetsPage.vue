@@ -1,0 +1,161 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef } from 'vue'
+import { Cellphone, Monitor, Search } from '@element-plus/icons-vue'
+import { ElDialog, ElMessage } from 'element-plus'
+import 'element-plus/es/components/dialog/style/css'
+import { act, errorMessage, type Page } from '../api'
+import { usePageList } from './usePageList'
+import './management.css'
+
+type TargetEntry = {
+  id: string
+  name: string
+  enabled?: boolean
+  target?: string
+  kind?: 'adb' | 'mumu' | 'desktop'
+  address?: string
+  packageName?: string
+  command?: string
+  instanceIndex?: number
+}
+
+const props = defineProps<{ page: Page; refresh: number }>()
+const emit = defineEmits<{ changed: [] }>()
+const emulator = computed(() => props.page.id === 'emulators')
+const name = computed(() => emulator.value ? '模拟器' : '游戏')
+const listTitle = computed(() => `${name.value}配置列表`)
+const { rows, loading, error, load } = usePageList<TargetEntry>(() => `${props.page.id}.list`, () => props.refresh)
+const keyword = ref('')
+const actionError = ref('')
+const removeError = ref('')
+const busy = ref('')
+const pendingRemoval = shallowRef<TargetEntry>()
+const removalOpen = computed({
+  get: () => !!pendingRemoval.value,
+  set: open => { if (!open) pendingRemoval.value = undefined },
+})
+
+const entries = computed(() => {
+  const term = keyword.value.trim().toLowerCase()
+  if (!term) return rows.value
+  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.packageName, entry.target]
+    .some(value => value?.toLowerCase().includes(term)))
+})
+
+function mode(entry: TargetEntry) {
+  if (emulator.value) {
+    if (entry.kind === 'mumu') return Number.isInteger(entry.instanceIndex) ? `MuMu · 实例 ${entry.instanceIndex}` : 'MuMu'
+    return entry.command ? '前台程序 / ADB' : 'ADB 设备'
+  }
+  return entry.kind === 'desktop' ? '桌面' : '安卓'
+}
+
+function primaryFact(entry: TargetEntry) {
+  if (emulator.value) return { label: 'ADB 地址', value: entry.address || entry.target }
+  return entry.kind === 'desktop'
+    ? { label: '启动程序', value: entry.command || entry.target }
+    : { label: '应用包名', value: entry.packageName || entry.target }
+}
+
+function editHref(entry: TargetEntry) {
+  return `/${props.page.id}/${encodeURIComponent(entry.id)}/edit`
+}
+
+async function update(entry: TargetEntry, operation: 'toggle' | 'remove') {
+  if (busy.value) return
+  const failure = operation === 'remove' ? removeError : actionError
+  failure.value = ''
+  busy.value = entry.id
+  try {
+    await act(`${props.page.id}.${operation}`, { id: entry.id, ...(operation === 'remove' ? { confirmed: true } : {}) })
+    if (operation === 'remove') pendingRemoval.value = undefined
+    ElMessage.success(operation === 'remove' ? '配置已删除' : entry.enabled === false ? '配置已启用' : '配置已停用')
+    await load()
+    emit('changed')
+  } catch (cause) {
+    failure.value = errorMessage(cause)
+  } finally {
+    busy.value = ''
+  }
+}
+
+function requestRemoval(entry: TargetEntry) {
+  removeError.value = ''
+  pendingRemoval.value = entry
+}
+</script>
+
+<template>
+  <section class="management-panel targets-panel" :aria-label="listTitle" :aria-busy="loading && !rows.length">
+    <header class="management-heading">
+      <div class="management-heading-actions">
+        <h2>{{ listTitle }}</h2>
+        <span class="management-count">{{ entries.length }} 项</span>
+      </div>
+      <el-input v-if="rows.length" v-model="keyword" :prefix-icon="Search" clearable :aria-label="`筛选${name}配置`"
+        :placeholder="emulator ? '搜索名称或 ADB 地址' : '搜索名称或应用包名'" />
+    </header>
+    <el-alert v-if="actionError || error" :title="actionError || error" type="error" :closable="false" class="management-error" />
+    <ul v-if="entries.length" class="target-list">
+      <li v-for="entry in entries" :key="entry.id" class="target-row">
+        <div class="target-lead">
+          <span class="management-icon" aria-hidden="true"><component :is="entry.kind === 'desktop' ? Monitor : Cellphone" /></span>
+          <div class="target-identification">
+            <h3>{{ entry.name }}</h3>
+            <p>{{ mode(entry) }}</p>
+          </div>
+        </div>
+        <dl class="target-destination">
+          <dt>{{ primaryFact(entry).label }}</dt>
+          <dd>{{ primaryFact(entry).value || '未设置' }}</dd>
+        </dl>
+        <el-tag class="management-status target-status" size="small" :type="entry.enabled === false ? 'info' : 'success'">
+          {{ entry.enabled === false ? '已停用' : '已启用' }}
+        </el-tag>
+        <div class="management-actions target-actions">
+          <a :href="editHref(entry)" class="management-action">编辑</a>
+          <el-button link type="primary" :disabled="!!busy" :loading="busy === entry.id && !removalOpen" @click="update(entry, 'toggle')">
+            {{ entry.enabled === false ? '启用' : '停用' }}
+          </el-button>
+          <el-button link type="danger" :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
+        </div>
+      </li>
+    </ul>
+    <p v-else-if="!error" class="management-empty">{{ loading ? '正在加载配置…' : keyword.trim() ? '没有符合条件的配置。' : `尚未添加${name}配置。` }}</p>
+    <el-dialog v-model="removalOpen" :title="`删除${name}配置`" width="min(420px, calc(100% - 32px))" append-to-body
+      :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
+      <p>确定删除「{{ pendingRemoval?.name }}」配置吗？</p>
+      <el-alert v-if="removeError" :title="removeError" type="error" :closable="false" class="target-remove-error" />
+      <template #footer>
+        <el-button :disabled="!!busy" @click="removalOpen = false">取消</el-button>
+        <el-button type="danger" :loading="!!busy" @click="pendingRemoval && update(pendingRemoval, 'remove')">删除</el-button>
+      </template>
+    </el-dialog>
+  </section>
+</template>
+
+<style scoped>
+.target-list { margin: 0; padding: 0; list-style-type: none; }
+.target-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 76px;
+  padding: 13px 18px;
+  border-top: 1px solid var(--line);
+}
+.target-lead { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.target-identification, .target-destination { min-width: 0; overflow-wrap: anywhere; }
+.target-identification h3 { margin: 0 0 4px; font-size: 14px; line-height: 1.4; }
+.target-identification p, .target-destination dt { color: var(--muted); font-size: 12px; }
+.target-destination { margin: 0; }
+.target-destination dd { margin: 4px 0 0; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
+.target-status { justify-self: start; }
+.target-remove-error { margin-top: 12px; }
+@media (max-width: 740px) {
+  .target-row { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 13px; }
+  .target-destination { grid-column: 1 / -1; grid-row: 2; }
+  .target-actions { grid-column: 1 / -1; }
+}
+</style>

@@ -23,11 +23,16 @@ test('target management is available from both sidebar layouts and shares its pl
     await emulators.click()
     await expect(page).toHaveURL(`${address}/emulators`)
     await expect(page.getByRole('heading', { name: '模拟器管理', exact: true })).toBeVisible()
-    const emulatorForm = page.getByRole('region', { name: '保存模拟器配置' })
+    await page.getByRole('link', { name: '新建模拟器配置' }).click()
+    await expect(page).toHaveURL(`${address}/emulators/new`)
+    const emulatorForm = page.getByRole('region', { name: '新建模拟器配置' })
     await emulatorForm.getByLabel('配置名称', { exact: true }).fill('测试模拟器')
     await emulatorForm.getByLabel('ADB 设备地址', { exact: true }).fill('emulator-5554')
-    await emulatorForm.getByRole('button', { name: '提交' }).click()
-    await expect(page.getByRole('region', { name: '模拟器配置列表' }).getByText('测试模拟器')).toBeVisible()
+    await emulatorForm.getByRole('button', { name: '保存配置' }).click()
+    await expect(page).toHaveURL(`${address}/emulators`)
+    const emulatorList = page.getByRole('region', { name: '模拟器配置列表' })
+    await expect(emulatorList.getByText('测试模拟器')).toBeVisible()
+    await expect(emulatorList.getByText('emulator-5554')).toBeVisible()
 
     await page.setViewportSize({ width: 390, height: 850 })
     await page.getByRole('button', { name: '打开导航' }).click()
@@ -35,12 +40,22 @@ test('target management is available from both sidebar layouts and shares its pl
     await expect(page).toHaveURL(`${address}/games`)
     await expect(page.getByRole('heading', { name: '游戏管理', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: '打开导航' })).toHaveAttribute('aria-expanded', 'false')
-    const gameForm = page.getByRole('region', { name: '保存游戏配置' })
+    await page.getByRole('link', { name: '新建游戏配置' }).click()
+    await expect(page).toHaveURL(`${address}/games/new`)
+    const gameForm = page.getByRole('region', { name: '新建游戏配置' })
     await gameForm.getByLabel('配置名称', { exact: true }).fill('测试游戏')
     await gameForm.getByLabel('安卓应用包名', { exact: true }).fill('example.game')
-    await gameForm.getByRole('button', { name: '提交' }).click()
-    await expect(page.getByRole('region', { name: '游戏配置列表' }).getByText('测试游戏')).toBeVisible()
+    await gameForm.getByRole('button', { name: '保存配置' }).click()
+    await expect(page).toHaveURL(`${address}/games`)
+    const gameList = page.getByRole('region', { name: '游戏配置列表' })
+    await expect(gameList.getByText('测试游戏')).toBeVisible()
+    await expect(gameList.getByText('example.game')).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+
+    await gameList.getByRole('button', { name: '停用', exact: true }).click()
+    await expect(gameList.getByText('已停用')).toBeVisible()
+    await gameList.getByRole('button', { name: '启用', exact: true }).click()
+    await expect(gameList.getByText('已启用')).toBeVisible()
 
     for (const id of ['emulators', 'games']) {
       const detail = await page.request.post(`${address}/api/ui/v1/query`, { data: { id: 'plugins.detail', input: { id } } })
@@ -53,6 +68,11 @@ test('target management is available from both sidebar layouts and shares its pl
       const saved = id === 'emulators' ? '测试模拟器' : '测试游戏'
       await expect(page.getByRole('region', { name: list }).getByText(saved)).toBeVisible()
     }
+
+    await page.goto(`${address}/games`)
+    await gameList.getByRole('button', { name: '删除', exact: true }).click()
+    await page.getByRole('dialog', { name: '删除游戏配置' }).getByRole('button', { name: '删除' }).click()
+    await expect(gameList.getByText('测试游戏')).toHaveCount(0)
   } finally {
     await app.close()
     await rm(root, { recursive: true, force: true })

@@ -17,9 +17,9 @@ const schedulerConfig = Schema.intersect([
   }).description('启动例外'),
 ])
 
-export default function createFeature({ consumeSchedulerStartup }: FeatureRuntime): Feature {
+export default function createFeature({ consumeSchedulerStartup, publish }: FeatureRuntime): Feature {
   return { id: 'scheduler', name: '调度中心', description: '一次性任务、范围选择和定时调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.store', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler'], apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
-    const engine = new Scheduler(store(ctx), runner(ctx), { ...config,
+    const engine = new Scheduler(store(ctx), runner(ctx), { ...config, changed: publish,
       startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts: ctx.get('mas.scripts') as ScriptManager })
     ctx.provide('mas.scheduler', engine)
     ctx.effect(() => {

@@ -7,10 +7,13 @@ import type { AuthStatus, Page } from './api'
 import WidgetSection from './WidgetSection.vue'
 import { pageIcon } from './icons'
 import { internalHref, internalUrl, pageHref } from './navigation'
+import { pluginViews } from './plugin-views'
 
 const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
+const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
 const pages = ref<Page[]>([])
 const currentPage = ref<Page>()
+const pageView = computed(() => currentPage.value?.view ? pluginViews.get(currentPage.value.view) : undefined)
 const parentRoute = ref<Page>()
 const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
@@ -560,19 +563,27 @@ watch([currentPage, needsLogin], ([page, locked]) => {
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
 
           <div :key="currentPage.path ?? currentPage.id" class="widget-list">
-            <template v-for="(widget, index) in currentPage.components" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
-              <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion" :local-controls="localPluginControls.length > 0"
-                :selected-plugin="selectedPlugin" :compact-tables="compactTables"
-                @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth" />
-              <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" tabindex="-1">
-                <summary>本地插件管理</summary>
-                <div class="widget-list plugin-local-forms">
-                  <WidgetSection v-for="localWidget in localPluginControls" :key="localWidget.action"
-                    :widget="localWidget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
-                </div>
-              </details>
-              <WidgetSection v-else-if="!localPluginControls.includes(widget)"
-                :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+            <component :is="pageView" v-if="pageView" :page="currentPage" :refresh="refreshVersion"
+              @changed="refreshSoon" @navigate="navigate" />
+            <PluginClientPage v-else-if="currentPage.viewModule" :key="currentPage.viewModule" :entry="currentPage.viewModule"
+              :page="currentPage" :refresh="refreshVersion" @changed="refreshSoon" @navigate="navigate" />
+            <el-alert v-else-if="currentPage.view && !currentPage.components.length" title="此插件尚未提供页面模块"
+              type="error" :closable="false" show-icon />
+            <template v-else>
+              <template v-for="(widget, index) in currentPage.components" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
+                <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion" :local-controls="localPluginControls.length > 0"
+                  :selected-plugin="selectedPlugin" :compact-tables="compactTables"
+                  @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth" />
+                <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" tabindex="-1">
+                  <summary>本地插件管理</summary>
+                  <div class="widget-list plugin-local-forms">
+                    <WidgetSection v-for="localWidget in localPluginControls" :key="localWidget.action"
+                      :widget="localWidget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+                  </div>
+                </details>
+                <WidgetSection v-else-if="!localPluginControls.includes(widget)"
+                  :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+              </template>
             </template>
           </div>
         </template>

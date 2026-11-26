@@ -87,7 +87,7 @@ export function workspace(ctx: Context) {
   }
   const accountsColumns = [{ key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '参与调度' }]
 
-  ui.scope(ctx, { id: 'scripts', path: '/scripts', title: '托管管理', icon: 'scripts', description: '管理各专项、执行配置和账号。',
+  ui.scope(ctx, { id: 'scripts', path: '/scripts', view: 'builtin:scripts', title: '托管管理', icon: 'scripts', description: '管理各专项、执行配置和账号。',
     links: [{ label: '新建托管', href: '/scripts/new', primary: true }], components: [
       { type: 'table', title: '托管列表', query: 'scripts.list', columns: [
         { key: 'name', label: '托管名称' }, { key: 'adapter', label: '专项类型' }, { key: 'accounts', label: '账号数' }, { key: 'enabled', label: '启用' },
