@@ -212,7 +212,12 @@ async function readFile(field: Field, event: Event) {
   readingFiles[field.key] = file
   try {
     if (file.size > 8 * 1024 * 1024) throw new Error('文件大小不能超过 8 MiB')
-    const contents = JSON.stringify(JSON.parse(await file.text()))
+    const contents = field.kind === 'archive' ? await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(String(reader.result).split(',', 2)[1] ?? '')
+      reader.onerror = () => reject(reader.error ?? new Error('无法读取插件归档'))
+      reader.readAsDataURL(file)
+    }) : JSON.stringify(JSON.parse(await file.text()))
     if (readingFiles[field.key] === file) setField(field, contents)
   } catch (cause) {
     if (readingFiles[field.key] !== file) return
@@ -427,7 +432,8 @@ onUnmounted(() => {
           </template>
           <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" controls-position="right" @update:model-value="setField(field, $event)" />
           <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />
-          <input v-else-if="field.kind === 'file'" type="file" class="file-input" :aria-label="field.label" accept=".json,application/json" @change="readFile(field, $event)" />
+          <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label"
+            :accept="field.kind === 'archive' ? '.tgz,application/gzip' : '.json,application/json'" @change="readFile(field, $event)" />
           <PathPicker v-else-if="field.kind === 'hostpath'" :model-value="inputText(field)" :label="field.label" :directory="field.directory" @update:model-value="setField(field, $event)" />
           <el-input v-else :model-value="inputText(field)" :type="field.kind === 'password' ? 'password' : field.kind === 'textarea' ? 'textarea' : 'text'"
             :show-password="field.kind === 'password'" :rows="field.kind === 'textarea' ? 4 : undefined" @update:model-value="setField(field, $event)" />

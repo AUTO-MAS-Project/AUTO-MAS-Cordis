@@ -7,6 +7,7 @@ type PluginManager = {
   detail(id: string): Promise<unknown>; save(id: string, config: unknown): Promise<unknown>;
   inspect(id: string): Promise<unknown>;
   install(name: string, source: string): Promise<unknown>; uninstall(id: string): Promise<void>;
+  useVersion(id: string, version: string, archive?: string): Promise<unknown>; resetVersion(id: string): unknown;
 }
 
 export default function createFeature(): Feature {
@@ -25,6 +26,12 @@ export default function createFeature(): Feature {
       'plugins.toggle': input => manager.toggle(text(input, 'id', '插件 ID'), typeof input.enabled === 'boolean' ? input.enabled : undefined),
       'plugins.save': input => manager.save(text(input, 'id', '插件 ID'), input.config),
       'plugins.inspect': input => manager.inspect(text(input, 'id', '插件 ID')),
+      'plugins.release-use': input => {
+        if (input.confirmed !== true) throw new Error('请确认更换插件版本')
+        return manager.useVersion(text(input, 'id', '插件 ID'), text(input, 'version', '版本号'),
+          input.archive === undefined ? undefined : text(input, 'archive', '插件归档'))
+      },
+      'plugins.release-reset': input => manager.resetVersion(text(input, 'id', '插件 ID')),
       'plugins.install': input => {
         if (input.trusted !== true) throw new Error('请确认信任此插件')
         return manager.install(text(input, 'name', '名称'), text(input, 'source', '模块路径'))

@@ -1,0 +1,75 @@
+{
+  "name": "@auto-masc/runtime",
+  "version": "0.4.0",
+  "description": "AUTO-MASC Web runtime and bundled component catalog",
+  "type": "module",
+  "bin": {
+    "auto-masc": "./dist/server/main.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@auto-masc/adapter-baah": "workspace:*",
+    "@auto-masc/adapter-bettergi": "workspace:*",
+    "@auto-masc/adapter-general": "workspace:*",
+    "@auto-masc/adapter-hsr": "workspace:*",
+    "@auto-masc/adapter-m9a": "workspace:*",
+    "@auto-masc/adapter-maa": "workspace:*",
+    "@auto-masc/adapter-maafw": "workspace:*",
+    "@auto-masc/adapter-mss": "workspace:*",
+    "@auto-masc/adapter-node-module": "workspace:*",
+    "@auto-masc/adapter-oknte": "workspace:*",
+    "@auto-masc/adapter-okww": "workspace:*",
+    "@auto-masc/adapter-whimbox": "workspace:*",
+    "@auto-masc/adapter-zenless": "workspace:*",
+    "@auto-masc/appearance": "workspace:*",
+    "@auto-masc/auth": "workspace:*",
+    "@auto-masc/blockly": "workspace:*",
+    "@auto-masc/community": "workspace:*",
+    "@auto-masc/data-management": "workspace:*",
+    "@auto-masc/desktop": "workspace:*",
+    "@auto-masc/devices": "workspace:*",
+    "@auto-masc/emulators": "workspace:*",
+    "@auto-masc/execution": "workspace:*",
+    "@auto-masc/games": "workspace:*",
+    "@auto-masc/history": "workspace:*",
+    "@auto-masc/hmr": "workspace:*",
+    "@auto-masc/home": "workspace:*",
+    "@auto-masc/logger": "workspace:*",
+    "@auto-masc/maa-updates": "workspace:*",
+    "@auto-masc/maafw-projects": "workspace:*",
+    "@auto-masc/market": "workspace:*",
+    "@auto-masc/mcp": "workspace:*",
+    "@auto-masc/notifications": "workspace:*",
+    "@auto-masc/plans": "workspace:*",
+    "@auto-masc/plugins": "workspace:*",
+    "@auto-masc/scheduler": "workspace:*",
+    "@auto-masc/script-manager": "workspace:*",
+    "@auto-masc/scripts": "workspace:*",
+    "@auto-masc/settings": "workspace:*",
+    "@auto-masc/storage": "workspace:*",
+    "@auto-masc/theme-suzuran": "workspace:*",
+    "@auto-masc/updates": "workspace:*",
+    "@auto-masc/webui": "workspace:*",
+    "@cordisjs/hmr": "2.0.0-rc.0",
+    "@cordisjs/loader": "1.0.0-rc.10",
+    "@cordisjs/logger-console": "1.0.1",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "cordis": "4.0.0-rc.13",
+    "jsonc-parser": "3.3.1",
+    "schemastery": "3.18.0",
+    "tar": "7.5.23",
+    "ws": "8.23.0",
+    "yaml": "2.8.2"
+  },
+  "optionalDependencies": {
+    "@maaxyz/maa-node": "5.16.1"
+  }
+}

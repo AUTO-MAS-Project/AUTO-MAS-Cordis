@@ -31,6 +31,7 @@ export const builtinSources: Record<string, string> = {
   scripts: './builtin-plugins/scripts.ts',
   plans: './builtin-plugins/plans.ts',
   scheduler: './builtin-plugins/scheduler.ts',
+  desktop: './builtin-plugins/desktop.ts',
   blockly: './builtin-plugins/blockly.ts',
   history: './builtin-plugins/history.ts',
   plugins: './builtin-plugins/plugins.ts',
@@ -39,4 +40,10 @@ export const builtinSources: Record<string, string> = {
   updates: './builtin-plugins/updates.ts',
   'data-management': './builtin-plugins/data-management.ts',
   auth: './builtin-plugins/auth.ts',
+}
+
+const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'node-module'])
+
+export function builtinPackageName(id: string) {
+  return `@auto-masc/${adapters.has(id) ? 'adapter-' : ''}${id}`
 }

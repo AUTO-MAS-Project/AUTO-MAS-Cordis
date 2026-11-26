@@ -1,0 +1,28 @@
+{
+  "name": "@auto-masc/auth",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "cordis-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MASC auth Cordis component",
+  "autoMasc": {
+    "id": "auth",
+    "abi": 1,
+    "hostDependencies": {
+      "cordis": "4.0.0-rc.13",
+      "schemastery": "3.18.0"
+    }
+  }
+}

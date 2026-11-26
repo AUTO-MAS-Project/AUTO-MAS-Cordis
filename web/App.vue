@@ -687,11 +687,12 @@ watch([currentPage, needsLogin], ([page, locked]) => {
             :tabindex="currentPage.activeTab ? 0 : undefined"
             :aria-labelledby="currentPage.activeTab ? `settings-tab-${currentPage.activeTab}` : undefined"
             :aria-busy="currentPage.activeTab && refreshing ? true : undefined">
-            <component :is="pageView" v-if="pageView" :page="currentPage"
+            <PluginClientPage v-if="currentPage.viewModule" :key="currentPage.viewModule" :entry="currentPage.viewModule"
+              :page="currentPage" :refresh="currentPage.view === 'builtin:logger' ? refreshVersion + loggerVersion : refreshVersion"
+              @changed="refreshSoon" @navigate="navigate" />
+            <component :is="pageView" v-else-if="pageView" :page="currentPage"
               :refresh="currentPage.view === 'builtin:logger' ? refreshVersion + loggerVersion : refreshVersion"
               @changed="refreshSoon" @navigate="navigate" />
-            <PluginClientPage v-else-if="currentPage.viewModule" :key="currentPage.viewModule" :entry="currentPage.viewModule"
-              :page="currentPage" :refresh="refreshVersion" @changed="refreshSoon" @navigate="navigate" />
             <el-alert v-else-if="currentPage.view && !currentPage.components.length" title="此插件尚未提供页面模块"
               type="error" :closable="false" show-icon />
             <template v-else>

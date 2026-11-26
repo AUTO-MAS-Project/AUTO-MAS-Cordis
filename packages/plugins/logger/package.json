@@ -1,0 +1,32 @@
+{
+  "name": "@auto-masc/logger",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "cordis-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MASC logger Cordis component",
+  "autoMasc": {
+    "id": "logger",
+    "abi": 1,
+    "views": [
+      "logger"
+    ],
+    "hostDependencies": {
+      "@cordisjs/logger-console": "1.0.1",
+      "cordis": "4.0.0-rc.13",
+      "schemastery": "3.18.0"
+    }
+  }
+}

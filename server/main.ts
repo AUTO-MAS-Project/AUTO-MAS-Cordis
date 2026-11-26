@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { createApp } from './app.ts'
+import { processDesktopHost } from './desktop-host.ts'
 
 const host = process.env.MAS_HOST || '127.0.0.1'
 const port = Number(process.env.MAS_PORT ?? 5141)
@@ -13,6 +14,7 @@ const app = await createApp({
   dataDir: resolve(process.env.MAS_DATA_DIR || resolve(homedir(), '.cordis-mas')),
   webDir: process.env.MAS_WEB_DIR,
   token,
+  desktopHost: processDesktopHost(),
   hmr,
   hmrCapable: !process.versions.electron && process.execArgv.includes('--expose-internals'),
   loaderLogs: !process.versions.electron,

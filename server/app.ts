@@ -7,7 +7,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context, Inject, type Component } from 'cordis'
 import { Loader } from '@cordisjs/loader'
 import { WebSocket, WebSocketServer } from 'ws'
+import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
+import { builtinPackageName } from './builtin-sources.ts'
+import type { DesktopHost } from './desktop-host.ts'
 import type { Feature } from './features.ts'
 import type { Runner } from './execution.ts'
 import type { Scheduler } from './scheduler.ts'
@@ -22,6 +25,7 @@ import { describeSchema, isSchema, mergeConfig, parseConfig, publicConfig, type 
 import { WebAuth } from './auth.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl } from './plugin-hmr.ts'
+import { releaseCollection, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
 
 const api = '/api/ui/v1'
 const mime: Record<string, string> = {
@@ -58,7 +62,7 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
 }
 
 type AppOptions = { dataDir: string; webDir?: string; token?: string; remote?: boolean; headless?: boolean;
-  hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean }
+  hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost }
 
 export async function createApp(options: AppOptions) {
   if (options.remote && !options.token) throw new Error('远程访问需要 MAS_TOKEN')
@@ -126,13 +130,14 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   let pluginsReady = false
   let firstSchedulerStart = true
   const builtins = createBuiltinLoader({
-    dataDir: options.dataDir, database, auth, publish, publishLogs, isReloading: () => hotReloading,
+    version: appRelease.version, dataDir: options.dataDir, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
+    isReloading: () => hotReloading,
     consumeSchedulerStartup() {
       const first = firstSchedulerStart
       firstSchedulerStart = false
       return first
     },
-  }, hmrCapable)
+  }, hmrCapable, message => context.logger('loader').warn(message))
   context.effect(() => builtins.dispose)
   const catalog = new Map<string, Feature>()
   for (const id of builtins.ids) catalog.set(id, await builtins.load(id))
@@ -205,7 +210,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   const enableSetting = (id: string) => id === 'hmr' ? (options.hmr ? 'hmr:dev' : 'hmr:start') : id
   // The watcher drains its own transactions on dispose, so its definition is
   // host code rather than a module that this same watcher may replace.
-  catalog.set('hmr', createHmrFeature(sourceRoot, pluginRoot, {
+  const hmrFactory = await builtins.hmrFactory(createHmrFeature)
+  catalog.set('hmr', hmrFactory(sourceRoot, pluginRoot, {
     acquire() {
       const execution = context.get('mas.runner') as Runner | undefined
       const scheduling = context.get('mas.scheduler') as Scheduler | undefined
@@ -236,12 +242,16 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     if (unreadableConfigs.has(feature.id)) status = '配置不可读'
     const plugin = external.get(feature.id)
     const packageName = plugin ? (plugin.source.replaceAll('\\', '/').startsWith('market/') ? plugin.name.replace(/@[^@]+$/, '') : basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
-      : feature.packageName ?? `@auto-masc/${feature.adapter ? 'adapter-' : ''}${feature.id}`
+      : feature.packageName ?? builtinPackageName(feature.id)
     const shortName = packageName.slice(packageName.lastIndexOf('/') + 1)
     const group = shortName.startsWith('theme-') || shortName.startsWith('masc-plugin-theme-') ? 'theme'
       : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
       : ['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'].includes(feature.id) ? 'workspace' : 'integration'
-    return { id: feature.id, name: feature.name, packageName, group, description: feature.description, enabled: !entry?.disabled,
+    const version = plugin ? /@([^@]+)$/u.exec(plugin.name)?.[1] : builtins.version(feature.id)
+    const selected = !plugin && database.get<ReleaseSelection>(releaseCollection, feature.id)
+    const pendingVersion = selected ? selected.version !== version && selected.version || undefined
+      : !plugin && builtins.bundledVersion(feature.id) !== version ? builtins.bundledVersion(feature.id) : undefined
+    return { id: feature.id, name: feature.name, packageName, version, pendingVersion, group, description: feature.description, enabled: !entry?.disabled,
       required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
   }
   function installedFeature(id: string): Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required' | 'adapter'> | undefined {
@@ -257,6 +267,21 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     }
   }
   const pluginManager = {
+    builtinId: (name: string) => [...catalog.keys()].find(id => builtinPackageName(id) === name),
+    async useVersion(id: string, version: string, archive?: string) {
+      if (!catalog.has(id)) throw new Error('没有此内置插件')
+      if (adding.has(id)) throw new Error('该插件正在更新')
+      if (archive && (archive.length > 20 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/u.test(archive))) throw new Error('插件归档无效或过大')
+      adding.add(id)
+      try { return await stageBuiltinRelease(database, options.dataDir, id, version, archive ? Buffer.from(archive, 'base64') : undefined) }
+      finally { adding.delete(id); publish() }
+    },
+    resetVersion(id: string) {
+      if (!catalog.has(id) || adding.has(id)) throw new Error('插件不存在或正在更新')
+      database.remove(releaseCollection, id)
+      publish()
+      return { id, version: builtins.bundledVersion(id), restartRequired: true }
+    },
     list: () => [...catalog.values(), ...[...external.values()].map(plugin => ({ ...plugin, description: `本地模块 · ${plugin.source}` }))].map(describe),
     async detail(id: string) {
       const feature = installedFeature(id)
@@ -422,7 +447,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const credential = authEntry ? auth.configuration() : undefined
     const config = credential ? { username: credential.username } : await readConfig(feature.id).catch(() => undefined)
     const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
-    const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : !authEntry && (feature.id !== 'logger' || !options.headless)
+    const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
+      : !authEntry && (feature.id !== 'logger' || !options.headless)
     const enabled = feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
       (typeof persisted === 'boolean' ? persisted : defaultEnabled)
     ids.set(feature.id, await loader.create({ name: feature.id, disabled: !enabled, config }))
@@ -436,7 +462,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     await loader.await()
   }
   pluginsReady = true
-  const root = options.webDir || fileURLToPath(new URL('../dist/web/', import.meta.url))
+  const root = options.webDir || builtins.webRoot() || fileURLToPath(new URL('../dist/web/', import.meta.url))
   const loopback = new Set(['localhost', '127.0.0.1', '[::1]'])
   function sameOrigin(request: IncomingMessage): boolean {
     try {
@@ -515,7 +541,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
         const download = ui.downloads.get(id)
         if (!download) return json(response, 404, { error: '下载不存在' })
         const data = await download()
-        if (data instanceof DownloadFile) {
+        if (DownloadFile.is(data)) {
           const info = await stat(data.path).catch(() => undefined)
           if (!info?.isFile()) return json(response, 404, { error: '下载文件不存在' })
           response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': info.size, 'cache-control': 'no-store',

@@ -1,0 +1,29 @@
+{
+  "name": "@auto-masc/execution",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "cordis-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MASC execution Cordis component",
+  "autoMasc": {
+    "id": "execution",
+    "abi": 1,
+    "hostDependencies": {
+      "cordis": "4.0.0-rc.13",
+      "jsonc-parser": "3.3.1",
+      "schemastery": "3.18.0"
+    }
+  }
+}

@@ -1,7 +1,12 @@
 {
   "name": "auto-masc",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
+  "packageManager": "yarn@4.14.1",
+  "workspaces": [
+    "packages/runtime",
+    "packages/plugins/*"
+  ],
   "type": "module",
   "main": "desktop/main.cjs",
   "description": "Make All Script Cordis",
@@ -14,12 +19,17 @@
     "dev:web": "vite --host 127.0.0.1",
     "dev:server": "node --expose-internals --disable-warning=ExperimentalWarning server/main.ts --hmr",
     "build": "vite build",
+    "build:packages": "node scripts/build-packages.mjs",
+    "pack:plugins": "node scripts/pack-plugins.mjs",
+    "plugin:new": "node scripts/create-plugin.mjs",
+    "plugin:version": "node scripts/plugin-version.mjs",
+    "workspace:new": "node scripts/create-workspace.mjs",
     "typecheck": "tsc -p tsconfig.server.json",
     "test": "node --test",
     "test:browser": "playwright test",
-    "desktop": "electron desktop/main.cjs",
-    "package:dir": "npm run build && electron-builder --dir",
-    "package:desktop": "npm run build && electron-builder"
+    "desktop": "install-electron && electron desktop/main.cjs",
+    "package:dir": "node scripts/build-packages.mjs && electron-builder --dir --publish never",
+    "package:desktop": "node scripts/build-packages.mjs && electron-builder --publish never"
   },
   "dependencies": {
     "@cordisjs/hmr": "2.0.0-rc.0",

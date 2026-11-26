@@ -1,0 +1,85 @@
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { builtinPackageName } from './builtin-sources.ts'
+import { fetchPluginTarball, stagePluginArchive } from './market.ts'
+import type { Row, Store } from './storage.ts'
+
+export const releaseCollection = 'builtin-releases'
+
+export type ReleaseSelection = Row & { version: string; key: string }
+export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[] }
+
+function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
+
+export function describeRelease(root: string, id: string): PackageRelease {
+  const metadata = json(join(root, 'package.json'))
+  if (metadata.name !== builtinPackageName(id) || metadata.autoMasc?.id !== id || metadata.autoMasc?.abi !== 1 ||
+      typeof metadata.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/u.test(metadata.version)) {
+    throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
+  }
+  const entry = join(root, 'dist', 'index.js')
+  if (!lstatSync(entry).isFile()) throw new Error('插件包缺少可执行入口')
+  const views: string[] = metadata.autoMasc.views ?? []
+  if (!Array.isArray(views) || views.some(view => typeof view !== 'string' || !/^[\w-]+$/u.test(view))) throw new Error('插件包页面声明无效')
+  if (views.length && !lstatSync(join(root, 'dist', 'client', 'index.js')).isFile()) throw new Error('插件包缺少页面入口')
+  if (id === 'webui' && !lstatSync(join(root, 'dist', 'web', 'index.html')).isFile()) throw new Error('WebUI 包缺少浏览器资源')
+  return { id, name: metadata.name, version: metadata.version, root, entry, views }
+}
+
+function dependencyRoot() {
+  let folder = fileURLToPath(new URL('./', import.meta.url))
+  while (true) {
+    const candidate = join(folder, 'node_modules')
+    if (existsSync(join(candidate, 'cordis', 'package.json'))) return realpathSync(candidate)
+    const parent = dirname(folder)
+    if (parent === folder) throw new Error('找不到 AUTO-MASC 运行时依赖')
+    folder = parent
+  }
+}
+
+function ensureDependencies(root: string, packageRoot: string) {
+  const dependencies = dependencyRoot()
+  const metadata = json(join(packageRoot, 'package.json'))
+  for (const [name, version] of Object.entries(metadata.autoMasc?.hostDependencies ?? {})) {
+    if (!/^(?:@[a-z\d-]+\/)?[a-z\d][a-z\d.-]*$/u.test(name)) throw new Error('插件依赖名称无效')
+    const path = join(dependencies, name, 'package.json')
+    if (!existsSync(path) && metadata.autoMasc?.optionalHostDependencies?.includes(name)) continue
+    if (!existsSync(path) || json(path).version !== version) throw new Error(`插件需要不同的运行时依赖 ${name}@${String(version)}`)
+  }
+  const link = join(root, 'node_modules')
+  try {
+    if (!lstatSync(link).isSymbolicLink()) throw new Error('插件版本目录中的 node_modules 必须由运行时管理')
+    try { if (realpathSync(link) === dependencies) return } catch { /* stale link */ }
+    rmSync(link, { force: true })
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+  }
+  symlinkSync(dependencies, link, process.platform === 'win32' ? 'junction' : 'dir')
+}
+
+export function selectedRelease(dataDir: string, selection: ReleaseSelection): PackageRelease {
+  if (!/^[a-f0-9]{64}$/u.test(selection.key)) throw new Error('插件版本记录无效')
+  const root = join(dataDir, 'plugin-versions')
+  if (!lstatSync(root).isDirectory()) throw new Error('插件版本目录无效')
+  const packageRoot = join(root, selection.key)
+  if (!lstatSync(packageRoot).isDirectory()) throw new Error('插件版本尚未下载')
+  const selected = describeRelease(packageRoot, selection.id)
+  if (selected.version !== selection.version) throw new Error('插件版本与选择记录不匹配')
+  ensureDependencies(root, packageRoot)
+  return selected
+}
+
+export async function stageBuiltinRelease(store: Store, dataDir: string, id: string, version: string, archive?: Buffer) {
+  const name = builtinPackageName(id)
+  const body = archive ?? await fetchPluginTarball(name, version)
+  const root = join(dataDir, 'plugin-versions')
+  mkdirSync(root, { recursive: true })
+  await stagePluginArchive(root, name, version, body, async (folder, entry, key) => {
+    const release = describeRelease(folder, id)
+    if (entry !== 'dist/index.js' || version !== release.version) throw new Error('插件版本与归档不匹配')
+    ensureDependencies(root, folder)
+    store.put<ReleaseSelection>(releaseCollection, { id, version, key })
+  })
+  return { name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
+}

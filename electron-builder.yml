@@ -1,18 +1,24 @@
 appId: org.cordismas.desktop
-productName: Cordis MAS
+productName: AUTO-MASC
 asar: false
 directories:
   output: release
 files:
   - desktop/**/*
   - '!desktop/smoke.mjs'
-  - server/**/*.ts
-  - '!server/**/*.test.ts'
-  - dist/web/**/*
+  - '!desktop/**/*.test.*'
+  - dist/release/**/*
   - package.json
 npmRebuild: false
 win:
-  target: nsis
+  icon: desktop/app-icon.png
+  target:
+    - nsis
+    - portable
+nsis:
+  artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+portable:
+  artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
 mac:
   target: dmg
 linux:

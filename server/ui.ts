@@ -26,9 +26,11 @@ export const viewAssetPrefix = '/api/ui/v1/views/'
 const assets = new Map(Object.entries({
   '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
+  '.gif': 'image/gif', '.cur': 'image/x-icon',
   '.woff': 'font/woff', '.woff2': 'font/woff2',
 }))
 const assetSegment = /^[\w-][\w.-]*$/
+const viewId = /^(?:builtin:)?[\w-][\w.-]*$/u
 type ClientView = { root: string; entry: string; revision: string }
 
 export { DownloadFile } from './download.ts'
@@ -50,7 +52,7 @@ export class UiRegistry {
 
   /** Register the browser bundle for a page's view id for this Cordis scope. */
   client(ctx: Context, id: string, options: { root: string; entry: string }) {
-    if (!assetSegment.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
+    if (!viewId.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
       || !['.js', '.mjs'].includes(extname(options.entry))) throw new Error('页面客户端注册无效')
     ctx.effect(() => {
       if (this.clients.has(id)) throw new Error(`重复注册页面客户端: ${id}`)

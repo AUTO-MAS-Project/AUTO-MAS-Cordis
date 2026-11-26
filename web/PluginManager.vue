@@ -329,6 +329,8 @@ onUnmounted(() => {
               <div class="plugin-detail-meta">
                 <span class="plugin-state" :data-tone="statusTone(detail)"><i aria-hidden="true" />{{ statusLabel(detail) }}</span>
                 <span v-if="detail.required" class="plugin-required">必需插件</span>
+                <span v-if="detail.version">v{{ detail.version }}</span>
+                <span v-if="detail.pendingVersion">重启后 v{{ detail.pendingVersion }}</span>
               </div>
             </div>
           </div>

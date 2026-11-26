@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, open, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import app from '../package.json' with { type: 'json' }
 import type { Feature } from './features.ts'
 import { Store } from './storage.ts'
 import { DownloadFile, UiRegistry } from './ui.ts'
@@ -102,7 +101,7 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
   } finally { await rm(staging, { recursive: true, force: true }) }
 }
 
-export function createUpdatesFeature(dataDir: string): Feature {
+export function createUpdatesFeature(dataDir: string, installed: string): Feature {
   return { id: 'updates', name: '应用更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
     inject: ['mas.ui', 'mas.store'],
     apply(ctx) {
@@ -114,7 +113,7 @@ export function createUpdatesFeature(dataDir: string): Feature {
       const check = async () => {
         const address = readSettings()?.url
         if (typeof address !== 'string' || !address) throw new Error('请先配置 AUTO-MASC 发布清单')
-        return fetchRelease(address, app.version, process.platform, process.arch, fetch, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]))
+        return fetchRelease(address, installed, process.platform, process.arch, fetch, AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]))
       }
       ctx.effect(() => async () => { lifetime.abort(); await pending?.catch(() => {}) })
       ui.panel(ctx, 'updates', [
@@ -128,7 +127,7 @@ export function createUpdatesFeature(dataDir: string): Feature {
       ], {
         'updates.source': () => ({ url: readSettings()?.url ?? '' }),
         'updates.hasStaged': () => !!store.get('updates', 'staged')?.path,
-        'updates.status': () => [{ label: '当前版本', value: app.version }, { label: '运行平台', value: `${process.platform} ${process.arch}` },
+        'updates.status': () => [{ label: '当前版本', value: installed }, { label: '运行平台', value: `${process.platform} ${process.arch}` },
           { label: '已校验版本', value: store.get('updates', 'staged')?.version ?? '暂无' }],
       }, {
         'updates.source': input => {
@@ -139,7 +138,7 @@ export function createUpdatesFeature(dataDir: string): Feature {
         },
         'updates.check': async () => {
           const version = await check()
-          return { 当前版本: app.version, 发布版本: version.version, 有新版: version.available, 平台安装包: version.asset?.name ?? '暂无' }
+          return { 当前版本: installed, 发布版本: version.version, 有新版: version.available, 平台安装包: version.asset?.name ?? '暂无' }
         },
         'updates.stage': () => {
           if (pending) throw new Error('更新下载正在进行')

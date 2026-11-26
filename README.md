@@ -7,8 +7,8 @@ AUTO-MASC（Make All Script Cordis，简称 MASC）是独立于旧安装目录�
 需要 Node.js 24。以下命令在 `cordis-mas` 目录运行。
 
 ```sh
-npm ci
-npm run build
+corepack yarn install --immutable
+corepack yarn build
 npm start
 ```
 
@@ -22,7 +22,34 @@ npm start
 
 保存 `server/` 下发行版插件或开发数据目录 `plugins/` 下的本地、市场插件及其模块依赖，Cordis 会重新应用受影响的组件并保留已保存的配置。监听支持 JavaScript、Node.js 可直接运行的 TypeScript 和 JSON。任务或插件配置变更进行中时，重载会延后。开发本地插件时，可在 `plugins/` 下直接维护源码并登记入口。宿主启动代码及原生扩展的变更需要重启。市场包更换登记入口时需要重新安装该包。 [Cordis HMR 机制](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
 
-Electron 使用 `npm run desktop`。关闭窗口可隐藏到托盘，通过托盘退出可停止由桌面端启动的后端。运行 `npm run package:dir` 可生成当前主机上的解包目录，`npm run package:desktop` 可生成当前系统的安装产物。
+桌面窗口使用 Electron 自带的 Chromium。自管后端通过私有 IPC 与「桌面集成」插件通信。插件提供托盘和关闭窗口设置，并可在已打包的 Windows、macOS 环境中配置登录时启动。登录启动默认关闭。浏览器服务可单独运行。
+
+## 构建发行版和 npm 包
+
+```sh
+corepack yarn package:dir
+corepack yarn package:desktop
+corepack yarn pack:plugins
+```
+
+`package:dir` 生成可直接运行的目录，`package:desktop` 生成宿主平台产物。Windows 构建同时提供 NSIS 安装包和便携版。两个命令都先将源码编译为 Node.js 可执行的 JavaScript，并将独立插件、浏览器资源、工作区客户端和主题打进发行版。单独构建这些工作区可运行 `corepack yarn build:packages`。
+
+`pack:plugins` 将 `@auto-masc/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。插件版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-masc/scheduler pack`，或在具有对应 npm scope 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-masc/runtime`。
+
+纯 Web 部署可将索引中的全部 tarball 安装到同一 npm 项目，再运行该项目的 `auto-masc` 命令。发布到 npm 后，可直接运行 `npm exec --package=@auto-masc/runtime@0.4.0 -- auto-masc`。
+
+在「插件配置 → market」按完整包名和版本安装，也可从本地 `.tgz` 选择兼容的内置插件版本。插件配置显示当前版本及待重启版本。重启后端即可应用，恢复随包版本也在此处操作。插件启停和既有配置继续按插件 ID 保存。若某个版本阻止后端启动，可在启动时设置 `MAS_IGNORE_PLUGIN_RELEASES=1`，再恢复随包版本。升级原生宿主、兼容协议或运行时依赖仍需更新发行版。
+
+## 插件开发工作区
+
+```sh
+corepack yarn workspace:new ../masc-plugins
+cd ../masc-plugins
+corepack yarn dev
+corepack yarn plugin:new hello
+```
+
+生成的工作区自带 Git、Yarn 配置和隔离的数据目录。`plugin:new` 创建 Cordis 入口、浏览器页面和 npm 清单。可加 `--register <开发 WebUI 地址>` 将包登记到当前开发实例，再从插件配置启用。编辑后端或客户端文件即可热重载。宿主仓库移动后用 `MASC_HOST_DIR` 指向新位置。
 
 | 环境变量 | 作用 |
 | --- | --- |

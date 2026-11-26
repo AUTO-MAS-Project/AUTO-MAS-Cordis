@@ -2,7 +2,6 @@ import type { Context } from 'cordis'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
-import app from '../package.json' with { type: 'json' }
 import { UiRegistry, type Input } from './ui.ts'
 
 const tools = [
@@ -15,11 +14,11 @@ const tools = [
   { name: 'stop_run', description: '停止指定 ID 的运行', operation: 'runs.stop', mutation: true, id: true },
 ]
 
-export function mcp(ctx: Context) {
+export function mcp(ctx: Context, version: string) {
   const ui = ctx.get('mas.ui') as UiRegistry
   const handlerFor = (tool: typeof tools[number]) => (tool.mutation ? ui.actions : ui.queries).get(tool.operation)
   ui.route(ctx, '/mcp', async (request, response, input) => {
-    const server = new Server({ name: 'cordis-mas', version: app.version }, { capabilities: { tools: {} } })
+    const server = new Server({ name: 'cordis-mas', version }, { capabilities: { tools: {} } })
     server.setRequestHandler(ListToolsRequestSchema, () => ({
       tools: tools.filter(tool => handlerFor(tool)).map(tool => ({
         name: tool.name, description: tool.description,

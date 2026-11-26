@@ -5,9 +5,10 @@ const { randomBytes } = require('node:crypto')
 const { writeFile } = require('node:fs/promises')
 const { join, posix, win32 } = require('node:path')
 const { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, session, Tray } = require('electron')
+const { createDesktopCapabilities } = require('./capabilities.cjs')
 
 const projectRoot = join(__dirname, '..')
-const iconPath = join(__dirname, 'icon.png')
+const iconPath = join(__dirname, 'app-icon.png')
 let token = process.env.MAS_TOKEN
 let backend
 let origin
@@ -15,26 +16,53 @@ let window
 let tray
 let quitting = false
 let stoppingBackend = false
+const appName = 'AUTO-MASC'
+const loginOptions = process.platform === 'win32' ? { path: process.execPath, args: [] } : {}
+const capabilities = createDesktopCapabilities({
+  platform: process.platform, packaged: app.isPackaged,
+  setTray,
+  reveal: () => { if (window && !window.isDestroyed() && !window.isVisible()) showWindow() },
+  closing: () => quitting,
+  readLogin() {
+    const settings = app.getLoginItemSettings(loginOptions)
+    const requiresApproval = settings.status === 'requires-approval'
+    return {
+      registered: settings.openAtLogin || requiresApproval,
+      enabled: settings.openAtLogin && (process.platform !== 'win32' || settings.executableWillLaunchAtLogin),
+      requiresApproval,
+    }
+  },
+  writeLogin: openAtLogin => app.setLoginItemSettings({ ...loginOptions, openAtLogin }),
+})
 
 function startBackend() {
   return new Promise((resolve, reject) => {
     const cwd = app.isPackaged ? process.resourcesPath : projectRoot
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_HOST: '127.0.0.1', MAS_PORT: '0', MAS_TOKEN: token, MAS_HEADLESS: '0' }
-    backend = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', join(projectRoot, 'server', 'main.ts')], {
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_HOST: '127.0.0.1', MAS_PORT: '0', MAS_TOKEN: token,
+      MAS_HEADLESS: '0', MAS_MANAGED_DESKTOP: '1' }
+    if (app.isPackaged) delete env.MAS_WEB_DIR
+    const entry = app.isPackaged ? join(projectRoot, 'dist', 'release', 'server', 'main.js') : join(projectRoot, 'server', 'main.ts')
+    const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', entry], {
       cwd, env, windowsHide: true, stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
     })
+    backend = child
     const timeout = setTimeout(() => reject(new Error('The web server took too long to start.')), 20000)
-    backend.on('message', message => {
+    child.on('message', message => {
+      const reply = capabilities.receive(message)
+      if (reply && child.connected) {
+        child.send(reply, () => {})
+        return
+      }
       if (message?.type !== 'mas-listening' || !Number.isInteger(message.port) || message.port < 1 || message.port > 65535) return
       clearTimeout(timeout)
       resolve(`http://127.0.0.1:${message.port}`)
     })
-    backend.once('error', error => { clearTimeout(timeout); reject(error) })
-    backend.once('exit', code => {
+    child.once('error', error => { clearTimeout(timeout); reject(error) })
+    child.once('exit', code => {
       clearTimeout(timeout)
       const error = new Error(`The web server exited${code === null ? '.' : ` with code ${code}.`}`)
       if (origin && !quitting) {
-        dialog.showErrorBox('Cordis MAS', error.message)
+        dialog.showErrorBox(appName, error.message)
         app.quit()
       }
       reject(error)
@@ -59,7 +87,7 @@ async function desktopOrigin() {
       throw new Error('Unexpected backend status')
     }
   } catch {
-    throw new Error('The Cordis MAS WebUI is unavailable at MAS_DESKTOP_URL.')
+    throw new Error('The AUTO-MASC WebUI is unavailable at MAS_DESKTOP_URL.')
   }
   return address.origin
 }
@@ -96,7 +124,7 @@ function showWindow() {
   })
 
   const mainWindow = new BrowserWindow({
-    title: 'Cordis MAS', icon: iconPath, width: 1280, height: 820, minWidth: 680, minHeight: 480,
+    title: appName, icon: iconPath, width: 1280, height: 820, minWidth: 680, minHeight: 480,
     show: false, autoHideMenuBar: !!tray,
     webPreferences: {
       session: desktopSession, preload: join(__dirname, 'preload.cjs'),
@@ -112,7 +140,7 @@ function showWindow() {
     })
   }
   mainWindow.on('close', event => {
-    if (quitting || !tray || tray.isDestroyed()) return
+    if (quitting || !capabilities.shouldHideOnClose() || !tray || tray.isDestroyed()) return
     event.preventDefault()
     mainWindow.hide()
   })
@@ -121,7 +149,7 @@ function showWindow() {
     if (!quitting && !mainWindow.isDestroyed()) mainWindow.show()
   }).catch(() => {
     if (quitting || mainWindow.isDestroyed()) return
-    dialog.showErrorBox('Cordis MAS', 'The desktop window could not load the web interface.')
+    dialog.showErrorBox(appName, 'The desktop window could not load the web interface.')
     app.quit()
   })
 }
@@ -129,12 +157,30 @@ function showWindow() {
 function installTray() {
   const image = nativeImage.createFromPath(iconPath).resize({ width: 16, height: 16 })
   tray = new Tray(image)
-  tray.setToolTip('Cordis MAS')
+  tray.setToolTip(appName)
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Cordis MAS', click: showWindow },
-    { label: 'Quit', click: () => app.quit() },
+    { label: '打开 AUTO-MASC', click: showWindow },
+    { label: '退出', click: () => app.quit() },
   ]))
   tray.on('double-click', showWindow)
+}
+
+function setTray(enabled) {
+  if (enabled) {
+    try {
+      if (!tray || tray.isDestroyed()) installTray()
+    } catch {
+      tray?.destroy()
+      tray = undefined
+    }
+  } else {
+    tray?.destroy()
+    tray = undefined
+  }
+  const available = !!tray && !tray.isDestroyed()
+  if (!available) Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: appName, submenu: [{ role: 'quit' }] }]))
+  if (window && !window.isDestroyed()) window.setAutoHideMenuBar(available)
+  return available
 }
 
 function nativeAction(name, handler) {
@@ -181,7 +227,7 @@ function registerNativeActions() {
   })
 }
 
-app.setName('Cordis MAS')
+app.setName(appName)
 if (process.platform === 'win32') app.setAppUserModelId('CordisMAS.Desktop')
 
 if (!app.requestSingleInstanceLock()) {
@@ -189,8 +235,7 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', showWindow)
   app.on('activate', showWindow)
-  // Relaunching the desktop or selecting the tray icon can recreate a closed window.
-  app.on('window-all-closed', () => {})
+  app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
   app.on('before-quit', event => {
     quitting = true
     if (!backend || backend.exitCode !== null || backend.signalCode !== null || !backend.pid) return
@@ -206,17 +251,11 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(async () => {
     registerNativeActions()
     origin = await desktopOrigin()
-    try {
-      installTray()
-    } catch {
-      tray?.destroy()
-      tray = undefined
-      Menu.setApplicationMenu(Menu.buildFromTemplate([{ label: 'Cordis MAS', submenu: [{ role: 'quit' }] }]))
-    }
+    if (!backend) capabilities.enableAttachedTray()
     showWindow()
   }).catch(error => {
     if (quitting) return
-    dialog.showErrorBox('Cordis MAS', error.message)
+    dialog.showErrorBox(appName, error.message)
     app.quit()
   })
 }

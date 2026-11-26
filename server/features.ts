@@ -1,15 +1,18 @@
 import type { Component as CordisComponent, Context } from 'cordis'
 import type { WebAuth } from './auth.ts'
 import type { Runner } from './execution.ts'
+import type { DesktopHost } from './desktop-host.ts'
 import type { Store } from './storage.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 
 export type Feature = { id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean }
 
 export type FeatureRuntime = {
+  version: string
   dataDir: string
   database: Store
   auth: WebAuth
+  desktopHost?: DesktopHost
   publish: () => void
   publishLogs: () => void
   consumeSchedulerStartup: () => boolean

@@ -68,7 +68,7 @@ export function createBlocklyWorkspace(host: HTMLElement, onChange: () => void) 
   const workspace = Blockly.inject(host, {
     toolbox,
     theme: theme(),
-    media: '/blockly-media/',
+    media: import.meta.url.includes('/api/ui/v1/views/') ? new URL(/* @vite-ignore */ 'media/', import.meta.url).href : '/blockly-media/',
     sounds: false,
     trashcan: false,
     maxBlocks: 300,

@@ -37,6 +37,8 @@ export interface PageLink {
 }
 
 export interface PluginSummary {
+  version?: string
+  pendingVersion?: string
   id: string
   name: string
   packageName: string
