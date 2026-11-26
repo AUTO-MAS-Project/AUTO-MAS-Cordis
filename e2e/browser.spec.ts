@@ -186,6 +186,84 @@ test('configure a script and run only the selected account from a regular browse
   await expect(timeline.getByRole('row', { name: /结束任务 完成/ })).toBeVisible()
 })
 
+test('manage accounts inline from the compact script accordion', async ({ page }) => {
+  const call = async <T>(kind: 'actions' | 'query', id: string, input: Record<string, unknown>) => {
+    const response = await page.request.post(`${address}/api/ui/v1/${kind}`, { data: { id, input } })
+    const body = await response.json()
+    expect(response.ok(), JSON.stringify(body)).toBeTruthy()
+    return body.data as T
+  }
+  const firstName = '巡检托管甲组'
+  const secondName = '巡检托管乙组'
+  const first = await call<{ id: string }>('actions', 'scripts.create', { name: firstName, command: process.execPath })
+  const second = await call<{ id: string }>('actions', 'scripts.create', { name: secondName, command: process.execPath })
+  const remark = '晨间巡检特有备注'
+  const otherRemark = '晚间巡检独立备注'
+  const login = 'test-private-login-92871'
+  const account = await call<{ id: string }>('actions', 'accounts.create', { scriptId: first.id, name: remark, loginAccount: login })
+  await call('actions', 'accounts.create', { scriptId: second.id, name: otherRemark })
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto(`${address}/scripts`)
+  const list = page.getByRole('region', { name: '托管列表' })
+  const firstGroup = list.getByRole('article').filter({ has: page.getByRole('heading', { name: firstName, exact: true }) })
+  const secondGroup = list.getByRole('article').filter({ has: page.getByRole('heading', { name: secondName, exact: true }) })
+  const search = list.getByRole('textbox', { name: '筛选托管' })
+  const expandAll = list.getByRole('button', { name: '一键展开', exact: true })
+  const collapseAll = list.getByRole('button', { name: '一键收起', exact: true })
+  const firstAccount = firstGroup.getByRole('listitem').filter({ hasText: remark })
+  const secondAccount = secondGroup.getByRole('listitem').filter({ hasText: otherRemark })
+  await expect(page.getByRole('link', { name: '新建托管', exact: true })).toBeVisible()
+  await expect(search).toBeVisible()
+  await expandAll.click()
+  await expect(firstAccount).toBeVisible()
+  await expect(secondAccount).toBeVisible()
+  await expect(list).not.toContainText(login)
+
+  await collapseAll.click()
+  await expect(firstAccount).not.toBeVisible()
+  await expect(secondAccount).not.toBeVisible()
+  const firstBox = (await firstGroup.boundingBox())!
+  const secondBox = (await secondGroup.boundingBox())!
+  expect(firstBox.x).toBe(secondBox.x)
+  expect(firstBox.width).toBe(secondBox.width)
+  const [top, bottom] = [firstBox, secondBox].sort((left, right) => left.y - right.y)
+  expect(top.y + top.height).toBeLessThanOrEqual(bottom.y)
+
+  await firstGroup.getByRole('button', { name: `展开 ${firstName} 的账号` }).click()
+  await expect(firstAccount).toBeVisible()
+  await expect(secondAccount).not.toBeVisible()
+  await firstGroup.getByRole('button', { name: `收起 ${firstName} 的账号` }).click()
+  await search.fill(login)
+  await expect(list.getByText('没有符合条件的托管。')).toBeVisible()
+  await search.fill(remark)
+  await expect(firstAccount).toBeVisible()
+  await expect(secondGroup).toHaveCount(0)
+  await expect(firstGroup.getByText('默认账号', { exact: true })).not.toBeVisible()
+  await expect(firstGroup.getByRole('link', { name: '添加账号', exact: true })).toHaveAttribute('href', `/scripts/${first.id}/accounts/new`)
+  await expect(firstGroup.getByRole('link', { name: '打开', exact: true })).toHaveAttribute('href', `/scripts/${first.id}`)
+
+  const participation = firstAccount.getByRole('switch', { name: `参与调度 ${remark}`, exact: true })
+  await expect(participation).toHaveAttribute('aria-checked', 'true')
+  await firstAccount.locator('.el-switch').click()
+  await expect(participation).toHaveAttribute('aria-checked', 'false')
+  await expect.poll(async () => {
+    const savedAccounts = await call<{ id: string; enabled: boolean }[]>('query', 'accounts.list', { scriptId: first.id })
+    return savedAccounts.find(item => item.id === account.id)?.enabled
+  }).toBe(false)
+
+  await page.setViewportSize({ width: 390, height: 850 })
+  await search.clear()
+  await expandAll.click()
+  await expect(firstAccount).toBeVisible()
+  await expect(secondAccount).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const editor = `/scripts/${first.id}/accounts/${account.id}/edit`
+  await firstAccount.getByRole('link', { name: '编辑', exact: true }).click()
+  await expect(page).toHaveURL(`${address}${editor}`)
+  await expect(page.getByRole('region', { name: '账号配置' }).getByLabel('账号备注', { exact: true })).toHaveValue(remark)
+})
+
 test('a plan index previews task order and opens a schema-driven editor', async ({ page }) => {
   await page.goto(`${address}/plans`)
   await page.getByRole('link', { name: '新建计划' }).click()

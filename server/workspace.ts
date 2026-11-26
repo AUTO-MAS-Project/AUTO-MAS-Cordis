@@ -1,6 +1,6 @@
 import type { Context } from 'cordis'
 import { AdapterCatalog, optionalText } from './adapters.ts'
-import { Runner, type Script } from './execution.ts'
+import { Runner, type Account, type Script } from './execution.ts'
 import type { ScriptManager } from './script-manager.ts'
 import { Store } from './storage.ts'
 import { UiRegistry, type Component, type Field, type Input, type Page } from './ui.ts'
@@ -78,12 +78,12 @@ export function workspace(ctx: Context) {
     return scripts.listAccounts(optionalText(input.scriptId))
       .map(({ id, name, enabled, scriptId, planId }) => ({ id, name, enabled, scriptId, plan: planId && data.get('plans', planId)?.name }))
   }
-  const summary = (script: Script) => {
+  const summary = (script: Script, accounts = scripts.listAccounts(script.id).length) => {
     const spec = adapters.get(script.adapter)
     const canEdit = !!spec
     return { id: script.id, name: script.name, adapter: spec?.title ?? script.adapter, canEdit, canReconfigure: !spec && script.adapter === 'legacy',
       runnable: canEdit && script.enabled !== false && !spec?.supports?.(), enabled: script.enabled !== false,
-      accounts: scripts.listAccounts(script.id).length }
+      accounts }
   }
   const accountsColumns = [{ key: 'name', label: '账号备注' }, { key: 'plan', label: '任务计划' }, { key: 'enabled', label: '参与调度' }]
 
@@ -95,7 +95,22 @@ export function workspace(ctx: Context) {
         { label: '配置执行插件', href: '/scripts/{id}/reconfigure', visibleWhen: { key: 'canReconfigure', equals: true } },
         { label: '运行', href: '/queues/new-run/script/{id}', visibleWhen: { key: 'runnable', equals: true } }] },
     ] }, {
-    'scripts.list': () => scripts.list().map(summary), 'accounts.list': listAccounts,
+    'scripts.list': () => scripts.list().map(script => summary(script)), 'accounts.list': listAccounts,
+    'scripts.workbench': () => {
+      const accountsByScript = new Map<string, Account[]>()
+      for (const account of scripts.listAccounts()) {
+        const group = accountsByScript.get(account.scriptId) ?? []
+        group.push(account)
+        accountsByScript.set(account.scriptId, group)
+      }
+      const plans = new Map(data.list('plans').map(plan => [plan.id, typeof plan.name === 'string' ? plan.name : undefined]))
+      return scripts.list().map(script => {
+        const accountRows = (accountsByScript.get(script.id) ?? []).map(({ id, name, enabled, planId }) => ({
+          id, name, enabled: enabled !== false, plan: planId ? plans.get(planId) : undefined,
+        }))
+        return { ...summary(script, accountRows.length), accountRows }
+      })
+    },
     'scripts.migrationPaths': input => migrationPaths(scripts.get(required(input, 'id', '托管'))),
     'scripts.options': () => scripts.list().map(script => ({ label: script.name, value: script.id })),
     'accounts.plans': () => data.list('plans').map(plan => ({ label: plan.name, value: plan.id })),
@@ -124,8 +139,9 @@ export function workspace(ctx: Context) {
       return runner.start(snapshot).run
     },
     'accounts.toggle': input => {
-      const account = scripts.toggleAccount(required(input, 'id', '账号'))
-      return { id: account.id }
+      if (input.enabled !== undefined && typeof input.enabled !== 'boolean') throw new Error('参与调度必须为布尔值')
+      const account = scripts.toggleAccount(required(input, 'id', '账号'), input.enabled)
+      return { id: account.id, enabled: account.enabled !== false }
     },
   })
 

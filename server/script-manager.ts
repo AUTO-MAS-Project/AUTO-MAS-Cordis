@@ -230,10 +230,10 @@ export class ScriptManager {
     return this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig })
   }
 
-  toggleAccount(id: string) {
+  toggleAccount(id: string, enabled?: boolean) {
     const account = this.getAccount(id)
     if (!account) throw new Error('账号不存在')
-    return this.store.put('accounts', { ...account, enabled: account.enabled === false })
+    return this.store.put('accounts', { ...account, enabled: enabled ?? (account.enabled === false) })
   }
 
   forAccount(script: Script, accountId: string): Script {

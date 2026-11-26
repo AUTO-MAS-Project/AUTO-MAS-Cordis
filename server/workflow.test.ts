@@ -67,6 +67,66 @@ test('declared pages separate adapter setup, account management and one-off runs
   }
 })
 
+test('the script workbench groups public account summaries and supports idempotent participation changes', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'mas-script-workbench-'))
+  let app: Awaited<ReturnType<typeof createApp>> | undefined
+  t.after(async () => {
+    try { await app?.close() } finally { await rm(dataDir, { force: true, recursive: true }) }
+  })
+  const store = new Store(dataDir)
+  try {
+    store.put('scripts', { id: 'arknights', name: '明日方舟日常', adapter: 'maa', enabled: true,
+      args: ['private-script-argument'], adapterConfig: { account: 'private-adapter-config' } })
+    store.put('scripts', { id: 'migrated', name: '旧托管', adapter: 'legacy', enabled: false })
+    store.put('scripts', { id: 'empty', name: '无账号托管', adapter: 'general', enabled: true })
+    store.put('plans', { id: 'weekdays', name: '工作日计划', tasks: [] })
+    store.put('accounts', { id: 'daily-account', scriptId: 'arknights', name: '官服备注', enabled: true, planId: 'weekdays',
+      loginAccount: 'private-login-account', args: ['private-account-argument'], accountConfig: { task: 'private-account-config' } })
+    store.put('accounts', { id: 'secondary-account', scriptId: 'arknights', name: '备用备注', enabled: false })
+    store.put('accounts', { id: 'migrated-account', scriptId: 'migrated', name: '旧账号备注', planId: 'missing-plan' })
+  } finally { store.close() }
+
+  app = await createApp({ dataDir })
+  app.server.listen(0, '127.0.0.1')
+  await once(app.server, 'listening')
+  const bound = app.server.address()
+  assert(bound && typeof bound === 'object')
+  const api = `http://127.0.0.1:${bound.port}/api/ui/v1`
+  const request = async (kind: 'query' | 'actions', id: string, input: object = {}) => {
+    const response = await fetch(`${api}/${kind}`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, input }),
+    })
+    const result = await response.json()
+    assert.equal(response.status, 200, JSON.stringify(result))
+    return result.data
+  }
+
+  type AccountRow = { id: string; name: string; enabled: boolean; plan?: string }
+  type WorkbenchRow = { id: string; accountRows: AccountRow[] }
+  const workbench = (): Promise<WorkbenchRow[]> => request('query', 'scripts.workbench')
+  const rows = await workbench()
+  assert.deepEqual(rows.map(({ accountRows, ...summary }) => summary), await request('query', 'scripts.list'))
+  assert.deepEqual(Object.fromEntries(rows.map(({ id, accountRows }) => [id, accountRows])), {
+    arknights: [
+      { id: 'daily-account', name: '官服备注', enabled: true, plan: '工作日计划' },
+      { id: 'secondary-account', name: '备用备注', enabled: false },
+    ],
+    migrated: [{ id: 'migrated-account', name: '旧账号备注', enabled: true }],
+    empty: [],
+  })
+  assert.doesNotMatch(JSON.stringify(rows), /private-/u)
+
+  const id = 'daily-account'
+  const disable = () => request('actions', 'accounts.toggle', { id, enabled: false })
+  assert.deepEqual(await Promise.all([disable(), disable()]), [{ id, enabled: false }, { id, enabled: false }])
+  const accounts = async () => (await workbench()).find(row => row.id === 'arknights')?.accountRows
+  assert.deepEqual((await accounts())?.[0], { id, name: '官服备注', enabled: false, plan: '工作日计划' })
+  assert.equal((await request('actions', 'accounts.toggle', { id })).id, id)
+  assert.equal((await accounts())?.[0].enabled, true)
+  assert.deepEqual(await request('actions', 'accounts.toggle', { id, enabled: true }), { id, enabled: true })
+  assert.equal((await accounts())?.[0].enabled, true)
+})
+
 test('queue scope explains blocked entries and links to the configuration that can unblock them', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'mas-queue-scope-'))
   let app: Awaited<ReturnType<typeof createApp>> | undefined

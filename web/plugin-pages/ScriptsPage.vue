@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { Collection, Search, User, VideoPlay } from '@element-plus/icons-vue'
-import type { Page } from '../api'
+import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
+import { ArrowRight, Search, VideoPlay } from '@element-plus/icons-vue'
+import { act, errorMessage, type Page } from '../api'
 import { usePageList } from './usePageList'
 import './management.css'
 
+type AccountEntry = { id: string; name: string; enabled: boolean; plan?: string }
 type ScriptEntry = {
   id: string
   name: string
@@ -14,73 +15,239 @@ type ScriptEntry = {
   canEdit: boolean
   canReconfigure: boolean
   runnable: boolean
+  accountRows: AccountEntry[]
 }
+type ScriptState = { label: string; tone: 'info' | 'success' | 'warning'; runnable?: true }
+type ScriptGroup = { script: ScriptEntry; accounts: AccountEntry[]; enabledCount: number; matchesAccount: boolean; state: ScriptState }
 
 const props = defineProps<{ page: Page; refresh: number }>()
-const { rows, loading, error } = usePageList<ScriptEntry>(() => 'scripts.list', () => props.refresh)
+const emit = defineEmits<{ changed: [] }>()
+const { rows, loading, error, load } = usePageList<ScriptEntry>(() => 'scripts.workbench', () => props.refresh)
 const keyword = ref('')
-const scripts = computed(() => {
-  const term = keyword.value.trim().toLowerCase()
-  return term ? rows.value.filter(script => [script.name, script.adapter].some(value => value.toLowerCase().includes(term))) : rows.value
+const term = computed(() => keyword.value.trim().toLowerCase())
+const expanded = reactive(new Set<string>())
+const searchExpansion = reactive(new Map<string, boolean>())
+const saving = reactive(new Set<string>())
+const accountErrors = reactive(new Map<string, string>())
+let initialized = false
+let disposed = false
+
+watch(rows, ([first]) => {
+  if (initialized || !first) return
+  expanded.add(first.id)
+  initialized = true
+}, { immediate: true })
+watch(term, () => searchExpansion.clear())
+onScopeDispose(() => { disposed = true })
+
+const groups = computed<ScriptGroup[]>(() => {
+  const search = term.value
+  const includes = (value?: string) => value?.toLowerCase().includes(search)
+  return rows.value.flatMap(script => {
+    const accounts = script.accountRows ?? []
+    const enabledCount = accounts.filter(isParticipating).length
+    const group = { script, enabledCount, state: scriptState(script, enabledCount) }
+    if (!search) return [{ ...group, accounts, matchesAccount: false }]
+    const matches = accounts.filter(account => includes(account.name) || includes(account.id))
+    const matchesScript = includes(script.name) || includes(script.adapter)
+    if (!matchesScript && !matches.length) return []
+    return [{ ...group, accounts: matchesScript ? accounts : matches, matchesAccount: matches.length > 0 }]
+  })
 })
+
 const scriptHref = (id: string) => `/scripts/${encodeURIComponent(id)}`
+const accountsId = (id: string) => `script-accounts-${encodeURIComponent(id)}`
+const accountHref = (scriptId: string, accountId: string) => `${scriptHref(scriptId)}/accounts/${encodeURIComponent(accountId)}/edit`
+
+function isParticipating(account: AccountEntry) {
+  return account.enabled !== false
+}
+
+function isExpanded(group: ScriptGroup) {
+  const id = group.script.id
+  return term.value ? searchExpansion.get(id) ?? (group.matchesAccount || expanded.has(id)) : expanded.has(id)
+}
+
+function setExpanded(group: ScriptGroup, open: boolean) {
+  const id = group.script.id
+  if (term.value) searchExpansion.set(id, open)
+  else if (open) expanded.add(id)
+  else expanded.delete(id)
+}
+
+function expandAll(open: boolean) {
+  for (const group of groups.value) setExpanded(group, open)
+}
+
+function scriptState(script: ScriptEntry, enabledCount: number): ScriptState {
+  if (!script.enabled) return { label: '已停用', tone: 'info' }
+  if (script.runnable) {
+    if (script.accountRows?.length && enabledCount === 0) return { label: '未启用账号', tone: 'warning' }
+    return { label: '可运行', tone: 'success', runnable: true }
+  }
+  return { label: script.canReconfigure ? '待配置' : '执行暂不可用', tone: 'warning' }
+}
+
+async function setParticipation(account: AccountEntry, value: unknown) {
+  const { id } = account
+  if (typeof value !== 'boolean' || saving.has(id) || isParticipating(account) === value) return
+  saving.add(id)
+  accountErrors.delete(id)
+  try {
+    const result = await act('accounts.toggle', { id, enabled: value }) as { id: string; enabled: boolean }
+    if (disposed) return
+    rows.value = rows.value.map(script => script.accountRows?.some(entry => entry.id === id)
+      ? { ...script, accountRows: script.accountRows.map(entry => entry.id === id ? { ...entry, enabled: result.enabled } : entry) }
+      : script)
+    emit('changed')
+    void load()
+  } catch (cause) {
+    if (!disposed) accountErrors.set(id, errorMessage(cause))
+  } finally {
+    saving.delete(id)
+  }
+}
 </script>
 
 <template>
   <section class="management-panel scripts-panel" aria-label="托管列表" :aria-busy="loading && !rows.length">
-    <header class="management-heading">
+    <header class="management-heading scripts-heading">
       <div class="management-heading-actions">
         <h2>托管列表</h2>
-        <span class="management-count">{{ scripts.length }} 项</span>
+        <span class="management-count">{{ groups.length }} 项</span>
       </div>
-      <el-input v-if="rows.length" v-model="keyword" :prefix-icon="Search" clearable aria-label="筛选托管" placeholder="搜索托管名称或专项" />
+      <div v-if="rows.length" class="script-list-controls">
+        <el-input v-model="keyword" :prefix-icon="Search" clearable aria-label="筛选托管" placeholder="搜索托管、专项或账号备注" />
+        <div class="script-expand-actions">
+          <el-button :disabled="!groups.some(group => !isExpanded(group))" @click="expandAll(true)">一键展开</el-button>
+          <el-button :disabled="!groups.some(isExpanded)" @click="expandAll(false)">一键收起</el-button>
+        </div>
+      </div>
     </header>
     <el-alert v-if="error" :title="error" type="error" :closable="false" class="management-error" />
-    <div v-if="scripts.length" class="scripts-grid">
-      <article v-for="script in scripts" :key="script.id" class="script-card">
-        <header class="script-card-header">
-          <span class="management-icon" aria-hidden="true"><Collection /></span>
-          <div class="script-card-name">
-            <h3><a :href="scriptHref(script.id)">{{ script.name }}</a></h3>
-            <p>{{ script.adapter }}</p>
+    <div v-if="groups.length" class="script-groups">
+      <article v-for="group in groups" :key="group.script.id" class="script-group">
+        <header class="script-group-heading">
+          <div class="script-group-identity">
+            <button class="script-expand" type="button" :aria-expanded="isExpanded(group)" :aria-controls="accountsId(group.script.id)"
+              :aria-label="`${isExpanded(group) ? '收起' : '展开'} ${group.script.name} 的账号`" @click="setExpanded(group, !isExpanded(group))">
+              <ArrowRight aria-hidden="true" />
+            </button>
+            <div class="script-group-name">
+              <div class="script-title">
+                <h3>{{ group.script.name }}</h3>
+                <span>{{ group.script.adapter }}</span>
+              </div>
+              <div class="script-counts">
+                <span>{{ group.script.accounts }} 个账号</span>
+                <span v-if="group.script.accounts">{{ group.enabledCount }} 个参与调度</span>
+              </div>
+            </div>
+          </div>
+          <el-tag class="management-status" :type="group.state.tone" size="small">{{ group.state.label }}</el-tag>
+          <div class="management-actions script-group-actions">
+            <a :href="scriptHref(group.script.id)" class="management-action">打开</a>
+            <a v-if="group.script.canEdit" :href="`${scriptHref(group.script.id)}/edit`" class="management-action">配置</a>
+            <a v-if="group.script.canReconfigure" :href="`${scriptHref(group.script.id)}/reconfigure`" class="management-action">配置执行插件</a>
+            <a :href="`${scriptHref(group.script.id)}/accounts/new`" class="management-action">添加账号</a>
+            <a v-if="group.state.runnable" :href="`/queues/new-run/script/${encodeURIComponent(group.script.id)}`"
+              class="management-action management-action-primary"><VideoPlay aria-hidden="true" />运行</a>
           </div>
         </header>
-        <div class="script-card-state">
-          <span><User aria-hidden="true" /> {{ script.accounts }} 个账号</span>
-          <el-tag class="management-status" :type="!script.enabled ? 'info' : script.runnable ? 'success' : 'warning'" size="small">
-            {{ !script.enabled ? '已停用' : script.runnable ? '可运行' : script.canReconfigure ? '待配置' : '执行暂不可用' }}
-          </el-tag>
+        <div v-show="isExpanded(group)" :id="accountsId(group.script.id)" class="script-accounts">
+          <ul v-if="isExpanded(group) && group.accounts.length" class="account-list">
+            <li v-for="account in group.accounts" :key="account.id" class="script-account">
+              <strong>{{ account.name }}</strong>
+              <span class="account-plan">{{ account.plan ? `计划 · ${account.plan}` : '' }}</span>
+              <div class="account-participation">
+                <span>{{ isParticipating(account) ? '参与调度' : '不参与调度' }}</span>
+                <el-switch :model-value="isParticipating(account)" :loading="saving.has(account.id)"
+                  :aria-label="`参与调度 ${account.name}`" @change="setParticipation(account, $event)" />
+              </div>
+              <a :href="accountHref(group.script.id, account.id)" class="management-action">编辑</a>
+              <p v-if="accountErrors.has(account.id)" class="account-error" role="alert">{{ accountErrors.get(account.id) }}</p>
+            </li>
+          </ul>
+          <p v-else-if="isExpanded(group)" class="account-empty">暂无账号</p>
         </div>
-        <footer class="management-actions script-card-actions">
-          <a :href="scriptHref(script.id)" class="management-action">打开</a>
-          <a v-if="script.canEdit" :href="`${scriptHref(script.id)}/edit`" class="management-action">配置</a>
-          <a v-if="script.canReconfigure" :href="`${scriptHref(script.id)}/reconfigure`" class="management-action">配置执行插件</a>
-          <a v-if="script.runnable" :href="`/queues/new-run/script/${encodeURIComponent(script.id)}`" class="management-action management-action-primary">
-            <VideoPlay aria-hidden="true" />运行
-          </a>
-        </footer>
       </article>
     </div>
-    <p v-else-if="!error" class="management-empty">{{ loading ? '正在加载托管…' : keyword.trim() ? '没有符合条件的托管。' : '尚未添加托管。' }}</p>
+    <p v-else-if="!error" class="management-empty">{{ loading ? '正在加载托管…' : term ? '没有符合条件的托管。' : '尚未添加托管。' }}</p>
   </section>
 </template>
 
 <style scoped>
-.scripts-grid {
+.script-list-controls { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 9px 13px; }
+.script-list-controls .el-input { width: clamp(215px, 23vw, 325px); }
+.script-expand-actions { display: flex; gap: 6px; }
+.script-expand-actions .el-button { margin: 0; }
+.script-groups { border-top: 1px solid var(--mas-border); }
+.script-group { min-width: 0; }
+.script-group + .script-group { border-top: 1px solid var(--mas-border); }
+.script-group-heading {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 255px), 1fr));
-  gap: 13px;
-  padding: 13px;
-  border-top: 1px solid var(--line);
-  background: var(--mas-subtle);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 11px 17px;
 }
-.script-card { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; background: var(--mas-surface); }
-.script-card-header { display: flex; align-items: flex-start; gap: 11px; padding: 15px 15px 11px; }
-.script-card-name { overflow-wrap: anywhere; }
-.script-card-name h3 { margin: 0 0 4px; font-size: 15px; }
-.script-card-name a:hover { color: var(--el-color-primary); text-decoration: underline; }
-.script-card-name p, .script-card-state > span:first-child { color: var(--muted); font-size: 12px; }
-.script-card-state { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 0 15px 14px; }
-.script-card-actions { min-height: 53px; margin-block-start: auto; padding: 7px 15px; border-top: 1px solid var(--line); }
-.script-card-actions .management-action-primary { margin-left: auto; }
+.script-group-identity { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.script-expand {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--mas-border);
+  border-radius: 7px;
+  background: var(--mas-subtle);
+  color: var(--mas-text);
+  cursor: pointer;
+}
+.script-expand:hover, .script-expand[aria-expanded='true'] { color: var(--mas-primary); background: var(--mas-selected); }
+.script-expand svg { transition: transform 150ms ease; }
+.script-expand[aria-expanded='true'] svg { transform: rotate(90deg); }
+.script-group-name { min-width: 0; overflow-wrap: anywhere; }
+.script-title, .script-counts { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; }
+.script-title h3 { margin: 0; font-size: 15px; }
+.script-title span, .script-counts { color: var(--mas-muted); font-size: 12px; }
+.script-counts { margin-top: 3px; }
+.script-group-actions { justify-content: flex-end; }
+.script-accounts { padding: 0 17px 8px 57px; }
+.account-list { margin: 0; padding: 0; border-top: 1px solid var(--mas-border); list-style: none; }
+.script-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .65fr) auto auto;
+  align-items: center;
+  gap: 2px 14px;
+  min-width: 0;
+  min-height: 41px;
+  padding: 5px 8px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.script-account + .script-account { border-top: 1px solid var(--mas-border); }
+.script-account:hover, .script-account:focus-within { background: var(--mas-subtle); }
+.script-account > strong { min-width: 0; font-weight: 600; }
+.account-plan, .account-participation > span, .account-empty { color: var(--mas-muted); font-size: 12px; }
+.account-participation { display: flex; align-items: center; justify-content: flex-end; gap: 7px; }
+.account-error { grid-column: 1 / -1; color: var(--mas-danger); font-size: 12px; }
+.account-empty { border-top: 1px solid var(--mas-border); padding: 12px 8px; }
+@media (max-width: 900px) {
+  .script-group-heading { grid-template-columns: minmax(0, 1fr) auto; }
+  .script-group-actions { grid-column: 1 / -1; justify-content: flex-start; padding-left: 40px; }
+}
+@media (max-width: 560px) {
+  .script-list-controls { width: 100%; justify-content: flex-start; }
+  .script-list-controls .el-input { width: 100%; }
+  .script-group-heading { padding-inline: 12px; gap: 6px 9px; }
+  .script-expand { width: 37px; height: 37px; }
+  .script-group-actions { padding-left: 0; gap: 2px 12px; }
+  .script-accounts { padding-inline: 12px; }
+  .script-account { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }
+  .account-plan { grid-column: 1; grid-row: 2; }
+  .account-plan:empty { display: none; }
+  .account-participation { grid-column: 2; grid-row: 1; }
+}
 </style>
