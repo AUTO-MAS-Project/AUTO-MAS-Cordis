@@ -1,19 +1,33 @@
 import { randomUUID } from 'node:crypto'
 import type { Feature } from '../features.ts'
 import type { Row, Store } from '../storage.ts'
-import type { UiRegistry } from '../ui.ts'
-import { signInCloudGenshin, validateComboToken, type CloudResult } from './cloud-genshin.ts'
+import { cloudGenshinProvider } from './cloud-genshin.ts'
+import { miyousheProviders } from './miyoushe.ts'
+import { communityPages } from './pages.ts'
+import { ProviderError, signLabels, type CommunityMetric, type CommunityProvider, type CommunitySignResult } from './provider.ts'
+import { sklandProviders } from './skland.ts'
 import { CredentialVault, type EncryptedCredential } from './vault.ts'
 
 const accountTable = 'community-accounts'
 const resultTable = 'community-results'
-const labels = { success: '成功', already: '已签到', failed: '失败', verification: '需要验证' }
+const activityTable = 'community-activity'
+const activityLabels = { success: '已获取', failed: '查询失败', verification: '需要验证', unavailable: '暂不可用' }
+const availableProfiles: readonly CommunityProvider[] = [cloudGenshinProvider, ...miyousheProviders, ...sklandProviders]
+const profilesById = new Map(availableProfiles.map(profile => [profile.id, profile]))
 const shanghai = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
-type Account = Row & { name: string; enabled: boolean; credential: EncryptedCredential; dailyAt?: string; lastScheduledDay?: string }
-type Result = Row & CloudResult & { day: string; time: string }
-type AccountChange = { id?: string; name: string; credential?: string; enabled?: boolean }
+type Account = Row & { name: string; enabled: boolean; credential: EncryptedCredential; profileId?: string; roleUid?: string; server?: string;
+  dailyAt?: string; lastScheduledDay?: string }
+type Result = Row & CommunitySignResult & { day: string; time: string }
+export type ActivityRecord = Row & { status: keyof typeof activityLabels; time: string; snapshotTime?: string; message?: string; metrics: CommunityMetric[] }
+type AccountChange = { id?: string; name: string; credential?: string; enabled?: boolean; profileId?: string; roleUid?: string; server?: string }
+
+function profileFor(id = cloudGenshinProvider.id) {
+  const profile = profilesById.get(id)
+  if (!profile) throw new Error('该游戏社区暂不支持')
+  return profile
+}
 
 function providerClock(now: Date) {
   const parts = Object.fromEntries(shanghai.formatToParts(now).map(({ type, value }) => [type, value]))
@@ -29,6 +43,7 @@ export class CommunitySignIn {
   private readonly abort = new AbortController()
   private readonly updating = new Set<string>()
   private readonly running = new Map<string, Promise<Result>>()
+  private readonly reading = new Map<string, Promise<ActivityRecord>>()
   private sweeping?: Promise<boolean>
 
   constructor(dataDir: string, store: Store, request: typeof fetch = fetch, clock = () => new Date(), pause?: (signal: AbortSignal) => Promise<void>) {
@@ -46,17 +61,24 @@ export class CommunitySignIn {
   }
 
   private mutable(id: string) {
-    if (this.abort.signal.aborted) throw new Error('社区签到已停用')
-    if (this.running.has(id) || this.updating.has(id)) throw new Error('该社区账号正在处理，请稍后重试')
+    if (this.abort.signal.aborted) throw new Error('游戏社区已停用')
+    if (this.running.has(id) || this.updating.has(id) || this.reading.has(id)) throw new Error('该社区账号正在处理，请稍后重试')
   }
 
   private expose(account: Account) {
     const latest = this.store.get<Result>(resultTable, account.id)
+    const activity = this.store.get<ActivityRecord>(activityTable, account.id)
+    const profile = profilesById.get(account.profileId ?? cloudGenshinProvider.id)
     return {
-      id: account.id, name: account.name, provider: '云原神', enabled: account.enabled,
-      dailyAt: account.dailyAt, status: latest && labels[latest.status], time: latest?.time, message: latest?.message,
+      id: account.id, name: account.name, profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
+      provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, enabled: account.enabled,
+      dailyAt: account.dailyAt, status: latest && signLabels[latest.status], time: latest?.time, message: latest?.message,
+      canReadActivity: !!profile?.activity, activityStatus: activity ? activityLabels[activity.status] : undefined,
+      activityTime: activity?.snapshotTime, activitySummary: activity?.metrics.map(metric => `${metric.label} ${metric.value}`).join(' · '),
     }
   }
+
+  profiles() { return availableProfiles }
 
   list() {
     return this.store.list<Account>(accountTable).map(account => this.expose(account))
@@ -70,13 +92,28 @@ export class CommunitySignIn {
     this.mutable(id)
     this.updating.add(id)
     try {
-      const replacement = input.credential ? validateComboToken(input.credential) : undefined
+      const previousProfile = existing?.profileId ?? cloudGenshinProvider.id
+      const profile = profileFor(input.profileId ?? previousProfile)
+      const changingProfile = !!existing && profile.id !== previousProfile
+      const roleUid = input.roleUid?.trim() ?? (changingProfile ? undefined : existing?.roleUid)
+      const server = input.server?.trim() ?? (changingProfile ? undefined : existing?.server)
+      if ((profile.roleRequired || roleUid) && !/^\d{1,32}$/u.test(roleUid ?? '')) throw new Error('请输入有效的游戏角色 UID')
+      if ((profile.serverRequired || server) && !/^[\w-]{1,40}$/u.test(server ?? '')) throw new Error('请输入有效的服务器标识')
+      profile.validateRole?.({ roleUid, server })
+      const replacement = input.credential ? profile.validateCredential(input.credential) : undefined
+      if (changingProfile && !replacement) throw new Error('更换游戏时请填写相应的社区凭据')
       const credential = replacement ? await this.vault.seal(id, replacement) : existing?.credential
-      if (!credential) throw new Error('请输入云原神 combo token')
+      if (!credential) throw new Error('请输入已授权的社区凭据')
+      const changedTarget = !!replacement || changingProfile || (roleUid || undefined) !== existing?.roleUid || (server || undefined) !== existing?.server
       this.abort.signal.throwIfAborted()
       return this.store.transaction(() => {
-        if (replacement) this.store.remove(resultTable, id)
-        const account = this.store.put<Account>(accountTable, { ...existing, id, name, enabled: input.enabled ?? existing?.enabled ?? true, credential })
+        if (changedTarget) {
+          this.store.remove(resultTable, id)
+          this.store.remove(activityTable, id)
+        }
+        const account = this.store.put<Account>(accountTable, { ...existing, id, name, profileId: profile.id, roleUid: roleUid || undefined,
+          server: server || undefined, enabled: input.enabled ?? existing?.enabled ?? true, credential,
+          lastScheduledDay: changedTarget ? undefined : existing?.lastScheduledDay })
         return this.expose(account)
       })
     } finally {
@@ -103,16 +140,66 @@ export class CommunitySignIn {
     this.store.transaction(() => {
       this.store.remove(accountTable, id)
       this.store.remove(resultTable, id)
+      this.store.remove(activityTable, id)
     })
   }
 
-  private async sign(account: Account, day: string): Promise<Result> {
+  private async target(account: Account) {
     const credential = await this.vault.reveal(account.id, account.credential).catch(() => undefined)
     this.abort.signal.throwIfAborted()
-    const outcome: CloudResult = credential ? await signInCloudGenshin(credential, this.abort.signal, this.request, this.pause)
-      : { status: 'failed', message: '无法读取社区凭据，请重新配置' }
+    if (!credential) throw new ProviderError('无法读取社区凭据，请重新配置', 'unavailable')
+    return { credential, roleUid: account.roleUid, server: account.server }
+  }
+
+  private providerContext() {
+    return { request: this.request, signal: this.abort.signal, now: this.clock(), pause: this.pause }
+  }
+
+  private async sign(account: Account, day: string): Promise<Result> {
+    let outcome: CommunitySignResult
+    try {
+      const profile = profileFor(account.profileId)
+      outcome = await profile.sign(await this.target(account), this.providerContext())
+    } catch (error) {
+      const known = error instanceof ProviderError
+      outcome = { status: known && error.status === 'verification' ? 'verification' : 'failed',
+        message: known ? error.message : '社区签到失败，请检查账号配置和网络' }
+    }
     this.abort.signal.throwIfAborted()
     return this.store.put<Result>(resultTable, { id: account.id, day, time: this.clock().toISOString(), ...outcome })
+  }
+
+  activity(id: string) {
+    this.account(id)
+    return this.store.get<ActivityRecord>(activityTable, id)
+  }
+
+  async refreshActivity(id: string) {
+    const pending = this.reading.get(id)
+    if (pending) return pending
+    this.mutable(id)
+    const account = this.account(id)
+    if (!account.enabled) throw new Error('该社区账号已停用')
+    const profile = profileFor(account.profileId)
+    if (!profile.activity) throw new Error('该游戏的社区接口暂不提供游戏内信息')
+    const action = this.readActivity(account, profile.activity)
+    this.reading.set(id, action)
+    try { return await action } finally { this.reading.delete(id) }
+  }
+
+  private async readActivity(account: Account, read: NonNullable<CommunityProvider['activity']>): Promise<ActivityRecord> {
+    const previous = this.activity(account.id)
+    let result: Pick<ActivityRecord, 'status' | 'snapshotTime' | 'metrics' | 'message'>
+    try {
+      const metrics = await read(await this.target(account), this.providerContext())
+      if (!metrics.length) throw new ProviderError('上游没有返回该角色的游戏内信息', 'unavailable')
+      result = { status: 'success', snapshotTime: this.clock().toISOString(), metrics }
+    } catch (error) {
+      result = { status: error instanceof ProviderError ? error.status : 'failed', snapshotTime: previous?.snapshotTime,
+        metrics: previous?.metrics ?? [], message: error instanceof ProviderError ? error.message : '刷新游戏内信息失败，请检查账号配置和网络' }
+    }
+    this.abort.signal.throwIfAborted()
+    return this.store.put<ActivityRecord>(activityTable, { ...result, id: account.id, time: this.clock().toISOString() })
   }
 
   async run(id: string): Promise<Result> {
@@ -142,7 +229,7 @@ export class CommunitySignIn {
       const account = this.store.get<Account>(accountTable, id)
       const { day, time } = providerClock(this.clock())
       if (!account?.enabled || !account.dailyAt || time < account.dailyAt || account.lastScheduledDay === day
-        || this.running.has(id) || this.updating.has(id)) continue
+        || this.running.has(id) || this.updating.has(id) || this.reading.has(id)) continue
       this.store.put<Account>(accountTable, { ...account, lastScheduledDay: day })
       changed = true
       await this.run(id)
@@ -163,16 +250,15 @@ export class CommunitySignIn {
   }
 
   async close() {
-    this.abort.abort(new Error('社区签到已停用'))
-    await Promise.allSettled([...this.running.values(), this.sweeping])
+    this.abort.abort(new Error('游戏社区已停用'))
+    await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping])
   }
 }
 
 export function createCommunityFeature(dataDir: string, publish: () => void = () => {}): Feature {
   return {
-    id: 'community', name: '社区签到', description: '云原神每日签到与奖励记录',
+    id: 'community', name: '游戏社区', description: '多游戏签到、体力与日常进度',
     component: { inject: ['mas.ui', 'mas.store'], apply(ctx) {
-      const ui = ctx.get('mas.ui') as UiRegistry
       const community = new CommunitySignIn(dataDir, ctx.get('mas.store') as Store)
       ctx.effect(() => {
         let stopped = false
@@ -186,47 +272,7 @@ export function createCommunityFeature(dataDir: string, publish: () => void = ()
         tick()
         return async () => { stopped = true; clearInterval(timer); await community.close() }
       })
-      const run = { id: 'community.run', label: '签到', result: true }
-      const requiredId = (input: Record<string, unknown>) => {
-        if (typeof input.id !== 'string' || !input.id.trim()) throw new Error('请输入账号 ID')
-        return input.id.trim()
-      }
-      ui.scope(ctx, { id: 'community', title: '社区签到', icon: 'notifications', description: '管理云原神账号和签到结果', components: [
-        { type: 'table', title: '云原神账号', query: 'community.list', rowActions: [run, { id: 'community.toggle', label: '切换启用' }], columns: [
-          { key: 'name', label: '称呼' }, { key: 'enabled', label: '启用' }, { key: 'dailyAt', label: '每日签到时间' }, { key: 'status', label: '最近签到' },
-          { key: 'time', label: '时间' }, { key: 'message', label: '结果' }, { key: 'id', label: '账号 ID' },
-        ] },
-        { type: 'form', title: '保存云原神账号', action: 'community.save', fields: [
-          { key: 'id', label: '账号 ID（新增时留空）' }, { key: 'name', label: '称呼', required: true },
-          { key: 'credential', label: '云原神 combo token', kind: 'password', hint: '输入由官方客户端签名的完整凭据。编辑时留空保留原值。' },
-        ] },
-        { type: 'form', title: '每日签到计划', action: 'community.schedule', fields: [
-          { key: 'id', label: '账号 ID', required: true },
-          { key: 'daily', label: '启用每日自动签到', kind: 'boolean' },
-          { key: 'time', label: '签到时间（北京时间，HH:MM）', required: true, visibleWhen: { key: 'daily', equals: true },
-            hint: '当日自动尝试一次。后端在设定时间后启动时会补跑。' },
-        ] },
-        { type: 'form', title: '删除签到账号', action: 'community.remove', fields: [
-          { key: 'id', label: '账号 ID', required: true }, { key: 'confirmed', label: '确认删除账号与签到状态', kind: 'boolean' },
-        ] },
-      ] }, { 'community.list': () => community.list() }, {
-        'community.save': input => community.save({
-          id: typeof input.id === 'string' ? input.id.trim() : undefined,
-          name: typeof input.name === 'string' ? input.name : '',
-          credential: typeof input.credential === 'string' ? input.credential.trim() : undefined,
-        }),
-        'community.run': async input => {
-          const result = await community.run(requiredId(input))
-          return { status: labels[result.status], time: result.time, summary: result.message, gainSeconds: result.gainSeconds,
-            message: result.status === 'failed' || result.status === 'verification' ? '已记录签到结果' : result.message }
-        },
-        'community.toggle': input => community.toggle(requiredId(input)),
-        'community.schedule': input => community.schedule(requiredId(input), input.daily === true ? (typeof input.time === 'string' ? input.time.trim() : '') : undefined),
-        'community.remove': input => {
-          if (input.confirmed !== true) throw new Error('请确认删除社区签到账号')
-          community.remove(requiredId(input))
-        },
-      })
+      communityPages(ctx, community)
     } },
   }
 }

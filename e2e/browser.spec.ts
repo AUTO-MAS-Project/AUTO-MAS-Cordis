@@ -33,7 +33,7 @@ test('settings opens the first panel and keeps tab changes in browser history', 
   for (const title of ['设备', '通知', '插件市场', '应用更新', 'MaaFramework']) {
     await expect(nav.getByRole('link', { name: title, exact: true })).toHaveCount(0)
   }
-  await expect(nav.getByRole('link', { name: '社区签到' })).toBeVisible()
+  await expect(nav.getByRole('link', { name: '游戏社区' })).toBeVisible()
   await nav.getByRole('link', { name: '设置', exact: true }).click()
   await expect(page).toHaveURL(`${address}/settings`)
   const heading = page.getByRole('heading', { name: '设置', exact: true })

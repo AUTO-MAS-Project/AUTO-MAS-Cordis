@@ -37,9 +37,13 @@ test('encrypts the supplied credential, uses the legacy provider flow, and skips
     assert.doesNotMatch(JSON.stringify(account), /placeholder-only/)
     assert.doesNotMatch(JSON.stringify(store.list('community-accounts')), /placeholder-only/)
     assert.equal((await readFile(join(root, '.community-key'))).length, 32)
+    const legacy = store.get('community-accounts', account.id)!
+    delete legacy.profileId
+    store.put('community-accounts', legacy)
     await controller.close()
 
     controller = new CommunitySignIn(root, store, transport, at, async () => {})
+    assert.equal(controller.list()[0].profileId, 'cloud-genshin')
     const completed = await controller.run(account.id)
     assert.equal(completed.status, 'success')
     assert.equal(completed.gainSeconds, 900)
@@ -50,6 +54,65 @@ test('encrypts the supplied credential, uses the legacy provider flow, and skips
     assert.doesNotMatch(JSON.stringify(controller.list()), /placeholder-only/)
   } finally {
     await controller?.close()
+    store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('dispatches community profiles independently and keeps the latest good snapshot until the role changes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mas-community-activity-'))
+  const store = new Store(root)
+  const credential = JSON.stringify({
+    cookie: 'account_id_v2=123; cookie_token_v2=sign-fixture; stoken=v2_notes-fixture; mid=notes-user-fixture',
+    deviceId: 'device-id-fixture', deviceFp: 'device-fp-fixture',
+  })
+  const calls: string[] = []
+  let blocked = false
+  let now = at()
+  const transport: typeof fetch = async (input, init) => {
+    const url = new URL(String(input))
+    calls.push(url.origin + url.pathname)
+    assert.equal(init?.method, 'GET')
+    if (url.hostname === 'api-cloudgame.mihoyo.com') return packet({ free_time: { free_time: 0 } })
+    assert.equal(url.searchParams.get('role_id') ?? url.searchParams.get('uid'), '123456')
+    if (url.pathname.endsWith('/info')) return packet({ is_sign: true })
+    assert.equal(url.pathname, '/game_record/app/genshin/api/dailyNote')
+    return blocked
+      ? Response.json({ message: credential }, { status: 429 })
+      : packet({ current_resin: 0, max_resin: 200, finished_task_num: 4, total_task_num: 4, private_data: credential })
+  }
+  let community = new CommunitySignIn(root, store, transport, () => now)
+  try {
+    const cloud = await community.save({ name: '云原神测试', credential: token })
+    const genshin = await community.save({ name: '原神测试', credential, profileId: 'miyoushe-genshin', roleUid: '123456', server: 'cn_gf01' })
+    assert.equal(community.activity(genshin.id), undefined)
+    assert.deepEqual(calls, [])
+    assert.equal((await community.run(genshin.id)).status, 'already')
+    assert.deepEqual((await community.refreshActivity(cloud.id)).metrics, [{ label: '剩余免费时长', value: '0 秒' }])
+    const first = await Promise.all([community.refreshActivity(genshin.id), community.refreshActivity(genshin.id)])
+    assert.deepEqual(first[0], first[1])
+    assert.equal(first[0].status, 'success')
+    assert.deepEqual(first[0].metrics, [{ label: '原粹树脂', value: '0 / 200' }, { label: '每日委托', value: '4 / 4' }])
+    assert.equal(calls.length, 3)
+
+    await community.close()
+    community = new CommunitySignIn(root, store, transport, () => now)
+    assert.deepEqual(community.activity(genshin.id), first[0])
+    now = new Date(now.getTime() + 60000)
+    blocked = true
+    const stale = await community.refreshActivity(genshin.id)
+    assert.equal(stale.status, 'verification')
+    assert.equal(stale.snapshotTime, first[0].snapshotTime)
+    assert.notEqual(stale.time, stale.snapshotTime)
+    assert.deepEqual(stale.metrics, first[0].metrics)
+    assert.doesNotMatch(JSON.stringify([community.list(), ...store.list('community-activity')]), /notes-fixture|device-fp-fixture/)
+
+    await community.save({ id: genshin.id, name: genshin.name, roleUid: '987654' })
+    assert.equal(community.activity(genshin.id), undefined)
+    assert.equal(community.list().find(account => account.id === genshin.id)?.status, undefined)
+    assert.equal(community.activity(cloud.id)?.status, 'success')
+  } finally {
+    await community.close()
     store.close()
     await rm(root, { recursive: true, force: true })
   }

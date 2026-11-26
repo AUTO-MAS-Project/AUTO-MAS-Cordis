@@ -1,0 +1,235 @@
+import { createHash, createHmac } from 'node:crypto'
+import {
+  ProviderError, providerObject, readProviderJson,
+  type CommunityMetric, type CommunityProvider, type CommunitySignResult, type CommunityTarget, type ProviderContext,
+} from './provider.ts'
+
+const api = 'https://zonai.skland.com'
+const gameSite = 'https://game.skland.com'
+const arknightsAttendance = '/api/v1/game/attendance'
+const endfieldAttendance = '/web/v1/game/endfield/attendance'
+const arknightsPlayer = '/api/v1/game/player/info'
+const endfieldPlayer = '/web/v1/game/endfield/card/detail'
+const credentialError = '请输入森空岛会话凭据（JSON），包含 cred、signToken 和 dId'
+const verificationCodes = new Set([1034, 5003, 10035, 10041])
+
+function isId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 32 && !/\D/.test(value)
+}
+
+function isHeaderValue(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 4096 && !/[^\x21-\x7e]/.test(value)
+}
+
+function parseCredential(input: string) {
+  if (input.length > 16384) throw new ProviderError(credentialError)
+  let credential: Record<string, unknown>
+  try { credential = providerObject(JSON.parse(input)) }
+  catch { throw new ProviderError(credentialError) }
+  const { cred, signToken = credential.token, dId, platform, vName } = credential
+  if (!isHeaderValue(cred) || !isHeaderValue(signToken) || !isHeaderValue(dId)
+    || (platform !== undefined && platform !== '1' && platform !== '2' && platform !== '3')
+    || (vName !== undefined && (!isHeaderValue(vName) || !/^\d{1,4}(?:\.\d{1,4}){1,3}$/.test(vName)))) {
+    throw new ProviderError(credentialError)
+  }
+  return { cred, signToken, dId, platform, vName }
+}
+
+function validateCredential(input: string) {
+  return JSON.stringify(parseCredential(input))
+}
+
+function role({ roleUid, server }: Pick<CommunityTarget, 'roleUid' | 'server'>) {
+  if (!isId(roleUid) || !isId(server)) throw new ProviderError('请输入森空岛绑定的角色 UID 和数字服务器 ID')
+  return { roleUid, server }
+}
+
+function signedRequest(
+  context: ProviderContext, credential: ReturnType<typeof parseCredential>, url: URL,
+  request: { method: 'GET' | 'POST'; body?: string; gameRole?: string; endfieldCard?: boolean },
+) {
+  const { cred, signToken, dId } = credential
+  const platform = credential.platform ?? (request.endfieldCard ? '3' : '1')
+  const vName = credential.vName ?? (request.endfieldCard ? '1.0.0' : '1.21.0')
+  const timestamp = String(Math.floor(context.now.getTime() / 1000) - 2)
+  const signedHeaders = { platform, timestamp, dId, vName }
+  const content = request.method === 'GET' ? url.search.slice(1) : request.body ?? ''
+  const data = url.pathname + content + timestamp + JSON.stringify(signedHeaders)
+  const hmac = createHmac('sha256', signToken).update(data).digest('hex')
+  const sign = createHash('md5').update(hmac).digest('hex')
+  const headers = { cred, sign, ...signedHeaders,
+    ...(request.method === 'POST' ? { 'content-type': 'application/json' } : {}),
+    ...(request.gameRole ? { 'sk-game-role': request.gameRole, origin: gameSite, referer: `${gameSite}/` } : {}),
+    ...(request.endfieldCard ? { 'x-requested-with': 'com.hypergryph.skland' } : {}),
+  }
+  return readProviderJson(context, url, { method: request.method, body: request.body, headers })
+}
+
+function responseError(response: Record<string, unknown>) {
+  const data = providerObject(response.data)
+  const code = Number(response.code)
+  const message = typeof response.message === 'string' ? response.message : ''
+  if (verificationCodes.has(Math.abs(code)) || response.challenge || response.captcha || response.gt || data.challenge || data.captcha || data.gt
+    || /验证码|安全验证|风控|captcha|security verification/iu.test(message)) {
+    return new ProviderError('森空岛要求安全验证，请在官方客户端完成', 'verification')
+  }
+  if (response.code === 0 || response.code === '0') return
+  if (/用户未登录|登录失效|登录过期|unauthenticated|not logged in/iu.test(message)) {
+    return new ProviderError('森空岛会话已失效，请重新配置凭据', 'unavailable')
+  }
+  return new ProviderError('森空岛请求失败，请在官方客户端检查账号状态')
+}
+
+async function signIn(target: CommunityTarget, context: ProviderContext, endfield: boolean): Promise<CommunitySignResult> {
+  try {
+    const credential = parseCredential(target.credential)
+    const { roleUid, server } = role(target)
+    const response = endfield
+      ? await signedRequest(context, credential, new URL(endfieldAttendance, api), { method: 'POST', gameRole: `3_${roleUid}_${server}` })
+      : await signedRequest(context, credential, new URL(arknightsAttendance, api), {
+        method: 'POST', body: JSON.stringify({ uid: roleUid, gameId: server }),
+      })
+    const failure = responseError(response)
+    if (!failure) return { status: 'success', message: '签到成功' }
+    const message = typeof response.message === 'string' ? response.message : ''
+    if (failure.status === 'failed' && (Number(response.code) === 10001 || /请勿重复签到|今日已签到|Please do not sign in again/iu.test(message))) {
+      return { status: 'already', message: '今天已签到' }
+    }
+    throw failure
+  } catch (error) {
+    context.signal.throwIfAborted()
+    if (!(error instanceof ProviderError)) throw error
+    return { status: error.status === 'verification' ? 'verification' : 'failed', message: error.message }
+  }
+}
+
+function numericValue(value: unknown): number | undefined {
+  const normalized = typeof value === 'string' ? value.trim() : value
+  const parsed = isId(normalized) && normalized.length <= 10 ? Number(normalized) : normalized
+  return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : undefined
+}
+
+type Progress = [current: number, total: number]
+
+function progress(currentValue: unknown, totalValue: unknown): Progress | undefined {
+  const current = numericValue(currentValue)
+  const total = numericValue(totalValue)
+  if (current !== undefined && total !== undefined && total > 0) return [current, total]
+}
+
+function firstNumeric(data: Record<string, unknown>, keys: string[]) {
+  return keys.map(key => numericValue(data[key])).find(value => value !== undefined)
+}
+
+function readProgress(value: unknown, depth = 0): Progress | undefined {
+  if (typeof value === 'string') {
+    const [current, total, extra] = value.split('/', 3)
+    return extra === undefined ? progress(current, total) : undefined
+  }
+  const data = providerObject(value)
+  const current = firstNumeric(data, ['current', 'cur', 'completed', 'finished', 'finish', 'done', 'currentValue', 'current_value'])
+  const total = firstNumeric(data, ['total', 'target', 'max', 'maxProgress', 'totalCount', 'maxValue', 'max_value'])
+  return progress(current, total) ?? (depth < 3 ? readProgress(data.progress, depth + 1) ?? readProgress(data.value, depth + 1) : undefined)
+}
+
+function addMetric(metrics: CommunityMetric[], label: string, pair?: Progress, recovery?: number) {
+  if (!pair) return
+  const [current, total] = pair
+  let value = `${current} / ${total}`
+  if (recovery !== undefined && current < total) {
+    value += recovery ? ` · 约 ${Math.ceil(recovery / 60)} 分钟回满` : ' · 即将回满'
+  }
+  metrics.push({ label, value })
+}
+
+function addTasks(metrics: CommunityMetric[], label: string, value: unknown) {
+  const pair = readProgress(value)
+  if (pair) {
+    addMetric(metrics, label, pair)
+    return true
+  }
+  const data = providerObject(value)
+  for (const section of [data.items, data.tasks, data.list]) {
+    if (!Array.isArray(section)) continue
+    const tasks = section.slice(0, 12).map(item => readProgress(item)).filter(item => item !== undefined)
+    if (!tasks.length) continue
+    for (const [index, task] of tasks.entries()) addMetric(metrics, `${label} ${index + 1}`, task)
+    return true
+  }
+  return false
+}
+
+function arknightsMetrics(data: Record<string, unknown>, metrics: CommunityMetric[]) {
+  const ap = providerObject(data.status).ap ?? data.ap
+  const pair = readProgress(ap)
+  if (pair) {
+    let [current, total] = pair
+    let recovery: number | undefined
+    const currentTs = numericValue(data.currentTs)
+    const lastAddTs = numericValue(providerObject(ap).lastApAddTime)
+    if (current < total && currentTs !== undefined && lastAddTs !== undefined && lastAddTs > 0) {
+      const elapsed = Math.max(0, currentTs - lastAddTs)
+      current = Math.min(total, current + Math.floor(elapsed / 360))
+      const completeAt = numericValue(providerObject(ap).completeRecoveryTime)
+      recovery = Math.max(0, completeAt ? completeAt - currentTs : (total - current) * 360 - elapsed % 360)
+    }
+    addMetric(metrics, '理智', [current, total], recovery)
+  }
+  const routine = providerObject(data.routine)
+  if (!addTasks(metrics, '每日任务', routine.daily)) addTasks(metrics, '每日任务', data.daily)
+  if (!addTasks(metrics, '每周任务', routine.weekly)) addTasks(metrics, '每周任务', data.weekly)
+}
+
+function endfieldMetrics(data: Record<string, unknown>, metrics: CommunityMetric[]) {
+  const detail = providerObject(data.detail)
+  const ap = providerObject(detail.dungeon)
+  const pair = progress(ap.curStamina, ap.maxStamina)
+  if (pair) {
+    const currentTs = numericValue(detail.currentTs) ?? numericValue(data.currentTs)
+    const maxTs = numericValue(ap.maxTs)
+    const recovery = maxTs && currentTs ? Math.max(0, maxTs - currentTs) : Math.max(0, pair[1] - pair[0]) * 432
+    addMetric(metrics, '理智', pair, recovery)
+  }
+  const daily = providerObject(detail.dailyMission)
+  const weekly = providerObject(detail.weeklyMission)
+  addMetric(metrics, '每日任务', progress(daily.dailyActivation, daily.maxDailyActivation))
+  addMetric(metrics, '每周任务', progress(weekly.score, weekly.total))
+}
+
+async function playerMetrics(target: CommunityTarget, context: ProviderContext, endfield: boolean): Promise<CommunityMetric[]> {
+  const credential = parseCredential(target.credential)
+  const { roleUid, server } = role(target)
+  const url = new URL(endfield ? endfieldPlayer : arknightsPlayer, api)
+  url.search = new URLSearchParams(endfield ? { roleId: roleUid, serverId: server }
+    : { uid: roleUid, ts: String(Math.floor(context.now.getTime() / 1000)) }).toString()
+  const response = await signedRequest(context, credential, url, {
+    method: 'GET', endfieldCard: endfield, gameRole: endfield ? `3_${roleUid}_${server}` : undefined,
+  })
+  const failure = responseError(response)
+  if (failure) throw failure
+  const data = providerObject(response.data)
+  const metrics: CommunityMetric[] = []
+  if (endfield) endfieldMetrics(data, metrics)
+  else arknightsMetrics(data, metrics)
+  if (!metrics.length) throw new ProviderError('森空岛未返回可用的活动数据，请检查角色及数据展示设置', 'unavailable')
+  return metrics
+}
+
+export const sklandProviders: CommunityProvider[] = [
+  {
+    id: 'skland-arknights', title: '明日方舟', platform: '森空岛',
+    credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。角色 UID 对应绑定信息的 uid。',
+    roleRequired: true, serverRequired: true, serverHint: '填写绑定信息里的数字 gameId 或 channelMasterId。',
+    validateCredential, validateRole: role,
+    sign: (target, context) => signIn(target, context, false),
+    activity: (target, context) => playerMetrics(target, context, false),
+  },
+  {
+    id: 'skland-endfield', title: '明日方舟：终末地', platform: '森空岛',
+    credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。角色 UID 对应绑定信息的 roleId。',
+    roleRequired: true, serverRequired: true, serverHint: '填写绑定角色的数字 serverId。',
+    validateCredential, validateRole: role,
+    sign: (target, context) => signIn(target, context, true),
+    activity: (target, context) => playerMetrics(target, context, true),
+  },
+]
