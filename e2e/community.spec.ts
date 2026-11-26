@@ -5,7 +5,7 @@ import { basename, dirname, join } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { createApp } from '../server/app.ts'
 
-test('a community user can add multiple credentials and open an official login separately', async ({ context, page }) => {
+test('a community user saves a channel credential once and adds more than one game role', async ({ context, page }) => {
   const temp = await realpath(tmpdir())
   const dataDir = await mkdtemp(join(temp, 'mas-community-browser-'))
   const app = await createApp({ dataDir })
@@ -26,7 +26,11 @@ test('a community user can add multiple credentials and open an official login s
     const userPage = page.url()
 
     await page.getByRole('link', { name: '添加凭据', exact: true }).click()
-    await page.getByRole('region', { name: '米游社', exact: true }).getByRole('link', { name: /^原神/u }).click()
+    await expect(page.getByRole('link', { name: /^原神/u })).toHaveCount(0)
+    await page.getByRole('link', { name: /^米游社/u }).click()
+    const credentialForm = page.getByRole('region', { name: '社区凭据配置', exact: true })
+    await expect(credentialForm.getByLabel('角色 UID', { exact: true })).toHaveCount(0)
+    await expect(credentialForm.getByLabel('区服', { exact: true })).toHaveCount(0)
     const loginLink = page.getByRole('link', { name: '打开米游社官方登录', exact: true })
     await expect(loginLink).toHaveAttribute('href', official)
     await expect(loginLink).toHaveAttribute('rel', 'noopener noreferrer')
@@ -36,22 +40,41 @@ test('a community user can add multiple credentials and open an official login s
     await expect(popup).toHaveURL(official)
     await expect(popup.getByRole('heading', { name: '官方登录页面测试夹具' })).toBeVisible()
     await popup.close()
-    await page.getByLabel('账号称呼', { exact: true }).fill('原神角色')
-    await page.getByLabel('角色 UID', { exact: true }).fill('123456')
-    await page.getByLabel('区服', { exact: true }).fill('cn_gf01')
-    await page.getByLabel('社区凭据', { exact: true }).fill('account_id_v2=123; cookie_token_v2=fixture-token')
-    await page.getByRole('button', { name: '保存账号', exact: true }).click()
-    await expect(page).toHaveURL(userPage)
-
-    await page.getByRole('link', { name: '添加凭据', exact: true }).click()
-    await page.getByRole('region', { name: '云原神', exact: true }).getByRole('link', { name: /^云原神/u }).click()
-    await page.getByLabel('账号称呼', { exact: true }).fill('云原神账号')
-    await page.getByLabel('社区凭据', { exact: true }).fill('ct=placeholder-only;si=fixture')
-    await page.getByRole('button', { name: '保存账号', exact: true }).click()
-    await expect(page).toHaveURL(userPage)
+    await credentialForm.getByLabel('凭据称呼', { exact: true }).fill('日常米游社')
+    await credentialForm.getByLabel('社区凭据', { exact: true }).fill('account_id_v2=123; cookie_token_v2=fixture-token')
+    await credentialForm.getByRole('button', { name: '保存凭据', exact: true }).click()
+    await expect(page).toHaveURL(/\/community\/credentials\/[^/]+$/u)
+    const credentialPage = page.url()
+    const roleForm = page.getByRole('region', { name: '游戏角色配置', exact: true })
+    for (const [game, name, uid, server] of [
+      [/^原神/u, '原神角色', '123456', 'cn_gf01'],
+      [/^星穹铁道/u, '星铁角色', '654321', 'prod_gf_cn'],
+    ] as const) {
+      await page.getByRole('link', { name: '添加游戏角色', exact: true }).click()
+      await page.getByRole('link', { name: game }).click()
+      await expect(roleForm.getByLabel('社区凭据', { exact: true })).toHaveCount(0)
+      await roleForm.getByLabel('角色称呼', { exact: true }).fill(name)
+      await roleForm.getByLabel('角色 UID', { exact: true }).fill(uid)
+      await roleForm.getByLabel('区服', { exact: true }).fill(server)
+      await roleForm.getByRole('button', { name: '保存角色', exact: true }).click()
+      await expect(page).toHaveURL(credentialPage)
+    }
     await page.reload()
+    const roles = page.getByRole('region', { name: '游戏角色', exact: true })
+    await expect(roles.getByText('原神角色', { exact: true })).toBeVisible()
+    await expect(roles.getByText('星铁角色', { exact: true })).toBeVisible()
+
+    await page.goto(userPage)
+    await page.getByRole('link', { name: '添加凭据', exact: true }).click()
+    await page.getByRole('link', { name: /^云原神/u }).click()
+    await credentialForm.getByLabel('凭据称呼', { exact: true }).fill('云原神账号')
+    await credentialForm.getByLabel('社区凭据', { exact: true }).fill('ct=placeholder-only;si=fixture')
+    await credentialForm.getByRole('button', { name: '保存凭据', exact: true }).click()
+    await expect(page).toHaveURL(/\/community\/credentials\/[^/]+$/u)
+    await page.goto(userPage)
     const credentials = page.getByRole('region', { name: '社区凭据', exact: true })
-    await expect(credentials.getByText('原神角色', { exact: true })).toBeVisible()
+    const mihoyo = credentials.getByRole('row', { name: /日常米游社/u })
+    await expect(mihoyo.getByRole('cell', { name: '2', exact: true })).toBeVisible()
     await expect(credentials.getByText('云原神账号', { exact: true })).toBeVisible()
     await page.goto(`${address}/community`)
     const userRow = page.getByRole('row', { name: /我的社区账号/u })
@@ -64,7 +87,7 @@ test('a community user can add multiple credentials and open an official login s
   }
 })
 
-test('community accounts use provider-specific forms and request game data only on refresh', async ({ page }) => {
+test('existing role records retain game data refresh and credentials stay private', async ({ page }) => {
   const temp = await realpath(tmpdir())
   const dataDir = await mkdtemp(join(temp, 'mas-community-browser-'))
   const token = 'ct=placeholder-only;si=fixture'
@@ -95,38 +118,14 @@ test('community accounts use provider-specific forms and request game data only 
     if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
     const address = `http://127.0.0.1:${bound.port}`
 
-    await page.goto(`${address}/community`)
-    await expect(page.getByRole('heading', { name: '游戏社区', exact: true })).toBeVisible()
-    await page.getByRole('link', { name: '全部凭据', exact: true }).click()
-    const credentialsUrl = `${address}/community/credentials`
-    await page.getByRole('link', { name: '添加账号', exact: true }).click()
-    const providersUrl = `${address}/community/accounts/new`
-    await expect(page).toHaveURL(providersUrl)
-    const form = page.getByRole('region', { name: '社区账号配置', exact: true })
-    await page.getByRole('region', { name: '米游社', exact: true }).getByRole('link', { name: /^原神/u }).click()
-    await expect(form.getByLabel('角色 UID', { exact: true })).toBeVisible()
-    await expect(form.getByLabel('区服', { exact: true })).toBeVisible()
-    await form.getByLabel('账号称呼', { exact: true }).fill('测试原神')
-    await form.getByLabel('角色 UID', { exact: true }).fill('123456')
-    await form.getByLabel('区服', { exact: true }).fill('cn_gf01')
-    await form.getByLabel('社区凭据', { exact: true }).fill(genshinSession)
-    await form.getByRole('button', { name: '保存账号', exact: true }).click()
-    await expect(page).toHaveURL(credentialsUrl)
-    await page.getByRole('link', { name: '添加账号', exact: true }).click()
-    await expect(page).toHaveURL(providersUrl)
-
-    await page.getByRole('region', { name: '云原神', exact: true }).getByRole('link', { name: /^云原神/u }).click()
-    await expect(form.getByLabel('角色 UID', { exact: true })).toHaveCount(0)
-    await expect(form.getByLabel('区服', { exact: true })).toHaveCount(0)
-    await form.getByLabel('账号称呼', { exact: true }).fill('测试云原神')
-    await form.getByLabel('社区凭据', { exact: true }).fill(token)
-    await form.getByRole('button', { name: '保存账号', exact: true }).click()
-    await expect(page).toHaveURL(credentialsUrl)
-    const accounts = page.getByRole('region', { name: '社区账号', exact: true })
-    await expect(accounts.getByRole('row', { name: /测试云原神/u })).toHaveCount(1)
-
-    await page.getByRole('link', { name: '游戏信息', exact: true }).click()
-    await expect(page).toHaveURL(`${address}/community/activity`)
+    async function saveLegacyRole(input: Record<string, string>) {
+      const response = await page.request.post(`${address}/api/ui/v1/actions`, { data: { id: 'community.save', input } })
+      expect(response.ok(), await response.text()).toBeTruthy()
+      return (await response.json()).data as { id: string; credentialId: string }
+    }
+    await saveLegacyRole({ name: '测试原神', profileId: 'miyoushe-genshin', roleUid: '123456', server: 'cn_gf01', credential: genshinSession })
+    const cloud = await saveLegacyRole({ name: '测试云原神', credential: token })
+    await page.goto(`${address}/community/activity`)
     const activityList = page.getByRole('region', { name: '可查询游戏信息的账号' })
     await activityList.getByRole('row', { name: /测试云原神/u }).getByRole('link', { name: '查看数据' }).click()
     const metrics = page.getByRole('region', { name: '游戏数据', exact: true })
@@ -138,9 +137,9 @@ test('community accounts use provider-specific forms and request game data only 
     await expect(metrics.getByText('1 小时 1 分钟', { exact: true })).toBeVisible()
     expect(outbound).toEqual(['/hk4e_cg_cn/wallet/wallet/get'])
 
-    await page.getByRole('link', { name: '账号与签到', exact: true }).click()
-    await page.getByRole('link', { name: '编辑账号', exact: true }).click()
-    await expect(form.getByLabel('账号称呼', { exact: true })).toHaveValue('测试云原神')
+    await page.goto(`${address}/community/credentials/${cloud.credentialId}/edit`)
+    const form = page.getByRole('region', { name: '社区凭据配置', exact: true })
+    await expect(form.getByLabel('凭据称呼', { exact: true })).toHaveValue('测试云原神')
     await expect(form.getByLabel('社区凭据', { exact: true })).toHaveValue('')
     const descriptor = await page.request.get(`${address}/api/ui/v1/page`, { params: { path: new URL(page.url()).pathname } })
     expect(descriptor.ok()).toBeTruthy()
@@ -150,11 +149,6 @@ test('community accounts use provider-specific forms and request game data only 
     const publicList = await list.text()
     expect(publicList).not.toContain(token)
     expect(publicList).not.toContain('v2_note-fixture')
-    await form.getByLabel('所属用户', { exact: true }).press('Enter')
-    await page.getByRole('option', { name: '测试原神', exact: true }).click()
-    await form.getByRole('button', { name: '保存账号', exact: true }).click()
-    await expect(page.getByRole('region', { name: '签到状态' }).getByRole('cell', { name: '测试原神', exact: true })).toBeVisible()
-
     await page.goto(`${address}/community/activity`)
     await activityList.getByRole('row', { name: /测试原神.*米游社/u }).getByRole('link', { name: '查看数据' }).click()
     await activity.getByRole('button', { name: '刷新游戏信息', exact: true }).click()

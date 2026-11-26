@@ -10,20 +10,34 @@ import { CredentialVault, type EncryptedCredential } from './vault.ts'
 
 const accountTable = 'community-accounts'
 const userTable = 'community-users'
+const credentialTable = 'community-credentials'
 const resultTable = 'community-results'
 const activityTable = 'community-activity'
 const activityLabels = { success: '已获取', failed: '查询失败', verification: '需要验证', unavailable: '暂不可用' }
-const availableProfiles: readonly CommunityProvider[] = [cloudGenshinProvider, ...miyousheProviders, ...sklandProviders]
+const availableChannels = [
+  { id: 'cloud-genshin', title: '云原神', credentialHint: cloudGenshinProvider.credentialHint, profiles: [cloudGenshinProvider] },
+  { id: 'miyoushe', title: '米游社', credentialHint: miyousheProviders[0].credentialHint, profiles: miyousheProviders },
+  { id: 'skland', title: '森空岛', credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。', profiles: sklandProviders },
+] as const
+type Channel = typeof availableChannels[number]
+const channelsById = new Map<string, Channel>(availableChannels.map(channel => [channel.id, channel]))
+const channelsByProfile = new Map(availableChannels.flatMap(channel => channel.profiles.map(profile => [profile.id, channel] as const)))
+const availableProfiles = availableChannels.flatMap(channel => channel.profiles)
 const profilesById = new Map(availableProfiles.map(profile => [profile.id, profile]))
 const shanghai = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
 type CommunityUser = Row & { name: string }
-type Account = Row & { name: string; userId: string; enabled: boolean; credential: EncryptedCredential; profileId?: string; roleUid?: string; server?: string;
+type Credential = Row & { name: string; userId: string; channelId: string; credential: EncryptedCredential; implicit?: boolean }
+type AccountFields = { name: string; enabled: boolean; profileId?: string; roleUid?: string; server?: string;
   dailyAt?: string; lastScheduledDay?: string }
+type Account = Row & AccountFields & { userId: string; credentialId: string }
+type LegacyAccount = Row & AccountFields & { userId?: string; credentialId?: string; credential?: EncryptedCredential }
 type Result = Row & CommunitySignResult & { day: string; time: string }
 export type ActivityRecord = Row & { status: keyof typeof activityLabels; time: string; snapshotTime?: string; message?: string; metrics: CommunityMetric[] }
-type AccountChange = { id?: string; name: string; userId?: string; credential?: string; enabled?: boolean; profileId?: string; roleUid?: string; server?: string }
+type CredentialChange = { id?: string; userId?: string; channelId?: string; name: string; credential?: string }
+type AccountChange = { id?: string; name: string; userId?: string; credentialId?: string; credential?: string; enabled?: boolean;
+  profileId?: string; roleUid?: string; server?: string }
 
 function profileFor(id = cloudGenshinProvider.id) {
   const profile = profilesById.get(id)
@@ -44,6 +58,7 @@ export class CommunitySignIn {
   private readonly pause?: (signal: AbortSignal) => Promise<void>
   private readonly abort = new AbortController()
   private readonly updating = new Set<string>()
+  private readonly credentialUpdates = new Set<string>()
   private readonly running = new Map<string, Promise<Result>>()
   private readonly reading = new Map<string, Promise<ActivityRecord>>()
   private sweeping?: Promise<boolean>
@@ -54,11 +69,21 @@ export class CommunitySignIn {
     this.request = request
     this.clock = clock
     this.pause = pause
-    const legacy = store.list<Account>(accountTable).filter(account => !account.userId)
+    const legacy = store.list<LegacyAccount>(accountTable).filter(account => !account.userId || !account.credentialId || account.credential)
     if (legacy.length) store.transaction(() => {
-      for (const account of legacy) {
-        if (!store.get(userTable, account.id)) store.put<CommunityUser>(userTable, { id: account.id, name: account.name })
-        store.put<Account>(accountTable, { ...account, userId: account.id })
+      for (const { credential, ...account } of legacy) {
+        const userId = account.userId || account.id
+        const credentialId = account.credentialId || account.id
+        if (!store.get(userTable, userId)) store.put<CommunityUser>(userTable, { id: userId, name: account.name })
+        if (credential && !store.get(credentialTable, credentialId)) {
+          const profileId = account.profileId ?? cloudGenshinProvider.id
+          const channelId = channelsByProfile.get(profileId)?.id ?? profileId
+          // The previous vault encrypted this ciphertext with the game entry ID as its associated data.
+          store.put<Credential>(credentialTable, { id: account.id, name: account.name, userId, channelId, credential })
+          store.put<Account>(accountTable, { ...account, userId, credentialId: account.id })
+        } else {
+          store.put<Account>(accountTable, { ...account, userId, credentialId })
+        }
       }
     })
   }
@@ -71,7 +96,43 @@ export class CommunitySignIn {
 
   private mutable(id: string) {
     if (this.abort.signal.aborted) throw new Error('游戏社区已停用')
-    if (this.running.has(id) || this.updating.has(id) || this.reading.has(id)) throw new Error('该社区账号正在处理，请稍后重试')
+    const credentialId = this.store.get<Account>(accountTable, id)?.credentialId
+    if (this.roleBusy(id) || (credentialId && this.credentialUpdates.has(credentialId))) {
+      throw new Error('该游戏角色或关联凭据正在处理，请稍后重试')
+    }
+  }
+
+  private roleBusy(id: string) {
+    return this.running.has(id) || this.updating.has(id) || this.reading.has(id)
+  }
+
+  private credentialRecord(id: string) {
+    const credential = this.store.get<Credential>(credentialTable, id)
+    if (!credential) throw new Error('社区凭据不存在')
+    return credential
+  }
+
+  private rolesForCredential(id: string) {
+    return this.store.list<Account>(accountTable).filter(account => account.credentialId === id)
+  }
+
+  private ensureCredentialAvailable(id: string) {
+    if (this.credentialUpdates.has(id)) throw new Error('该社区凭据正在处理，请稍后重试')
+  }
+
+  private mutableCredential(id: string) {
+    this.abort.signal.throwIfAborted()
+    this.ensureCredentialAvailable(id)
+    const attached = this.rolesForCredential(id)
+    if (attached.some(account => this.roleBusy(account.id))) throw new Error('关联游戏角色正在处理，请稍后重试')
+    return attached
+  }
+
+  private exposeCredential(credential: Credential, roleCount: number) {
+    return {
+      id: credential.id, userId: credential.userId, userName: this.store.get<CommunityUser>(userTable, credential.userId)?.name,
+      name: credential.name, channelId: credential.channelId, channel: channelsById.get(credential.channelId)?.title ?? '暂不可用', roleCount,
+    }
   }
 
   private expose(account: Account) {
@@ -80,6 +141,7 @@ export class CommunitySignIn {
     const profile = profilesById.get(account.profileId ?? cloudGenshinProvider.id)
     return {
       id: account.id, name: account.name, userId: account.userId, userName: this.store.get<CommunityUser>(userTable, account.userId)?.name,
+      credentialId: account.credentialId, credentialName: this.store.get<Credential>(credentialTable, account.credentialId)?.name,
       profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
       provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, enabled: account.enabled,
       dailyAt: account.dailyAt, status: latest && signLabels[latest.status], time: latest?.time, message: latest?.message,
@@ -90,15 +152,68 @@ export class CommunitySignIn {
 
   profiles() { return availableProfiles }
 
+  channels() { return availableChannels }
+
+  credentials(userId?: string) {
+    const counts = new Map<string, number>()
+    for (const { credentialId } of this.store.list<Account>(accountTable)) counts.set(credentialId, (counts.get(credentialId) ?? 0) + 1)
+    return this.store.list<Credential>(credentialTable)
+      .filter(credential => userId === undefined || credential.userId === userId)
+      .map(credential => this.exposeCredential(credential, counts.get(credential.id) ?? 0))
+  }
+
+  credential(id: string) {
+    const credential = this.store.get<Credential>(credentialTable, id)
+    return credential && this.exposeCredential(credential, this.rolesForCredential(id).length)
+  }
+
+  async saveCredential(input: CredentialChange) {
+    const name = input.name.trim()
+    if (!name || name.length > 100) throw new Error('请输入不超过 100 个字符的凭据备注')
+    const existing = input.id !== undefined ? this.credentialRecord(input.id) : undefined
+    const id = existing?.id ?? randomUUID()
+    const owner = input.userId ?? existing?.userId
+    const userId = owner ?? id
+    const channel = channelsById.get(input.channelId ?? existing?.channelId ?? '')
+    if (!channel) throw new Error('请选择支持的社区渠道')
+    if (owner !== undefined && !this.store.get(userTable, owner)) throw new Error('社区用户不存在')
+    const attached = this.mutableCredential(id)
+    const channelChanged = existing !== undefined && channel.id !== existing.channelId
+    if (existing && attached.length && (channelChanged || userId !== existing.userId)) {
+      throw new Error('请先移除或重新关联该凭据下的游戏角色')
+    }
+    this.credentialUpdates.add(id)
+    try {
+      const replacement = input.credential ? channel.profiles[0].validateCredential(input.credential) : undefined
+      if (channelChanged && !replacement) throw new Error('更换社区渠道时请填写相应的凭据')
+      const credential = replacement ? await this.vault.seal(id, replacement) : existing?.credential
+      if (!credential) throw new Error('请输入已授权的社区凭据')
+      this.abort.signal.throwIfAborted()
+      return this.store.transaction(() => {
+        if (owner === undefined) this.store.put<CommunityUser>(userTable, { id: userId, name })
+        else if (!this.store.get(userTable, owner)) throw new Error('社区用户不存在')
+        return this.exposeCredential(this.store.put<Credential>(credentialTable, { id, userId, channelId: channel.id, name, credential }), attached.length)
+      })
+    } finally {
+      this.credentialUpdates.delete(id)
+    }
+  }
+
+  removeCredential(id: string) {
+    this.credentialRecord(id)
+    if (this.mutableCredential(id).length) throw new Error('请先移除或重新关联该凭据下的游戏角色')
+    this.store.remove(credentialTable, id)
+  }
+
   users() {
     const users = this.store.list<CommunityUser>(userTable)
     const summaries = new Map(users.map(({ id, name }) => [id, { id, name, credentialCount: 0, providers: new Set<string>() }]))
-    for (const account of this.store.list<Account>(accountTable)) {
-      const summary = summaries.get(account.userId)
+    for (const credential of this.store.list<Credential>(credentialTable)) {
+      const summary = summaries.get(credential.userId)
       if (!summary) continue
       summary.credentialCount++
-      const provider = profilesById.get(account.profileId ?? cloudGenshinProvider.id)
-      if (provider) summary.providers.add(provider.platform)
+      const channel = channelsById.get(credential.channelId)
+      if (channel) summary.providers.add(channel.title)
     }
     return [...summaries.values()].map(summary => ({ ...summary, providers: [...summary.providers] }))
   }
@@ -129,30 +244,63 @@ export class CommunitySignIn {
     return this.store.list<Account>(accountTable).map(account => this.expose(account))
   }
 
+  private removeUnusedImplicitCredential(id: string) {
+    const credential = this.store.get<Credential>(credentialTable, id)
+    if (credential?.implicit && this.rolesForCredential(id).length === 0) this.store.remove(credentialTable, id)
+  }
+
   async save(input: AccountChange) {
     const name = input.name.trim()
     if (!name || name.length > 100) throw new Error('请输入不超过 100 个字符的称呼')
-    const existing = input.id ? this.account(input.id) : undefined
+    const existing = input.id !== undefined ? this.account(input.id) : undefined
     const id = existing?.id ?? randomUUID()
-    const owner = input.userId ?? existing?.userId
+    const selected = input.credentialId !== undefined ? this.credentialRecord(input.credentialId) : undefined
+    const owner = input.userId ?? selected?.userId ?? existing?.userId
     if (owner !== undefined && !this.store.get(userTable, owner)) throw new Error('社区用户不存在')
     const userId = owner ?? id
     this.mutable(id)
+    if (selected) this.ensureCredentialAvailable(selected.id)
     this.updating.add(id)
+    let lockingCredential: string | undefined
     try {
       const previousProfile = existing?.profileId ?? cloudGenshinProvider.id
-      const profile = profileFor(input.profileId ?? previousProfile)
+      const selectedChannel = selected && channelsById.get(selected.channelId)
+      const selectedProfile = selectedChannel?.profiles.length === 1 ? selectedChannel.profiles[0].id : undefined
+      const profile = profileFor(input.profileId ?? (existing ? previousProfile : selectedProfile))
+      const channel = channelsByProfile.get(profile.id)!
       const changingProfile = !!existing && profile.id !== previousProfile
-      const roleUid = input.roleUid?.trim() ?? (changingProfile ? undefined : existing?.roleUid)
-      const server = input.server?.trim() ?? (changingProfile ? undefined : existing?.server)
+      const isCloud = channel.id === 'cloud-genshin'
+      const roleUid = isCloud ? undefined : (input.roleUid?.trim() ?? (changingProfile ? undefined : existing?.roleUid)) || undefined
+      const server = isCloud ? undefined : (input.server?.trim() ?? (changingProfile ? undefined : existing?.server)) || undefined
       if ((profile.roleRequired || roleUid) && !/^\d{1,32}$/u.test(roleUid ?? '')) throw new Error('请输入有效的游戏角色 UID')
       if ((profile.serverRequired || server) && !/^[\w-]{1,40}$/u.test(server ?? '')) throw new Error('请输入有效的服务器标识')
       profile.validateRole?.({ roleUid, server })
+      if (selected && input.credential) throw new Error('已有凭据请在社区凭据页面更新')
+
+      const previous = existing && this.store.get<Credential>(credentialTable, existing.credentialId)
       const replacement = input.credential ? profile.validateCredential(input.credential) : undefined
-      if (changingProfile && !replacement) throw new Error('更换游戏时请填写相应的社区凭据')
-      const credential = replacement ? await this.vault.seal(id, replacement) : existing?.credential
-      if (!credential) throw new Error('请输入已授权的社区凭据')
-      const changedTarget = !!replacement || changingProfile || (roleUid || undefined) !== existing?.roleUid || (server || undefined) !== existing?.server
+      let credential = selected ?? previous
+      let credentialChange: Credential | undefined
+      if (replacement) {
+        const reusable = previous?.implicit && this.rolesForCredential(previous.id).every(role => role.id === id) ? previous : undefined
+        const credentialId = reusable?.id ?? (existing ? randomUUID() : id)
+        if (reusable) {
+          lockingCredential = reusable.id
+          this.credentialUpdates.add(lockingCredential)
+        }
+        const sealed = await this.vault.seal(credentialId, replacement)
+        credential = credentialChange = { id: credentialId, userId, name: reusable?.name ?? name, channelId: channel.id, credential: sealed, implicit: true }
+      }
+      if (!credential) throw new Error('请选择或填写已授权的社区凭据')
+      if (credential.channelId !== channel.id) throw new Error('所选凭据不支持该游戏的社区渠道')
+      if (credential.userId !== userId) {
+        if (selected || this.rolesForCredential(credential.id).some(role => role.id !== id)) {
+          throw new Error('请选择目标用户自己的同渠道社区凭据')
+        }
+        credentialChange = { ...credential, userId }
+      }
+      const credentialId = credential.id
+      const changedTarget = changingProfile || roleUid !== existing?.roleUid || server !== existing?.server
       this.abort.signal.throwIfAborted()
       return this.store.transaction(() => {
         if (owner !== undefined) {
@@ -160,16 +308,21 @@ export class CommunitySignIn {
         } else {
           this.store.put<CommunityUser>(userTable, { id: userId, name })
         }
+        const duplicate = this.rolesForCredential(credentialId).some(role => role.id !== id && (role.profileId ?? cloudGenshinProvider.id) === profile.id
+          && (isCloud || role.roleUid === roleUid && role.server === server))
+        if (duplicate) throw new Error('该凭据已添加同一个游戏角色')
+        if (credentialChange) this.store.put<Credential>(credentialTable, credentialChange)
         if (changedTarget) {
           this.store.remove(resultTable, id)
           this.store.remove(activityTable, id)
         }
-        const account = this.store.put<Account>(accountTable, { ...existing, id, userId, name, profileId: profile.id, roleUid: roleUid || undefined,
-          server: server || undefined, enabled: input.enabled ?? existing?.enabled ?? true, credential,
+        const account = this.store.put<Account>(accountTable, { ...existing, id, userId, credentialId, name, profileId: profile.id, roleUid,
+          server, enabled: input.enabled ?? existing?.enabled ?? true,
           lastScheduledDay: changedTarget ? undefined : existing?.lastScheduledDay })
         return this.expose(account)
       })
     } finally {
+      if (lockingCredential) this.credentialUpdates.delete(lockingCredential)
       this.updating.delete(id)
     }
   }
@@ -189,16 +342,22 @@ export class CommunitySignIn {
 
   remove(id: string) {
     this.mutable(id)
-    this.account(id)
+    const account = this.account(id)
     this.store.transaction(() => {
       this.store.remove(accountTable, id)
       this.store.remove(resultTable, id)
       this.store.remove(activityTable, id)
+      this.removeUnusedImplicitCredential(account.credentialId)
     })
   }
 
   private async target(account: Account) {
-    const credential = await this.vault.reveal(account.id, account.credential).catch(() => undefined)
+    const record = this.store.get<Credential>(credentialTable, account.credentialId)
+    const profileId = account.profileId ?? cloudGenshinProvider.id
+    if (!record || record.userId !== account.userId || channelsByProfile.get(profileId)?.id !== record.channelId) {
+      throw new ProviderError('该游戏角色尚未关联有效的社区凭据', 'unavailable')
+    }
+    const credential = await this.vault.reveal(record.id, record.credential).catch(() => undefined)
     this.abort.signal.throwIfAborted()
     if (!credential) throw new ProviderError('无法读取社区凭据，请重新配置', 'unavailable')
     return { credential, roleUid: account.roleUid, server: account.server }
@@ -282,7 +441,7 @@ export class CommunitySignIn {
       const account = this.store.get<Account>(accountTable, id)
       const { day, time } = providerClock(this.clock())
       if (!account?.enabled || !account.dailyAt || time < account.dailyAt || account.lastScheduledDay === day
-        || this.running.has(id) || this.updating.has(id) || this.reading.has(id)) continue
+        || this.roleBusy(id) || this.credentialUpdates.has(account.credentialId)) continue
       this.store.put<Account>(accountTable, { ...account, lastScheduledDay: day })
       changed = true
       await this.run(id)
