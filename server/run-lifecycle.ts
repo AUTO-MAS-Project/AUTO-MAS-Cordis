@@ -1,4 +1,5 @@
 import type { Script } from './execution.ts'
+import type { WorkflowContext } from './workflow-model.ts'
 
 export type RunOutcome = 'success' | 'error' | 'cancelled'
 export const runPhases = ['prepare-game', 'start-script', 'complete-script', 'finish-task'] as const
@@ -16,6 +17,7 @@ export type RunStageEvent = {
   status: RunStageStatus
   at: string
   message?: string
+  workflow?: Readonly<WorkflowContext>
 }
 
 export type RunOptions = {

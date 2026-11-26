@@ -5,6 +5,7 @@ import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Store, type Row } from './storage.ts'
 import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent } from './run-lifecycle.ts'
+import type { WorkflowContext } from './workflow-model.ts'
 
 export type Script = Row & {
   name: string
@@ -19,6 +20,7 @@ export type Script = Row & {
   loginAccount?: string
   enabled?: boolean
   timeoutSeconds?: number
+  workflow?: WorkflowContext
 }
 
 export type Run = Row & {
@@ -31,6 +33,7 @@ export type Run = Row & {
   logs: string[]
   stages?: RunStageEvent[]
   output?: unknown
+  workflow?: WorkflowContext
 }
 
 declare module 'cordis' {
@@ -176,7 +179,8 @@ export class Runner {
     if (keys.some(key => this.claimed.has(key) || (key.startsWith('path:') && [...this.claimed].some(held =>
       held.startsWith('path:') && (held.startsWith(key.endsWith(sep) ? key : key + sep) || key.startsWith(held.endsWith(sep) ? held : held + sep)),
     )))) throw new Error('脚本、工作目录或设备已被占用')
-    const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, status: 'running', started: new Date().toISOString(), logs: [], stages: [] }
+    const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
+      workflow: script.workflow && Object.freeze(script.workflow) }
     this.store.put('runs', run)
     keys.forEach(key => this.claimed.add(key))
     const controller = new AbortController()
@@ -209,7 +213,8 @@ export class Runner {
     }
     const report: NonNullable<RunOptions['report']> = (stage, status, message) => {
       const event = Object.freeze({ runId: run.id, scriptId: run.scriptId, adapter: original.adapter,
-        sequence: stages.length + 1, stage, status, at: new Date().toISOString(), ...(message ? { message: message.slice(0, 2000) } : {}) })
+        sequence: stages.length + 1, stage, status, at: new Date().toISOString(), ...(message ? { message: message.slice(0, 2000) } : {}),
+        ...(run.workflow ? { workflow: run.workflow } : {}) })
       stages.push(event)
       this.store.put('runs', run)
       this.changed()

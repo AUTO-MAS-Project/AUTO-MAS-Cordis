@@ -8,6 +8,17 @@ import type { Input } from './ui.ts'
 
 type Message = { type: 'started' } | { type: 'result'; json?: string } | { type: 'error'; message: string }
 
+export function decodeNodeModuleInput(raw: unknown): unknown {
+  try {
+    const nodeInput = typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : {}) : raw === undefined ? {} : raw
+    const encoded = JSON.stringify(nodeInput)
+    if (!encoded || Buffer.byteLength(encoded) > 64 * 1024) throw new Error()
+    return JSON.parse(encoded)
+  } catch {
+    throw new Error('流程节点输入必须是 64 KiB 以内的 JSON')
+  }
+}
+
 async function prepare(input: Input) {
   const source = optionalText(input.modulePath)
   if (!isAbsolute(source) || !['.mjs', '.js', '.cjs'].includes(extname(source).toLowerCase())) {
@@ -15,17 +26,7 @@ async function prepare(input: Input) {
   }
   const modulePath = await realpath(source)
   if (!(await stat(modulePath)).isFile()) throw new Error('流程节点必须是普通文件')
-  const raw = input.nodeInput
-  let nodeInput: unknown
-  try {
-    nodeInput = typeof raw === 'string' ? (raw.trim() ? JSON.parse(raw) : {}) : raw ?? {}
-    const encoded = JSON.stringify(nodeInput)
-    if (!encoded || Buffer.byteLength(encoded) > 64 * 1024) throw new Error()
-    nodeInput = JSON.parse(encoded)
-  } catch {
-    throw new Error('流程节点输入必须是 64 KiB 以内的 JSON')
-  }
-  return { modulePath, nodeInput }
+  return { modulePath, nodeInput: decodeNodeModuleInput(input.nodeInput) }
 }
 
 export const nodeModule: AdapterSpec = {
@@ -35,6 +36,7 @@ export const nodeModule: AdapterSpec = {
     { key: 'nodeInput', label: '节点输入（JSON）', kind: 'textarea', hint: '传入模块的 input 参数。' },
   ],
   prepare,
+  async validateRun(script) { await prepare({ ...script, ...script.adapterConfig as Input | undefined }) },
   async run(script, { signal, started, log, output }) {
     const { modulePath, nodeInput } = await prepare({ ...script, ...script.adapterConfig as Input | undefined })
     signal.throwIfAborted()

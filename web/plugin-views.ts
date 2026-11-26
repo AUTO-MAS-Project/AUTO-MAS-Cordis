@@ -4,6 +4,7 @@ const targets = defineAsyncComponent(() => import('./plugin-pages/TargetsPage.vu
 
 export const pluginViews = new Map<string, Component>([
   ['builtin:scheduler', defineAsyncComponent(() => import('./plugin-pages/SchedulerPage.vue'))],
+  ['builtin:workflows', defineAsyncComponent(() => import('./plugin-pages/WorkflowPage.vue'))],
   ['builtin:scripts', defineAsyncComponent(() => import('./plugin-pages/ScriptsPage.vue'))],
   ['builtin:emulators', targets],
   ['builtin:games', targets],

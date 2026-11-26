@@ -5,6 +5,8 @@ import { Scheduler } from '../scheduler.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
+import { WorkflowEngine, type WorkflowNodeLibrary } from '../workflow-engine.ts'
+import { workflowPages } from '../workflow-pages.ts'
 
 const schedulerConfig = Schema.intersect([
   Schema.object({
@@ -18,15 +20,20 @@ const schedulerConfig = Schema.intersect([
 ])
 
 export default function createFeature({ consumeSchedulerStartup, publish }: FeatureRuntime): Feature {
-  return { id: 'scheduler', name: '调度中心', description: '一次性任务、范围选择和定时调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.store', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler'], apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+  return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.store', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow'], apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+    const scripts = ctx.get('mas.scripts') as ScriptManager
     const engine = new Scheduler(store(ctx), runner(ctx), { ...config, changed: publish,
-      startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts: ctx.get('mas.scripts') as ScriptManager })
+      startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts })
+    const workflow = new WorkflowEngine(store(ctx), runner(ctx), scripts, { changed: publish,
+      warn: error => ctx.logger('scheduler').warn(error), library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
     ctx.provide('mas.scheduler', engine)
+    ctx.provide('mas.workflow', workflow)
     ctx.effect(() => {
-      const timer = setInterval(() => engine.tick(), config.checkIntervalMs)
+      const timer = setInterval(() => { engine.tick(); workflow.tick() }, config.checkIntervalMs)
       timer.unref()
-      return async () => { clearInterval(timer); await engine.close() }
+      return async () => { clearInterval(timer); await Promise.all([engine.close(), workflow.close()]) }
     })
     runPages(ctx, engine)
+    workflowPages(ctx, workflow)
   } } }
 }

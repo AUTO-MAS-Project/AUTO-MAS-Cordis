@@ -2,8 +2,9 @@ import { homedir } from 'node:os'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { delimiter, isAbsolute, relative, sep } from 'node:path'
 import { Store, type Row } from './storage.ts'
+import { workflowCollections } from './workflow-model.ts'
 
-const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games'] as const
+const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulators', 'games', ...workflowCollections] as const
 
 export function makeBackup(store: Store) {
   const data = Object.fromEntries(collections.map(name => [name, store.list(name)]))

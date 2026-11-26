@@ -11,6 +11,7 @@ import { createBuiltinLoader } from './builtin-loader.ts'
 import type { Feature } from './features.ts'
 import type { Runner } from './execution.ts'
 import type { Scheduler } from './scheduler.ts'
+import type { WorkflowEngine } from './workflow-engine.ts'
 import { Store, type Row } from './storage.ts'
 import { viewAssetPrefix, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
@@ -208,7 +209,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     acquire() {
       const execution = context.get('mas.runner') as Runner | undefined
       const scheduling = context.get('mas.scheduler') as Scheduler | undefined
-      if (!pluginsReady || !publishing || adding.size || execution?.busy() || scheduling?.busy()) return
+      const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
+      if (!pluginsReady || !publishing || adding.size || execution?.busy() || scheduling?.busy() || workflow?.busy()) return
       hotReloading = true
       return () => { hotReloading = false }
     },
@@ -249,7 +251,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   function preventBusyReconfiguration(id: string) {
     const execution = context.get('mas.runner') as Runner | undefined
     const scheduling = context.get('mas.scheduler') as Scheduler | undefined
-    if ((execution?.busy() || scheduling?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui', 'maa-updates'].includes(id))) {
+    const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
+    if ((execution?.busy() || scheduling?.busy() || workflow?.busy()) && (catalog.get(id)?.adapter || ['scheduler', 'execution', 'webui', 'maa-updates'].includes(id))) {
       throw new Error('仍有任务运行，请完成或停止任务后再更改该插件')
     }
   }
@@ -590,11 +593,12 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       await loader.await()
     }
     const scheduler = context.get('mas.scheduler') as Scheduler | undefined
+    const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
     const runner = context.get('mas.runner') as Runner | undefined
     for (const client of ws.clients) client.terminate()
     ws.close()
     await Promise.all([
-      scheduler?.close(), runner?.close(),
+      scheduler?.close(), workflow?.close(), runner?.close(),
       new Promise<void>(resolve => server.close(() => resolve())),
     ])
     try {
