@@ -34,6 +34,7 @@ export interface PageLink {
   label: string
   href: string
   primary?: boolean
+  external?: boolean
 }
 
 export interface PluginSummary {

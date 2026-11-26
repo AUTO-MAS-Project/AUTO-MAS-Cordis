@@ -20,7 +20,7 @@ export type Component = {
   columns?: { key: string; label: string }[]; rowActions?: { id?: string; href?: string; label: string; result?: boolean; visibleWhen?: Field['visibleWhen'] }[]
 }
 export type PageTab = { id: string; label: string; href: string }
-export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
+export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
 
 export const viewAssetPrefix = '/api/ui/v1/views/'
 const assets = new Map(Object.entries({

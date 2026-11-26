@@ -9,6 +9,7 @@ import { sklandProviders } from './skland.ts'
 import { CredentialVault, type EncryptedCredential } from './vault.ts'
 
 const accountTable = 'community-accounts'
+const userTable = 'community-users'
 const resultTable = 'community-results'
 const activityTable = 'community-activity'
 const activityLabels = { success: '已获取', failed: '查询失败', verification: '需要验证', unavailable: '暂不可用' }
@@ -17,11 +18,12 @@ const profilesById = new Map(availableProfiles.map(profile => [profile.id, profi
 const shanghai = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 })
-type Account = Row & { name: string; enabled: boolean; credential: EncryptedCredential; profileId?: string; roleUid?: string; server?: string;
+type CommunityUser = Row & { name: string }
+type Account = Row & { name: string; userId: string; enabled: boolean; credential: EncryptedCredential; profileId?: string; roleUid?: string; server?: string;
   dailyAt?: string; lastScheduledDay?: string }
 type Result = Row & CommunitySignResult & { day: string; time: string }
 export type ActivityRecord = Row & { status: keyof typeof activityLabels; time: string; snapshotTime?: string; message?: string; metrics: CommunityMetric[] }
-type AccountChange = { id?: string; name: string; credential?: string; enabled?: boolean; profileId?: string; roleUid?: string; server?: string }
+type AccountChange = { id?: string; name: string; userId?: string; credential?: string; enabled?: boolean; profileId?: string; roleUid?: string; server?: string }
 
 function profileFor(id = cloudGenshinProvider.id) {
   const profile = profilesById.get(id)
@@ -52,6 +54,13 @@ export class CommunitySignIn {
     this.request = request
     this.clock = clock
     this.pause = pause
+    const legacy = store.list<Account>(accountTable).filter(account => !account.userId)
+    if (legacy.length) store.transaction(() => {
+      for (const account of legacy) {
+        if (!store.get(userTable, account.id)) store.put<CommunityUser>(userTable, { id: account.id, name: account.name })
+        store.put<Account>(accountTable, { ...account, userId: account.id })
+      }
+    })
   }
 
   private account(id: string): Account {
@@ -70,7 +79,8 @@ export class CommunitySignIn {
     const activity = this.store.get<ActivityRecord>(activityTable, account.id)
     const profile = profilesById.get(account.profileId ?? cloudGenshinProvider.id)
     return {
-      id: account.id, name: account.name, profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
+      id: account.id, name: account.name, userId: account.userId, userName: this.store.get<CommunityUser>(userTable, account.userId)?.name,
+      profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
       provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, enabled: account.enabled,
       dailyAt: account.dailyAt, status: latest && signLabels[latest.status], time: latest?.time, message: latest?.message,
       canReadActivity: !!profile?.activity, activityStatus: activity ? activityLabels[activity.status] : undefined,
@@ -79,6 +89,41 @@ export class CommunitySignIn {
   }
 
   profiles() { return availableProfiles }
+
+  users() {
+    const users = this.store.list<CommunityUser>(userTable)
+    const summaries = new Map(users.map(({ id, name }) => [id, { id, name, credentialCount: 0, providers: new Set<string>() }]))
+    for (const account of this.store.list<Account>(accountTable)) {
+      const summary = summaries.get(account.userId)
+      if (!summary) continue
+      summary.credentialCount++
+      const provider = profilesById.get(account.profileId ?? cloudGenshinProvider.id)
+      if (provider) summary.providers.add(provider.platform)
+    }
+    return [...summaries.values()].map(summary => ({ ...summary, providers: [...summary.providers] }))
+  }
+
+  user(id: string) {
+    return this.users().find(user => user.id === id)
+  }
+
+  saveUser(input: { id?: string; name: string }) {
+    this.abort.signal.throwIfAborted()
+    const name = input.name.trim()
+    if (!name || name.length > 100) throw new Error('请输入不超过 100 个字符的用户称呼')
+    if (input.id !== undefined && !this.store.get(userTable, input.id)) throw new Error('社区用户不存在')
+    const id = input.id ?? randomUUID()
+    this.store.put<CommunityUser>(userTable, { id, name })
+    return this.user(id)!
+  }
+
+  removeUser(id: string) {
+    this.abort.signal.throwIfAborted()
+    const user = this.user(id)
+    if (!user) throw new Error('社区用户不存在')
+    if (user.credentialCount) throw new Error('请先移动或删除该用户的社区凭据')
+    this.store.remove(userTable, id)
+  }
 
   list() {
     return this.store.list<Account>(accountTable).map(account => this.expose(account))
@@ -89,6 +134,9 @@ export class CommunitySignIn {
     if (!name || name.length > 100) throw new Error('请输入不超过 100 个字符的称呼')
     const existing = input.id ? this.account(input.id) : undefined
     const id = existing?.id ?? randomUUID()
+    const owner = input.userId ?? existing?.userId
+    if (owner !== undefined && !this.store.get(userTable, owner)) throw new Error('社区用户不存在')
+    const userId = owner ?? id
     this.mutable(id)
     this.updating.add(id)
     try {
@@ -107,11 +155,16 @@ export class CommunitySignIn {
       const changedTarget = !!replacement || changingProfile || (roleUid || undefined) !== existing?.roleUid || (server || undefined) !== existing?.server
       this.abort.signal.throwIfAborted()
       return this.store.transaction(() => {
+        if (owner !== undefined) {
+          if (!this.store.get(userTable, userId)) throw new Error('社区用户不存在')
+        } else {
+          this.store.put<CommunityUser>(userTable, { id: userId, name })
+        }
         if (changedTarget) {
           this.store.remove(resultTable, id)
           this.store.remove(activityTable, id)
         }
-        const account = this.store.put<Account>(accountTable, { ...existing, id, name, profileId: profile.id, roleUid: roleUid || undefined,
+        const account = this.store.put<Account>(accountTable, { ...existing, id, userId, name, profileId: profile.id, roleUid: roleUid || undefined,
           server: server || undefined, enabled: input.enabled ?? existing?.enabled ?? true, credential,
           lastScheduledDay: changedTarget ? undefined : existing?.lastScheduledDay })
         return this.expose(account)

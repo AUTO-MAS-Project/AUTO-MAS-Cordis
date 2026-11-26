@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, Warning } from '@element-plus/icons-vue'
+import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
@@ -45,9 +45,18 @@ const activeNav = computed(() => {
   return branch[0]?.id
 })
 const pageLinks = computed(() => (currentPage.value?.links ?? []).flatMap(link => {
-  const href = internalHref(link.href)
-  return href ? [{ ...link, href }] : []
+  const external = link.external === true
+  const href = external ? externalHttps(link.href) : internalHref(link.href)
+  return href ? [{ ...link, href, external }] : []
 }))
+function externalHttps(href: string) {
+  try {
+    const url = new URL(href)
+    if (url.protocol === 'https:' && !url.username && !url.password) return url.href
+  } catch {
+    return undefined
+  }
+}
 const groups = computed(() => {
   const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
   const system = ['plugins', 'logger', 'settings']
@@ -653,7 +662,10 @@ watch([currentPage, needsLogin], ([page, locked]) => {
               <h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1>
               <p v-if="currentPage.description">{{ currentPage.description }}</p>
               <div v-if="pageLinks.length" class="hero-links">
-                <a v-for="link in pageLinks" :key="link.href" class="hero-link" :href="link.href">{{ link.label }}<ArrowRight aria-hidden="true" /></a>
+                <a v-for="link in pageLinks" :key="link.href" class="hero-link" :href="link.href"
+                  :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
+                  {{ link.label }}<component :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
+                </a>
               </div>
             </div>
             <div class="hero-graphic" aria-hidden="true">
@@ -672,8 +684,9 @@ watch([currentPage, needsLogin], ([page, locked]) => {
               <div><h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1><p v-if="currentPage.description">{{ currentPage.description }}</p></div>
             </div>
             <div v-if="pageLinks.length" class="page-links">
-              <a v-for="link in pageLinks" :key="link.href" :href="link.href" class="page-link" :class="{ 'page-link-primary': link.primary }">
-                {{ link.label }}<ArrowRight v-if="link.primary" aria-hidden="true" />
+              <a v-for="link in pageLinks" :key="link.href" :href="link.href" class="page-link" :class="{ 'page-link-primary': link.primary }"
+                :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
+                {{ link.label }}<component v-if="link.external || link.primary" :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
               </a>
             </div>
             <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab" />

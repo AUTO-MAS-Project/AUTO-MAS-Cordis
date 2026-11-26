@@ -37,13 +37,22 @@ test('encrypts the supplied credential, uses the legacy provider flow, and skips
     assert.doesNotMatch(JSON.stringify(account), /placeholder-only/)
     assert.doesNotMatch(JSON.stringify(store.list('community-accounts')), /placeholder-only/)
     assert.equal((await readFile(join(root, '.community-key'))).length, 32)
+    controller.schedule(account.id, '13:45')
     const legacy = store.get('community-accounts', account.id)!
+    const originalCredential = legacy.credential
     delete legacy.profileId
+    if (typeof legacy.userId === 'string') store.remove('community-users', legacy.userId)
+    delete legacy.userId
     store.put('community-accounts', legacy)
     await controller.close()
 
     controller = new CommunitySignIn(root, store, transport, at, async () => {})
     assert.equal(controller.list()[0].profileId, 'cloud-genshin')
+    assert.equal(controller.list()[0].userId, account.id)
+    assert.equal(controller.list()[0].dailyAt, '13:45')
+    assert.equal(controller.user(account.id)?.name, 'Fixture')
+    assert.equal(controller.user(account.id)?.credentialCount, 1)
+    assert.deepEqual(store.get('community-accounts', account.id)?.credential, originalCredential)
     const completed = await controller.run(account.id)
     assert.equal(completed.status, 'success')
     assert.equal(completed.gainSeconds, 900)
@@ -54,6 +63,103 @@ test('encrypts the supplied credential, uses the legacy provider flow, and skips
     assert.doesNotMatch(JSON.stringify(controller.list()), /placeholder-only/)
   } finally {
     await controller?.close()
+    store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('groups multiple providers under one community user and moves an entry with its schedule and results', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mas-community-users-'))
+  const store = new Store(root)
+  const credential = JSON.stringify({
+    cookie: 'account_id_v2=123; cookie_token_v2=group-sign-fixture; stoken=v2_group-notes-fixture; mid=group-user-fixture',
+    deviceId: 'group-device-fixture', deviceFp: 'group-fp-fixture',
+  })
+  let requests = 0
+  const fetchFixture: typeof fetch = async (input, init) => {
+    const url = new URL(String(input))
+    requests++
+    assert.equal(init?.method, 'GET')
+    assert.match(new Headers(init?.headers).get('cookie') ?? '', /group-sign-fixture/)
+    if (url.pathname.endsWith('/info')) return packet({ is_sign: true })
+    assert.equal(url.pathname, '/game_record/app/genshin/api/dailyNote')
+    return packet({ current_resin: 50, max_resin: 200 })
+  }
+  let community = new CommunitySignIn(root, store, fetchFixture, at)
+  try {
+    const first = await community.saveUser({ name: '测试账号组' })
+    const second = await community.saveUser({ name: '次账号组' })
+    await assert.rejects(async () => community.saveUser({ id: '', name: '无效用户' }), /用户不存在/)
+    await assert.rejects(community.save({ name: '无效凭据', credential: token, userId: '' }), /用户不存在/)
+    assert.equal(community.user('missing'), undefined)
+    assert.equal(community.user(first.id)?.credentialCount, 0)
+    const cloud = await community.save({ name: '测试云原神', credential: token, userId: first.id })
+    const genshin = await community.save({ name: '测试原神', credential, userId: first.id,
+      profileId: 'miyoushe-genshin', roleUid: '123456', server: 'cn_gf01' })
+    assert.deepEqual(community.list().map(entry => entry.userId), [first.id, first.id])
+    const grouped = community.user(first.id)!
+    assert.equal(grouped.credentialCount, 2)
+    assert.deepEqual([...grouped.providers].sort(), ['云原神', '米游社'].sort())
+    assert.doesNotMatch(JSON.stringify(community.users()), /placeholder-only|group-sign-fixture|group-device-fixture/)
+    await assert.rejects(async () => community.removeUser(first.id))
+    const renamed = await community.saveUser({ id: first.id, name: '修改后的账号组' })
+    assert.equal(renamed.id, first.id)
+    assert.equal(community.user(first.id)?.name, '修改后的账号组')
+    assert.equal(community.user(first.id)?.credentialCount, 2)
+
+    community.schedule(genshin.id, '09:30')
+    assert.equal((await community.run(genshin.id)).status, 'already')
+    const signResult = store.get('community-results', genshin.id)
+    const activity = await community.refreshActivity(genshin.id)
+    const encrypted = store.get('community-accounts', genshin.id)?.credential
+    assert.ok(signResult)
+    assert.ok(encrypted)
+    assert.equal(requests, 2)
+    assert.deepEqual(activity.metrics, [{ label: '原粹树脂', value: '50 / 200' }])
+
+    await assert.rejects(community.save({ id: genshin.id, name: genshin.name, userId: 'missing' }))
+    assert.equal(community.list().find(entry => entry.id === genshin.id)?.userId, first.id)
+    const moved = await community.save({ id: genshin.id, name: genshin.name, userId: second.id })
+    assert.equal(moved.userId, second.id)
+    assert.equal(moved.dailyAt, '09:30')
+    assert.equal(community.user(first.id)?.credentialCount, 1)
+    assert.equal(community.user(second.id)?.credentialCount, 1)
+    assert.deepEqual(store.get('community-accounts', genshin.id)?.credential, encrypted)
+    assert.deepEqual(store.get('community-results', genshin.id), signResult)
+    assert.deepEqual(community.activity(genshin.id), activity)
+    assert.equal(requests, 2)
+
+    await community.close()
+    community = new CommunitySignIn(root, store, fetchFixture, at)
+    assert.equal(community.list().find(entry => entry.id === genshin.id)?.userId, second.id)
+    assert.equal(community.user(second.id)?.credentialCount, 1)
+    assert.equal((await community.run(genshin.id)).status, 'already')
+    assert.equal(requests, 2)
+    community.remove(cloud.id)
+    await community.removeUser(first.id)
+    assert.equal(community.user(first.id), undefined)
+    assert.equal(community.user(second.id)?.credentialCount, 1)
+  } finally {
+    await community.close()
+    store.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('rejects an in-flight credential write after its empty community user is removed', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'mas-community-owner-race-'))
+  const store = new Store(root)
+  const community = new CommunitySignIn(root, store, async () => assert.fail('credential storage must stay local'), at)
+  try {
+    const owner = community.saveUser({ name: '待删除用户' })
+    const pending = community.save({ name: '待保存凭据', credential: token, userId: owner.id })
+    // Save yields to the credential vault before inserting the attached entry.
+    community.removeUser(owner.id)
+    await assert.rejects(pending, /用户不存在/)
+    assert.equal(community.user(owner.id), undefined)
+    assert.deepEqual(community.list(), [])
+  } finally {
+    await community.close()
     store.close()
     await rm(root, { recursive: true, force: true })
   }
