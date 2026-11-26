@@ -81,7 +81,8 @@ export function workspace(ctx: Context) {
   const summary = (script: Script, accounts = scripts.listAccounts(script.id).length) => {
     const spec = adapters.get(script.adapter)
     const canEdit = !!spec
-    return { id: script.id, name: script.name, adapter: spec?.title ?? script.adapter, canEdit, canReconfigure: !spec && script.adapter === 'legacy',
+    return { id: script.id, name: script.name, adapter: spec?.title ?? script.adapter, adapterIcon: spec?.icon,
+      canEdit, canReconfigure: !spec && script.adapter === 'legacy',
       runnable: canEdit && script.enabled !== false && !spec?.supports?.(), enabled: script.enabled !== false,
       accounts }
   }

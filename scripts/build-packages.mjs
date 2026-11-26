@@ -117,6 +117,11 @@ async function buildPlugin(id, source) {
   const from = `./server/${source.replace(/^\.\//u, '').replace(/\.ts$/u, '.js')}`
   await write(join(dist, 'index.js'), id === 'hmr' ? `export { createHmrFeature } from ${JSON.stringify(from)};\n`
     : `export { default } from ${JSON.stringify(from)};\n`)
+  const iconPath = join('builtin-plugins', 'icons', `${id}.png`)
+  const icon = await readFile(join(sourceRoot, iconPath)).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+  })
+  if (icon) await write(join(server, iconPath), icon)
   if (id === 'theme-suzuran') await cp(join(sourceRoot, 'themes', 'suzuran'), join(server, 'themes', 'suzuran'), { recursive: true })
   if (id === 'webui') await cp(join(root, 'dist', 'web'), join(dist, 'web'), { recursive: true })
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))

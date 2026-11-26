@@ -195,7 +195,7 @@ test('manage accounts inline from the compact script accordion', async ({ page }
   }
   const firstName = '巡检托管甲组'
   const secondName = '巡检托管乙组'
-  const first = await call<{ id: string }>('actions', 'scripts.create', { name: firstName, command: process.execPath })
+  const first = await call<{ id: string }>('actions', 'scripts.create', { name: firstName, adapter: 'maa', task: 'daily' })
   const second = await call<{ id: string }>('actions', 'scripts.create', { name: secondName, command: process.execPath })
   const remark = '晨间巡检特有备注'
   const otherRemark = '晚间巡检独立备注'
@@ -213,6 +213,12 @@ test('manage accounts inline from the compact script accordion', async ({ page }
   const collapseAll = list.getByRole('button', { name: '一键收起', exact: true })
   const firstAccount = firstGroup.getByRole('listitem').filter({ hasText: remark })
   const secondAccount = secondGroup.getByRole('listitem').filter({ hasText: otherRemark })
+  const firstLogo = firstGroup.locator('.script-adapter-icon img')
+  await expect(firstLogo).toBeVisible()
+  await expect(firstLogo).toHaveAttribute('src', /\/api\/ui\/v1\/views\/adapter-maa-icon\/[^/]+\/maa\.png$/u)
+  await expect.poll(() => firstLogo.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0)
+  const firstIconUrl = await firstLogo.evaluate((image: HTMLImageElement) => image.src)
+  await expect(secondGroup.locator('.script-adapter-icon svg')).toBeVisible()
   await expect(page.getByRole('link', { name: '新建托管', exact: true })).toBeVisible()
   await expect(search).toBeVisible()
   await expandAll.click()
@@ -262,6 +268,19 @@ test('manage accounts inline from the compact script accordion', async ({ page }
   await firstAccount.getByRole('link', { name: '编辑', exact: true }).click()
   await expect(page).toHaveURL(`${address}${editor}`)
   await expect(page.getByRole('region', { name: '账号配置' }).getByLabel('账号备注', { exact: true })).toHaveValue(remark)
+
+  await page.goBack()
+  await expect(page).toHaveURL(`${address}/scripts`)
+  await expect(firstLogo).toBeVisible()
+  try {
+    await call('actions', 'plugins.toggle', { id: 'maa', enabled: false })
+    await expect(firstLogo).toHaveCount(0)
+    await expect(firstGroup.locator('.script-adapter-icon svg')).toBeVisible()
+    const retiredIcon = await page.request.get(firstIconUrl)
+    expect(retiredIcon.status()).toBe(404)
+  } finally {
+    await call('actions', 'plugins.toggle', { id: 'maa', enabled: true })
+  }
 })
 
 test('a plan index previews task order and opens a schema-driven editor', async ({ page }) => {

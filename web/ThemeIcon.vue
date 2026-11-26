@@ -7,7 +7,8 @@ const failed = reactive(new Set<string>())
 const displayed = computed(() => [props.src, props.fallbackSrc].find(source => source && !failed.has(source)))
 
 function imageFailed(event: Event) {
-  failed.add((event.currentTarget as HTMLImageElement).src)
+  const source = (event.currentTarget as HTMLImageElement).getAttribute('src')
+  if (source) failed.add(source)
 }
 </script>
 

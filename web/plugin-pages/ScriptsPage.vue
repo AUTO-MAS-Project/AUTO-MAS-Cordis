@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, reactive, ref, watch } from 'vue'
-import { ArrowRight, Search, VideoPlay } from '@element-plus/icons-vue'
+import { ArrowRight, Collection, Search, VideoPlay } from '@element-plus/icons-vue'
 import { act, errorMessage, type Page } from '../api'
+import ThemeIcon from '../ThemeIcon.vue'
 import { usePageList } from './usePageList'
 import './management.css'
 
@@ -10,6 +11,7 @@ type ScriptEntry = {
   id: string
   name: string
   adapter: string
+  adapterIcon?: string
   enabled: boolean
   accounts: number
   canEdit: boolean
@@ -133,6 +135,11 @@ async function setParticipation(account: AccountEntry, value: unknown) {
               :aria-label="`${isExpanded(group) ? '收起' : '展开'} ${group.script.name} 的账号`" @click="setExpanded(group, !isExpanded(group))">
               <ArrowRight aria-hidden="true" />
             </button>
+            <span class="script-adapter-icon" aria-hidden="true">
+              <ThemeIcon :src="group.script.adapterIcon" class="script-adapter-image">
+                <Collection />
+              </ThemeIcon>
+            </span>
             <div class="script-group-name">
               <div class="script-title">
                 <h3>{{ group.script.name }}</h3>
@@ -208,6 +215,19 @@ async function setParticipation(account: AccountEntry, value: unknown) {
 .script-expand:hover, .script-expand[aria-expanded='true'] { color: var(--mas-primary); background: var(--mas-selected); }
 .script-expand svg { transition: transform 150ms ease; }
 .script-expand[aria-expanded='true'] svg { transform: rotate(90deg); }
+.script-adapter-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  overflow: hidden;
+  border: 1px solid var(--mas-border);
+  border-radius: 9px;
+  background: var(--mas-subtle);
+  color: var(--mas-primary);
+}
+.script-adapter-image { display: block; width: 100%; height: 100%; object-fit: contain; }
 .script-group-name { min-width: 0; overflow-wrap: anywhere; }
 .script-title, .script-counts { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 10px; }
 .script-title h3 { margin: 0; font-size: 15px; }
@@ -243,6 +263,7 @@ async function setParticipation(account: AccountEntry, value: unknown) {
   .script-list-controls .el-input { width: 100%; }
   .script-group-heading { padding-inline: 12px; gap: 6px 9px; }
   .script-expand { width: 37px; height: 37px; }
+  .script-adapter-icon { width: 32px; height: 32px; }
   .script-group-actions { padding-left: 0; gap: 2px 12px; }
   .script-accounts { padding-inline: 12px; }
   .script-account { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px; }

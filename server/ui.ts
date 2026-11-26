@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { realpathSync, watch } from 'node:fs'
 import { realpath, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
 
 export type Input = Record<string, unknown>
@@ -44,6 +44,7 @@ export class UiRegistry {
   routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input) => Promise<void>>()
   private resolvers = new Set<(path: string) => Page | undefined>()
   private clients = new Map<string, ClientView>()
+  private images = new Map<string, ClientView>()
   private readonly changed: () => void
 
   constructor(changed: () => void = () => {}) {
@@ -55,7 +56,7 @@ export class UiRegistry {
     if (!viewId.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
       || !['.js', '.mjs'].includes(extname(options.entry))) throw new Error('页面客户端注册无效')
     ctx.effect(() => {
-      if (this.clients.has(id)) throw new Error(`重复注册页面客户端: ${id}`)
+      if (this.clients.has(id) || this.images.has(id)) throw new Error(`重复注册页面客户端: ${id}`)
       this.clients.set(id, { ...options, root: realpathSync(options.root), revision: randomUUID() })
       return () => { this.clients.delete(id) }
     })
@@ -85,6 +86,21 @@ export class UiRegistry {
     })
   }
 
+  /** Publish one image owned by a plugin for the lifetime of its scope. */
+  image(ctx: Context, id: string, file: string) {
+    const entry = basename(file)
+    if (!viewId.test(id) || !isAbsolute(file) || !assetSegment.test(entry) || !assets.get(extname(entry))?.startsWith('image/')) {
+      throw new Error('插件图标声明无效')
+    }
+    const revision = randomUUID()
+    ctx.effect(() => {
+      if (this.images.has(id) || this.clients.has(id)) throw new Error(`重复注册插件图标: ${id}`)
+      this.images.set(id, { entry, root: realpathSync(dirname(file)), revision })
+      return () => { this.images.delete(id) }
+    })
+    return `${viewAssetPrefix}${id}/${revision}/${entry}`
+  }
+
   describePage(page: Page) {
     const client = page.view && this.clients.get(page.view)
     return { ...page, viewModule: client ? `${viewAssetPrefix}${page.view}/${client.revision}/${client.entry}` : undefined }
@@ -92,7 +108,9 @@ export class UiRegistry {
 
   async viewAsset(pathname: string) {
     const [id, revision, ...parts] = pathname.slice(viewAssetPrefix.length).split('/')
-    const client = this.clients.get(id)
+    const image = this.images.get(id)
+    if (image && (parts.length !== 1 || parts[0] !== image.entry)) return
+    const client = image ?? this.clients.get(id)
     if (!client || client.revision !== revision || !parts.length || !parts.every(part => assetSegment.test(part))) return
     const type = assets.get(extname(parts.at(-1)!))
     if (!type) return

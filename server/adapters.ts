@@ -1,11 +1,12 @@
 import type { Context } from 'cordis'
+import { fileURLToPath } from 'node:url'
 import type { Feature } from './features.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
-import type { Field, Input } from './ui.ts'
+import type { Field, Input, UiRegistry } from './ui.ts'
 import type { MaaRunInput } from './maa/project.ts'
 
 export type AdapterSpec = {
-  id: string; title: string; description: string; group?: string
+  id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
   prepare?: (input: Input) => Record<string, unknown> | Promise<Record<string, unknown>>
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
@@ -37,15 +38,17 @@ export class AdapterCatalog {
   }
 }
 
-export function adapterFeature(spec: AdapterSpec, services?: { inject: string[]; provide: string[]; apply(ctx: Context): void }): Feature {
+export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[]; provide?: string[]; apply?(ctx: Context): void; icon?: URL }): Feature {
   return { id: spec.id, name: spec.title, description: spec.description, adapter: true, component: {
-    inject: ['mas.runner', 'mas.adapters', ...services?.inject ?? []],
-    provide: services?.provide,
+    inject: ['mas.runner', 'mas.adapters', ...options?.inject ?? []],
+    provide: options?.provide,
     apply(ctx: Context) {
       const catalog = ctx.get('mas.adapters') as AdapterCatalog
       const runner = ctx.get('mas.runner') as Runner
+      const file = options?.icon
+      let icon: string | undefined
       ctx.effect(() => {
-        const deregister = catalog.register(spec)
+        const deregister = catalog.register(file ? { ...spec, get icon() { return icon ?? spec.icon } } : spec)
         const removeRunner = runner.register(spec.id, (script, options) => {
           const unavailable = spec.supports?.()
           if (unavailable) throw new Error(unavailable)
@@ -53,7 +56,16 @@ export function adapterFeature(spec: AdapterSpec, services?: { inject: string[];
         })
         return () => { removeRunner(); deregister() }
       })
-      services?.apply(ctx)
+      if (file) ctx.inject(['mas.ui'], scope => {
+        const ui = scope.get('mas.ui') as UiRegistry
+        if (!ui.image) return
+        const url = ui.image(scope, `adapter-${spec.id}-icon`, fileURLToPath(file))
+        scope.effect(() => {
+          icon = url
+          return () => { icon = undefined }
+        })
+      })
+      options?.apply?.(ctx)
     },
   } }
 }
