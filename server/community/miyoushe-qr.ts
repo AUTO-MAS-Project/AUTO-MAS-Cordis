@@ -1,4 +1,5 @@
-import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
+import { fetchMiyousheDeviceFp, registerMiyousheDevice } from './miyoushe-device.ts'
 import { miyousheProviders } from './miyoushe.ts'
 import { ProviderError, providerObject, readProviderJson, readProviderJsonWithHeaders, type ProviderContext } from './provider.ts'
 
@@ -9,12 +10,10 @@ const webCheckUrl = 'https://passport-api.miyoushe.com/account/ma-cn-passport/we
 const ltokenUrl = 'https://passport-api.mihoyo.com/account/auth/api/getLTokenBySToken'
 const cookieTokenUrl = 'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken'
 const multiTokenUrl = 'https://api-takumi.mihoyo.com/auth/api/getMultiTokenByLoginTicket'
-const deviceFpUrl = 'https://public-data-api.mihoyo.com/device-fp/api/getFp'
 
 const appId = 'bll8iq97cem8'
 const appVersion = '2.90.1'
 const appUserAgent = 'Mozilla/5.0 miHoYoBBS/2.90.1 Capture/2.2.0'
-const bbsUserAgent = 'Mozilla/5.0 (Linux; Android 12; Unspecified Device) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/2.99.1'
 const appSalt = 'xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs'
 const defaultWebDeviceFp = '38d7fa104e5d7'
 
@@ -276,55 +275,6 @@ async function supplementTokensByStoken(context: ProviderContext, cookies: Map<s
   addAliases(cookies)
 }
 
-async function fetchMiyousheDeviceFp(context: ProviderContext, device: string): Promise<string | undefined> {
-  const seedId = randomBytes(8).toString('hex')
-  const seedFp = randomBytes(7).toString('hex').slice(0, 13)
-  const extFields = {
-    userAgent: bbsUserAgent,
-    browserScreenSize: 243750,
-    maxTouchPoints: 5,
-    isTouchSupported: true,
-    browserLanguage: 'zh-CN',
-    browserPlat: 'Linux armv8l',
-    browserTimeZone: 'Asia/Shanghai',
-    webGlRender: 'Adreno (TM) 640',
-    webGlVendor: 'Qualcomm',
-    numOfPlugins: 0,
-    listOfPlugins: 'unknown',
-    screenRatio: 3,
-    deviceMemory: '4',
-    hardwareConcurrency: '8',
-    cpuClass: 'unknown',
-    ifNotTrack: 'unknown',
-    ifAdBlock: 0,
-    hasLiedResolution: 1,
-    hasLiedOs: 0,
-    hasLiedBrowser: 0,
-  }
-  const body = JSON.stringify({
-    seed_id: seedId,
-    device_id: device.toLowerCase(),
-    platform: '5',
-    seed_time: String(context.now.getTime()),
-    ext_fields: JSON.stringify(extFields),
-    app_name: 'account_cn',
-    device_fp: seedFp,
-  })
-  try {
-    const payload = await readProviderJson(context, deviceFpUrl, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'user-agent': bbsUserAgent },
-      body,
-    })
-    if (!isZeroRetcode(payload.retcode)) return
-    const data = providerObject(payload.data)
-    const fp = stringField(data.device_fp)
-    if (fp && /^[A-Za-z0-9_-]{6,128}$/.test(fp)) return fp
-  } catch {
-    context.signal.throwIfAborted()
-  }
-}
-
 async function finalizeMiyousheCookies(context: ProviderContext, cookies: Map<string, string>, device: string): Promise<string> {
   cookies.delete('login_ticket')
   addAliases(cookies)
@@ -333,7 +283,15 @@ async function finalizeMiyousheCookies(context: ProviderContext, cookies: Map<st
   }
   await supplementTokensByStoken(context, cookies, device)
   const cookie = [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join('; ')
-  const deviceFp = await fetchMiyousheDeviceFp(context, device)
+  const deviceFp = await fetchMiyousheDeviceFp(context, device, cookie)
+  if (deviceFp) {
+    const stoken = cookies.get('stoken_v2') ?? cookies.get('stoken') ?? ''
+    const mid = cookies.get('mid') ?? ''
+    const uid = uidKeys.map(key => cookies.get(key)).find(Boolean) ?? ''
+    if (stoken && mid && uid) {
+      await registerMiyousheDevice(context, device, deviceFp, `stoken=${stoken}; mid=${mid}; stuid=${uid}`)
+    }
+  }
   const raw = deviceFp ? JSON.stringify({ cookie, deviceId: device, deviceFp }) : JSON.stringify({ cookie, deviceId: device })
   return miyousheProviders[0].validateCredential(raw)
 }

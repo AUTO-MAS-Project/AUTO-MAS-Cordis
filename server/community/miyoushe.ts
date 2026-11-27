@@ -1,15 +1,22 @@
 import { createHash, randomBytes, randomInt } from 'node:crypto'
+import { deterministicDeviceId, fetchMiyousheDeviceFp, registerMiyousheDevice } from './miyoushe-device.ts'
 import {
   ProviderError, providerObject, readProviderJson,
-  type CommunityMetric, type CommunityProvider, type CommunitySignResult, type CommunityTarget, type ProviderContext,
+  type CommunityMetric, type CommunityProvider, type CommunitySignResult, type CommunityTarget,
+  type DiscoveredCommunityRole, type ProviderContext, type ServerOption,
 } from './provider.ts'
 
 const signBase = 'https://api-takumi.mihoyo.com/event/luna'
 const zzzSignBase = 'https://act-nap-api.mihoyo.com/event/luna/zzz'
+const rolesUrl = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie'
 const recordHost = 'https://api-takumi-record.mihoyo.com'
 // Public request-format constants from the legacy MAS CN web and record clients.
+const webSalt = 'DlOUwIupfU6YespEUWDJmXtutuXV6owG'
 const signSalt = 't0qEgfub6cvueAPgR5m9aQWWVciEer7v'
 const noteSalt = 'xV8v4Qu54lUKrEYFZkJhB8cuOh9Asafs'
+const widgetSalt = '9ttJY72HxbjwWRNHJvn0n2AYue47nYsK'
+const bbsUserAgent = 'Mozilla/5.0 (Linux; Android 12; Unspecified Device) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/2.99.1'
+const zzzUserAgent = 'Mozilla/5.0 (Linux; Android 12; MI 8 SE Build/RQ3A.211001.001; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/111.0.5563.116 Mobile Safari/537.36 miHoYoBBS/2.73.1'
 const verificationCodes = new Set([1034, 5003, 10035, 10041])
 const uidKeys = ['stuid', 'stuid_v2', 'ltuid', 'account_id', 'login_uid', 'ltuid_v2', 'account_id_v2']
 const legacyUidKeys = ['stuid', 'ltuid', 'account_id', 'login_uid']
@@ -18,13 +25,23 @@ const cookieAliases = {
 }
 const authNames = new Set([...uidKeys, ...Object.keys(cookieAliases), ...Object.values(cookieAliases), 'ltoken', 'ltoken_v2'])
 
+type WidgetSpec = {
+  path: string
+  ds: 'ios-widget' | 'data-empty' | 'record-empty'
+  headers: Record<string, string>
+  includeDevice?: boolean
+  includeDeviceFp?: boolean
+}
+
 type Game = {
   id: string
+  biz: string
   title: string
   actId: string
   signgame?: string
   base?: string
-  note?: { path: string; headers: Record<string, string>; parse: (data: Record<string, unknown>) => CommunityMetric[] }
+  serverOptions: readonly ServerOption[]
+  note?: { path: string; headers: Record<string, string>; widget?: WidgetSpec; parse: (data: Record<string, unknown>) => CommunityMetric[] }
 }
 
 function session(input: string) {
@@ -52,11 +69,18 @@ function session(input: string) {
     if (value && !cookies.has(destination)) cookies.set(destination, value)
   }
   const signReady = cookies.has('cookie_token')
-  const noteReady = (cookies.has('stoken_v2') || cookies.get('stoken')?.startsWith('v2_') === true) && cookies.has('mid')
+  const v2Stoken = cookies.get('stoken_v2') ?? (cookies.get('stoken')?.startsWith('v2_') ? cookies.get('stoken') : undefined)
+  const noteReady = Boolean(v2Stoken) && cookies.has('mid')
   if (!signReady && !noteReady) throw new ProviderError('米游社 Cookie 缺少 cookie_token 或便笺所需的 v2 stoken 与 mid')
   const cookie = [...cookies.entries()].map(([key, value]) => `${key}=${value}`).join('; ')
+  const activityCookies = new Map(cookies)
+  if (v2Stoken) {
+    activityCookies.set('stoken', v2Stoken)
+    activityCookies.delete('stoken_v2')
+  }
+  const activityCookie = [...activityCookies.entries()].map(([key, value]) => `${key}=${value}`).join('; ')
   const secretValues = [...cookies].filter(([key]) => !uidKeys.includes(key)).map(([, value]) => value)
-  return { cookie, signReady, noteReady, secretValues, deviceId: deviceValue(metadata.deviceId), deviceFp: deviceValue(metadata.deviceFp) }
+  return { uid, cookie, activityCookie, signReady, noteReady, secretValues, deviceId: deviceValue(metadata.deviceId), deviceFp: deviceValue(metadata.deviceFp) }
 }
 
 function sessionObject(text: string) {
@@ -88,9 +112,15 @@ function signature(context: ProviderContext, salt: string, nonce: string, body =
   return `${time},${nonce},${digest}`
 }
 
-function optionalDeviceHeaders(headers: Headers, credentials: ReturnType<typeof session>) {
-  if (credentials.deviceId) headers.set('x-rpc-device_id', credentials.deviceId)
-  if (credentials.deviceFp) headers.set('x-rpc-device_fp', credentials.deviceFp)
+function simpleSignature(context: ProviderContext, salt: string, nonce: string) {
+  const time = Math.floor(context.now.getTime() / 1000)
+  const digest = createHash('md5').update(`salt=${salt}&t=${time}&r=${nonce}`).digest('hex')
+  return `${time},${nonce},${digest}`
+}
+
+function optionalDeviceHeaders(headers: Headers, deviceId?: string, deviceFp?: string) {
+  if (deviceId) headers.set('x-rpc-device_id', deviceId)
+  if (deviceFp) headers.set('x-rpc-device_fp', deviceFp)
 }
 
 function businessState(payload: Record<string, unknown>) {
@@ -119,11 +149,12 @@ async function sign(game: Game, target: CommunityTarget, context: ProviderContex
   const { roleUid: uid, server: region } = role(target)
   const base = game.base ?? signBase
   const params = new URLSearchParams({ lang: 'zh-cn', act_id: game.actId, region, uid })
+  params.sort()
   const headers = new Headers({
     accept: 'application/json', cookie: credentials.cookie, origin: 'https://act.mihoyo.com', referer: 'https://act.mihoyo.com/',
     'x-rpc-client_type': '5', 'x-rpc-app_version': '2.99.1',
   })
-  optionalDeviceHeaders(headers, credentials)
+  optionalDeviceHeaders(headers, credentials.deviceId, credentials.deviceFp)
   if (game.signgame) headers.set('x-rpc-signgame', game.signgame)
   headers.set('DS', signature(context, signSalt, randomBytes(3).toString('hex'), '', params.toString()))
   const info = await readProviderJson(context, `${base}/info?${params}`, { method: 'GET', headers })
@@ -152,21 +183,69 @@ function signFailure(state: ReturnType<typeof businessState>, message: string): 
 async function activity(note: NonNullable<Game['note']>, target: CommunityTarget, context: ProviderContext): Promise<CommunityMetric[]> {
   const credentials = session(target.credential)
   if (!credentials.noteReady) throw new ProviderError('米游社便笺需要 v2 stoken 和 mid，请检查官方会话凭据', 'unavailable')
-  if (!credentials.deviceId || !credentials.deviceFp) throw new ProviderError('米游社便笺需要已授权设备的 ID 和指纹', 'unavailable')
   const { roleUid, server } = role(target)
+  const deviceId = credentials.deviceId ?? deterministicDeviceId(credentials.uid)
+  let deviceFp = credentials.deviceFp
+  if (!deviceFp) {
+    deviceFp = await fetchMiyousheDeviceFp(context, deviceId, credentials.activityCookie)
+    if (deviceFp) await registerMiyousheDevice(context, deviceId, deviceFp, credentials.activityCookie)
+  }
+
   const query = new URLSearchParams({ role_id: roleUid, server }).toString()
-  const headers = new Headers({
-    accept: 'application/json', cookie: credentials.cookie, ...note.headers,
+  const primaryHeaders = new Headers({
+    accept: 'application/json', cookie: credentials.activityCookie, ...note.headers,
     DS: signature(context, noteSalt, String(randomInt(100000, 200000)), '', query),
   })
-  optionalDeviceHeaders(headers, credentials)
-  const response = await readProviderJson(context, `${recordHost}${note.path}?${query}`, { method: 'GET', headers })
-  const state = businessState(response)
-  if (state === 'verification') throw new ProviderError('米游社要求验证，请在官方客户端完成后重试', 'verification')
-  if (state !== 'success') throw new ProviderError('米游社便笺不可用，请检查授权与角色区服', 'unavailable')
-  const metrics = note.parse(providerObject(response.data))
-  if (!metrics.length) throw new ProviderError('米游社未返回可读取的便笺数据', 'unavailable')
-  return metrics
+  optionalDeviceHeaders(primaryHeaders, deviceId, deviceFp)
+
+  let primaryError: ProviderError | undefined
+  if (deviceFp) {
+    try {
+      const response = await readProviderJson(context, `${recordHost}${note.path}?${query}`, { method: 'GET', headers: primaryHeaders })
+      const state = businessState(response)
+      if (state === 'success') {
+        const metrics = note.parse(providerObject(response.data))
+        if (!metrics.length) throw new ProviderError('米游社未返回可读取的便笺数据', 'unavailable')
+        return metrics
+      }
+      primaryError = state === 'verification'
+        ? new ProviderError('米游社要求验证，请在官方客户端完成后重试', 'verification')
+        : new ProviderError('米游社便笺不可用，请检查授权与角色区服', 'unavailable')
+    } catch (error) {
+      context.signal.throwIfAborted()
+      if (error instanceof ProviderError && error.message.includes('未返回可读取')) throw error
+      primaryError = error instanceof ProviderError ? error : new ProviderError('米游社便笺请求失败', 'failed')
+    }
+  } else {
+    primaryError = new ProviderError('米游社便笺需要已授权设备的 ID 和指纹', 'unavailable')
+  }
+
+  if (note.widget) {
+    const widget = note.widget
+    const widgetHeaders = new Headers({
+      accept: 'application/json', cookie: credentials.activityCookie, ...widget.headers,
+    })
+    if (widget.ds === 'ios-widget') {
+      widgetHeaders.set('DS', simpleSignature(context, widgetSalt, randomBytes(3).toString('hex')))
+    } else if (widget.ds === 'data-empty') {
+      widgetHeaders.set('DS', signature(context, signSalt, String(randomInt(100000, 200000)), '', ''))
+    } else {
+      widgetHeaders.set('DS', signature(context, noteSalt, String(randomInt(100000, 200000)), '', ''))
+    }
+    optionalDeviceHeaders(widgetHeaders, widget.includeDevice ? deviceId : undefined, widget.includeDeviceFp ? deviceFp : undefined)
+    try {
+      const response = await readProviderJson(context, `${recordHost}${widget.path}`, { method: 'GET', headers: widgetHeaders })
+      const state = businessState(response)
+      if (state === 'success') {
+        const metrics = note.parse(providerObject(response.data))
+        if (metrics.length) return metrics
+      }
+    } catch {
+      context.signal.throwIfAborted()
+    }
+  }
+
+  throw primaryError
 }
 
 function numberValue(value: unknown) {
@@ -222,48 +301,180 @@ function noteHeaders(version: string, page: string) {
   return {
     origin: 'https://webstatic.mihoyo.com', referer: 'https://webstatic.mihoyo.com/', 'x-rpc-client_type': '5',
     'x-rpc-app_version': '2.99.1', 'x-rpc-tool_version': version, 'x-rpc-page': page,
+    'x-rpc-device_model': 'MI 8 SE', 'x-rpc-device_name': 'Xiaomi MI 8 SE', 'user-agent': bbsUserAgent,
   }
 }
 
 const games: Game[] = [
-  { id: 'genshin', title: '原神', actId: 'e202311201442471', signgame: 'hk4e', note: {
-    path: '/game_record/app/genshin/api/dailyNote', headers: noteHeaders('v4.2.2-ys', 'v4.2.2-ys_#/ys/daily'), parse: data => collect(
-      metric('原粹树脂', data.current_resin, data.max_resin, data.resin_recovery_time),
-      genshinDaily(data.daily) ?? genshinDaily(data.daily_task) ?? metric('每日委托', data.finished_task_num, data.total_task_num),
-      metric('洞天宝钱', data.current_home_coin, data.max_home_coin, data.home_coin_recovery_time),
-    ),
-  } },
-  { id: 'hsr', title: '星穹铁道', actId: 'e202304121516551', note: {
-    path: '/game_record/app/hkrpg/api/note', headers: noteHeaders('v4.51.1', 'v4.51.1_#/rpg'), parse: data => collect(
-      metric('开拓力', data.current_stamina, data.max_stamina, data.stamina_recover_time),
-      nestedMetric('每日实训', data.daily) ?? nestedMetric('每日实训', data.daily_task)
-        ?? metric('每日实训', data.current_train_score ?? data.current_training_score, data.max_train_score ?? data.max_training_score),
-      metric('储备开拓力', data.current_reserve_stamina, data.max_reserve_stamina),
-    ),
-  } },
-  { id: 'zzz', title: '绝区零', actId: 'e202406242138391', signgame: 'zzz', base: zzzSignBase, note: {
-    path: '/event/game_record_zzz/api/zzz/note',
-    headers: { origin: 'https://act.mihoyo.com', referer: 'https://act.mihoyo.com/', 'x-rpc-client_type': '2',
-      'x-rpc-app_version': '2.73.1', 'x-rpc-channel': 'mihoyo', 'x-rpc-csm_source': 'myself' },
-    parse: data => {
-      const energy = providerObject(data.energy)
-      const weekly = providerObject(data.weekly_task)
-      return collect(nestedMetric('电量', energy.progress, energy.restore), nestedMetric('今日活跃度', data.vitality),
-        metric('丽都周纪积分', weekly.cur_point, weekly.max_point))
+  {
+    id: 'genshin', biz: 'hk4e_cn', title: '原神', actId: 'e202311201442471', signgame: 'hk4e',
+    serverOptions: [
+      { label: '天空岛（官服）', value: 'cn_gf01' },
+      { label: '世界树（B服）', value: 'cn_qd01' },
+    ],
+    note: {
+      path: '/game_record/app/genshin/api/dailyNote',
+      headers: noteHeaders('v4.2.2-ys', 'v4.2.2-ys_#/ys/daily'),
+      widget: {
+        path: '/game_record/genshin/aapi/widget/v2',
+        ds: 'ios-widget',
+        includeDevice: true,
+        includeDeviceFp: true,
+        headers: {
+          referer: 'https://app.mihoyo.com', 'x-rpc-client_type': '1', 'x-rpc-channel': 'appstore',
+          'x-rpc-app_version': '2.99.1', 'x-rpc-device_model': 'MI 8 SE', 'x-rpc-device_name': 'Xiaomi MI 8 SE',
+          'user-agent': bbsUserAgent,
+        },
+      },
+      parse: data => collect(
+        metric('原粹树脂', data.current_resin, data.max_resin, data.resin_recovery_time),
+        genshinDaily(data.daily) ?? genshinDaily(data.daily_task) ?? metric('每日委托', data.finished_task_num, data.total_task_num),
+        metric('洞天宝钱', data.current_home_coin, data.max_home_coin, data.home_coin_recovery_time),
+      ),
     },
-  } },
-  { id: 'bh2', title: '崩坏学园2', actId: 'e202203291431091' },
-  { id: 'bh3', title: '崩坏3', actId: 'e202306201626331' },
-  { id: 'tot', title: '未定事件簿', actId: 'e202202251749321' },
+  },
+  {
+    id: 'hsr', biz: 'hkrpg_cn', title: '星穹铁道', actId: 'e202304121516551',
+    serverOptions: [
+      { label: '星穹列车（官服）', value: 'prod_gf_cn' },
+      { label: '无名客（B服）', value: 'prod_qd_cn' },
+    ],
+    note: {
+      path: '/game_record/app/hkrpg/api/note',
+      headers: noteHeaders('v4.51.1', 'v4.51.1_#/rpg'),
+      widget: {
+        path: '/game_record/app/hkrpg/aapi/widget',
+        ds: 'data-empty',
+        headers: {
+          referer: 'https://app.mihoyo.com', 'x-rpc-client_type': '2', 'x-rpc-app_version': '2.63.1',
+          'x-rpc-channel': 'appstore', 'x-rpc-device_model': 'iPhone10,2', 'x-rpc-device_name': 'iPhone',
+          'x-rpc-sys_version': '16.2', 'user-agent': 'WidgetExtension/231 CFNetwork/1390 Darwin/22.0.0',
+        },
+      },
+      parse: data => collect(
+        metric('开拓力', data.current_stamina, data.max_stamina, data.stamina_recover_time),
+        nestedMetric('每日实训', data.daily) ?? nestedMetric('每日实训', data.daily_task)
+          ?? metric('每日实训', data.current_train_score ?? data.current_training_score, data.max_train_score ?? data.max_training_score),
+        metric('储备开拓力', data.current_reserve_stamina, data.max_reserve_stamina),
+      ),
+    },
+  },
+  {
+    id: 'zzz', biz: 'nap_cn', title: '绝区零', actId: 'e202406242138391', signgame: 'zzz', base: zzzSignBase,
+    serverOptions: [
+      { label: '新艾利都（官服）', value: 'prod_gf_cn' },
+      { label: 'B服', value: 'prod_qd_cn' },
+    ],
+    note: {
+      path: '/event/game_record_zzz/api/zzz/note',
+      headers: {
+        origin: 'https://act.mihoyo.com', referer: 'https://act.mihoyo.com/', 'x-rpc-client_type': '2',
+        'x-rpc-app_version': '2.73.1', 'x-rpc-channel': 'mihoyo', 'x-rpc-csm_source': 'myself',
+        'x-rpc-sys_version': '12', 'x-requested-with': 'com.mihoyo.hyperion', 'user-agent': zzzUserAgent,
+      },
+      widget: {
+        path: '/event/game_record_zzz/api/zzz/widget',
+        ds: 'record-empty',
+        includeDevice: true,
+        headers: {
+          origin: 'https://webstatic.mihoyo.com', referer: 'https://webstatic.mihoyo.com',
+          'x-rpc-app_version': '2.40.1', 'x-rpc-client_type': '5', 'x-rpc-page': '3.1.3_#/rpg',
+          'x-rpc-language': 'zh-cn', 'x-requested-with': 'com.mihoyo.hyperion',
+          'user-agent': 'WidgetExtension/434 CFNetwork/1492.0.1 Darwin/23.3.0',
+        },
+      },
+      parse: data => {
+        const energy = providerObject(data.energy)
+        const weekly = providerObject(data.weekly_task)
+        return collect(nestedMetric('电量', energy.progress, energy.restore), nestedMetric('今日活跃度', data.vitality),
+          metric('丽都周纪积分', weekly.cur_point, weekly.max_point))
+      },
+    },
+  },
+  {
+    id: 'bh2', biz: 'bh2_cn', title: '崩坏学园2', actId: 'e202203291431091',
+    serverOptions: [
+      { label: '国服官服', value: 'gf01' },
+      { label: '国服 B 服', value: 'qd01' },
+    ],
+  },
+  {
+    id: 'bh3', biz: 'bh3_cn', title: '崩坏3', actId: 'e202306201626331',
+    serverOptions: [
+      { label: '安卓官服', value: 'android01' },
+      { label: 'iOS 官服', value: 'ios01' },
+      { label: '渠道服 / B 服', value: 'bb01' },
+    ],
+  },
+  {
+    id: 'tot', biz: 'nxx_cn', title: '未定事件簿', actId: 'e202202251749321',
+    serverOptions: [
+      { label: '国服官服', value: 'cn_prod_gf01' },
+      { label: '国服 B 服', value: 'cn_prod_qd01' },
+    ],
+  },
 ]
+
+const gamesByBiz = new Map(games.map(game => [game.biz, game]))
+
+export async function discoverMiyousheRoles(credential: string, context: ProviderContext): Promise<DiscoveredCommunityRole[]> {
+  const credentials = session(credential)
+  const headers = new Headers({
+    accept: 'application/json',
+    cookie: credentials.activityCookie,
+    origin: 'https://webstatic.mihoyo.com',
+    referer: 'https://act.mihoyo.com/',
+    'x-rpc-client_type': '5',
+    'x-rpc-app_version': '2.99.1',
+    'x-rpc-channel': 'miyousheluodi',
+    'x-requested-with': 'com.mihoyo.hyperion',
+    'user-agent': bbsUserAgent,
+    DS: simpleSignature(context, webSalt, randomBytes(3).toString('hex')),
+  })
+  optionalDeviceHeaders(headers, credentials.deviceId ?? deterministicDeviceId(credentials.uid), credentials.deviceFp)
+  const response = await readProviderJson(context, rolesUrl, { method: 'GET', headers })
+  const state = businessState(response)
+  if (state === 'verification') throw new ProviderError('米游社角色查询触发风控验证，请在官方客户端检查后重试', 'verification')
+  if (state === 'expired') throw new ProviderError('米游社凭据已失效，请重新扫码或更新凭据', 'unavailable')
+  if (state !== 'success') throw new ProviderError('获取米游社绑定角色失败，请稍后重试')
+
+  const rawList = providerObject(response.data).list
+  if (!Array.isArray(rawList)) return []
+  const entries: Record<string, unknown>[] = []
+  for (const item of rawList) {
+    const record = providerObject(item)
+    if (Array.isArray(record.list)) {
+      for (const nested of record.list) entries.push(providerObject(nested))
+    } else {
+      entries.push(record)
+    }
+  }
+  const seen = new Set<string>()
+  const roles: DiscoveredCommunityRole[] = []
+  for (const item of entries) {
+    const biz = typeof item.game_biz === 'string' ? item.game_biz.trim() : ''
+    const game = gamesByBiz.get(biz)
+    const roleUid = typeof item.game_uid === 'string' ? item.game_uid.trim() : typeof item.gameUid === 'string' ? item.gameUid.trim() : ''
+    const server = typeof item.region === 'string' ? item.region.trim() : typeof item.server === 'string' ? item.server.trim() : ''
+    if (!game || !roleUid || !server) continue
+    const key = `${game.id}:${roleUid}:${server}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    const nickname = typeof item.nickname === 'string' && item.nickname.trim() ? item.nickname.trim() : `${game.title} (${roleUid})`
+    roles.push({ profileId: `miyoushe-${game.id}`, roleUid, server, name: nickname.slice(0, 100) })
+  }
+  return roles
+}
 
 export const miyousheProviders: CommunityProvider[] = games.map(game => {
   const note = game.note
   return {
     id: `miyoushe-${game.id}`, title: game.title, platform: '米游社', roleRequired: true, serverRequired: true,
+    serverOptions: game.serverOptions,
+    serverHint: '请选择该角色所在的国服大区。',
     credentialHint: note
-      ? '填写已登录的米游社 Cookie。签到需要 UID 与 cookie_token；便笺填写含 cookie、deviceId、deviceFp 的 JSON，Cookie 内需 v2 stoken 和 mid。'
-      : '填写已登录的米游社 Cookie，需包含登录账号 UID 与 cookie_token。',
+      ? '填写已登录的米游社 Cookie（或直接扫码登录）。签到需要 UID 与 cookie_token；便笺需要 v2 stoken 与 mid。'
+      : '填写已登录的米游社 Cookie（或直接扫码登录），需包含登录账号 UID 与 cookie_token。',
     validateCredential, sign: (target, context) => sign(game, target, context),
     activity: note ? (target, context) => activity(note, target, context) : undefined,
   }

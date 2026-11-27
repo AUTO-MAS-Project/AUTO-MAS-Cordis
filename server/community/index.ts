@@ -3,12 +3,12 @@ import type { Feature } from '../features.ts'
 import type { Row, Store } from '../storage.ts'
 import { cloudGenshinProvider } from './cloud-genshin.ts'
 import { createMiyousheQrLogin, pollMiyousheQrLogin, type MiyousheQrChallenge } from './miyoushe-qr.ts'
-import { miyousheProviders } from './miyoushe.ts'
+import { discoverMiyousheRoles, miyousheProviders } from './miyoushe.ts'
 import { communityPages } from './pages.ts'
 import { ProviderError, signLabels, type CommunityMetric, type CommunityProvider, type CommunitySignResult } from './provider.ts'
 import { renderQrSvgDataUrl } from './qrcode.ts'
 import { createSklandQrLogin, pollSklandQrLogin, type SklandQrChallenge } from './skland-qr.ts'
-import { sklandProviders } from './skland.ts'
+import { discoverSklandRoles, sklandProviders } from './skland.ts'
 import { CredentialVault, type EncryptedCredential } from './vault.ts'
 
 const accountTable = 'community-accounts'
@@ -161,11 +161,14 @@ export class CommunitySignIn {
     const latest = this.store.get<Result>(resultTable, account.id)
     const activity = this.store.get<ActivityRecord>(activityTable, account.id)
     const profile = profilesById.get(account.profileId ?? cloudGenshinProvider.id)
+    const serverLabel = account.server
+      ? (profile?.serverOptions?.find(option => option.value === account.server)?.label ?? account.server)
+      : undefined
     return {
       id: account.id, name: account.name, userId: account.userId, userName: this.store.get<CommunityUser>(userTable, account.userId)?.name,
       credentialId: account.credentialId, credentialName: this.store.get<Credential>(credentialTable, account.credentialId)?.name,
       profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
-      provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, enabled: Boolean(account.enabled),
+      provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, serverLabel, enabled: Boolean(account.enabled),
       dailyAt: account.dailyAt, status: latest && signLabels[latest.status], time: latest?.time, message: latest?.message,
       canReadActivity: !!profile?.activity, activityStatus: activity ? activityLabels[activity.status] : undefined,
       activityTime: activity?.snapshotTime, activitySummary: activity?.metrics.map(metric => `${metric.label} ${metric.value}`).join(' · '),
@@ -259,6 +262,46 @@ export class CommunitySignIn {
 
   cancelQrLogin(sessionId: string) {
     this.qrSessions.delete(sessionId)
+  }
+
+  async syncCredentialRoles(credentialId: string) {
+    this.abort.signal.throwIfAborted()
+    const record = this.credentialRecord(credentialId)
+    if (!this.supportsQrLogin(record.channelId)) throw new Error('该社区渠道暂不支持自动同步绑定角色')
+    this.ensureCredentialAvailable(record.id)
+    const secret = await this.vault.reveal(record.id, record.credential).catch(() => undefined)
+    this.abort.signal.throwIfAborted()
+    if (!secret) throw new Error('无法读取社区凭据，请重新配置')
+    const context = this.providerContext()
+    const discovered = record.channelId === 'miyoushe'
+      ? await discoverMiyousheRoles(secret, context)
+      : await discoverSklandRoles(secret, context)
+    this.abort.signal.throwIfAborted()
+    let added = 0
+    let skipped = 0
+    for (const role of discovered) {
+      const duplicate = this.rolesForCredential(record.id).some(existing =>
+        (existing.profileId ?? cloudGenshinProvider.id) === role.profileId
+        && existing.roleUid === role.roleUid && existing.server === role.server)
+      if (duplicate) {
+        skipped++
+        continue
+      }
+      await this.save({
+        credentialId: record.id,
+        profileId: role.profileId,
+        roleUid: role.roleUid,
+        server: role.server,
+        name: role.name,
+      })
+      added++
+    }
+    const message = discovered.length === 0
+      ? '未在官方接口查询到该凭据下已绑定的游戏角色'
+      : added > 0
+        ? `已同步 ${added} 个新角色${skipped ? `，跳过 ${skipped} 个已有角色` : ''}`
+        : `已存在全部 ${skipped} 个绑定角色，无需重复添加`
+    return { discovered: discovered.length, added, skipped, message }
   }
 
   credentials(userId?: string) {

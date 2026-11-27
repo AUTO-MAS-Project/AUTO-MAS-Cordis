@@ -3,6 +3,8 @@ export const signLabels: Record<CommunityStatus, string> = { success: '成功', 
 export type CommunitySignResult = { status: CommunityStatus; message: string; gainSeconds?: number }
 export type CommunityMetric = { label: string; value: string }
 export type CommunityTarget = { credential: string; roleUid?: string; server?: string }
+export type DiscoveredCommunityRole = { profileId: string; roleUid: string; server: string; name: string }
+export type ServerOption = { label: string; value: string }
 export type ProviderContext = { request: typeof fetch; signal: AbortSignal; now: Date; pause?: (signal: AbortSignal) => Promise<void> }
 
 export type CommunityProvider = {
@@ -13,6 +15,7 @@ export type CommunityProvider = {
   roleRequired?: boolean
   serverRequired?: boolean
   serverHint?: string
+  serverOptions?: readonly ServerOption[]
   validateCredential(input: string): string
   validateRole?(target: Pick<CommunityTarget, 'roleUid' | 'server'>): void
   sign(target: CommunityTarget, context: ProviderContext): Promise<CommunitySignResult>

@@ -70,9 +70,24 @@ function credentialForm(channel: ChannelRow, options: { existing?: CredentialRow
 function roleForm(profile: CommunityProvider, credential: CredentialRow, existing?: AccountRow, alternatives: CredentialRow[] = []): Component {
   const fields: Field[] = [field('name', '角色称呼', { required: true })]
   if (profile.roleRequired) fields.push(field('roleUid', '角色 UID', { required: true }))
-  if (profile.serverRequired) fields.push(field('server', '区服', {
-    required: true, hint: profile.serverHint ?? '填写社区渠道使用的区服标识。',
-  }))
+  let defaultServer: string | undefined
+  if (profile.serverRequired) {
+    if (profile.serverOptions?.length) {
+      const options = [...profile.serverOptions]
+      if (existing?.server && !options.some(option => option.value === existing.server)) {
+        options.push({ label: existing.server, value: existing.server })
+      }
+      defaultServer = existing?.server ?? options[0]?.value
+      fields.push(field('server', '区服', {
+        kind: 'select', required: true, options, default: defaultServer,
+        hint: profile.serverHint ?? '请选择该角色所属的区服。',
+      }))
+    } else {
+      fields.push(field('server', '区服', {
+        required: true, hint: profile.serverHint ?? '填写社区渠道使用的区服标识。',
+      }))
+    }
+  }
   if (alternatives.length > 1) fields.unshift(field('credentialId', '所属凭据', {
     kind: 'select', required: true,
     options: alternatives.map(item => ({ label: item.userName ? `${item.userName} · ${item.name}` : item.name, value: item.id })),
@@ -84,7 +99,7 @@ function roleForm(profile: CommunityProvider, credential: CredentialRow, existin
     fields,
     initial: existing ? {
       name: existing.name, credentialId: credential.id, roleUid: existing.roleUid, server: existing.server,
-    } : undefined,
+    } : defaultServer ? { server: defaultServer } : undefined,
   }
 }
 
@@ -268,6 +283,11 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       community.cancelQrLogin(text(input, 'sessionId', '扫码会话 ID'))
       return { ok: true }
     },
+    'community.credential.sync-roles': async input => {
+      const result = await community.syncCredentialRoles(text(input, 'id', '凭据 ID'))
+      if (result.added > 0) publish()
+      return result
+    },
     'community.user.save': input => community.saveUser({
       id: text(input, 'id', '用户 ID', false) || undefined,
       name: text(input, 'name', '用户称呼'),
@@ -356,10 +376,16 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
             ...(selected ? [{ label: '编辑凭据', href: `${parent}/edit` }] : []),
             ...(stored.roleCount ? [] : [{ label: '删除凭据', href: `${parent}/remove` }]),
           ],
-          components: [{
-            type: 'table', title: '游戏角色', query: 'community.accounts', queryInput: { credentialId: stored.id },
-            columns: signColumns, rowActions: roleActions,
-          }],
+          components: [
+            ...(selected && community.supportsQrLogin(selected.id) ? [{
+              type: 'form' as const, title: '同步绑定角色', action: 'community.credential.sync-roles',
+              submitLabel: '一键同步绑定角色', fixed: { id: stored.id }, fields: [],
+            }] : []),
+            {
+              type: 'table', title: '游戏角色', query: 'community.accounts', queryInput: { credentialId: stored.id },
+              columns: signColumns, rowActions: roleActions,
+            },
+          ],
         }
       }
       if (child === 'qr' && selected && community.supportsQrLogin(selected.id)) {
@@ -514,7 +540,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
         components: [{
           type: 'table', title: '签到状态', query: 'community.accounts', queryInput: { id: entry.id },
           columns: [...columns(['userName', '所属用户'], ['credentialName', '所属凭据']), ...signColumns.slice(1), ...columns(['time', '签到时间']),
-            ...(entry.roleUid ? columns(['roleUid', '角色 UID']) : []), ...(entry.server ? columns(['server', '区服']) : [])],
+            ...(entry.roleUid ? columns(['roleUid', '角色 UID']) : []), ...(entry.serverLabel ? columns(['serverLabel', '区服']) : [])],
           rowActions: [sign, toggleRole],
         }],
       }

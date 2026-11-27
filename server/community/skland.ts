@@ -1,15 +1,22 @@
 import { createHash, createHmac } from 'node:crypto'
 import {
   ProviderError, providerObject, readProviderJson,
-  type CommunityMetric, type CommunityProvider, type CommunitySignResult, type CommunityTarget, type ProviderContext,
+  type CommunityMetric, type CommunityProvider, type CommunitySignResult, type CommunityTarget,
+  type DiscoveredCommunityRole, type ProviderContext, type ServerOption,
 } from './provider.ts'
 
 const api = 'https://zonai.skland.com'
 const gameSite = 'https://game.skland.com'
+const bindingPath = '/api/v1/game/player/binding'
 const arknightsAttendance = '/api/v1/game/attendance'
 const endfieldAttendance = '/web/v1/game/endfield/attendance'
 const arknightsPlayer = '/api/v1/game/player/info'
 const endfieldPlayer = '/web/v1/game/endfield/card/detail'
+const sklandUserAgent = 'Skland/1.21.0 (com.hypergryph.skland; build:102100065; iOS 17.6.0; ) Alamofire/5.7.1'
+const sklandServerOptions: readonly ServerOption[] = [
+  { label: '官服', value: '1' },
+  { label: 'B服', value: '2' },
+]
 const credentialError = '请输入森空岛会话凭据（JSON），包含 cred、signToken 和 dId'
 const verificationCodes = new Set([1034, 5003, 10035, 10041])
 
@@ -48,7 +55,7 @@ function role({ roleUid, server }: Pick<CommunityTarget, 'roleUid' | 'server'>) 
 
 function signedRequest(
   context: ProviderContext, credential: ReturnType<typeof parseCredential>, url: URL,
-  request: { method: 'GET' | 'POST'; body?: string; gameRole?: string; endfieldCard?: boolean },
+  request: { method: 'GET' | 'POST'; body?: string; gameRole?: string; endfieldCard?: boolean; arknightsWidget?: boolean },
 ) {
   const { cred, signToken, dId } = credential
   const platform = credential.platform ?? (request.endfieldCard ? '3' : '1')
@@ -59,10 +66,12 @@ function signedRequest(
   const data = url.pathname + content + timestamp + JSON.stringify(signedHeaders)
   const hmac = createHmac('sha256', signToken).update(data).digest('hex')
   const sign = createHash('md5').update(hmac).digest('hex')
-  const headers = { cred, sign, ...signedHeaders,
+  const headers = {
+    cred, sign, ...signedHeaders, 'user-agent': sklandUserAgent,
     ...(request.method === 'POST' ? { 'content-type': 'application/json' } : {}),
     ...(request.gameRole ? { 'sk-game-role': request.gameRole, origin: gameSite, referer: `${gameSite}/` } : {}),
     ...(request.endfieldCard ? { 'x-requested-with': 'com.hypergryph.skland' } : {}),
+    ...(request.arknightsWidget ? { os: 'iOS', manufacturer: 'Apple', nid: '1' } : {}),
   }
   return readProviderJson(context, url, { method: request.method, body: request.body, headers })
 }
@@ -205,7 +214,7 @@ async function playerMetrics(target: CommunityTarget, context: ProviderContext, 
   url.search = new URLSearchParams(endfield ? { roleId: roleUid, serverId: server }
     : { uid: roleUid, ts: String(Math.floor(context.now.getTime() / 1000)) }).toString()
   const response = await signedRequest(context, credential, url, {
-    method: 'GET', endfieldCard: endfield, gameRole: endfield ? `3_${roleUid}_${server}` : undefined,
+    method: 'GET', endfieldCard: endfield, arknightsWidget: !endfield, gameRole: endfield ? `3_${roleUid}_${server}` : undefined,
   })
   const failure = responseError(response)
   if (failure) throw failure
@@ -217,19 +226,83 @@ async function playerMetrics(target: CommunityTarget, context: ProviderContext, 
   return metrics
 }
 
+function bindingText(record: Record<string, unknown>, ...keys: string[]): string {
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return value.trim()
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value)
+  }
+  return ''
+}
+
+export async function discoverSklandRoles(credential: string, context: ProviderContext): Promise<DiscoveredCommunityRole[]> {
+  const parsed = parseCredential(credential)
+  const response = await signedRequest(context, parsed, new URL(bindingPath, api), { method: 'GET' })
+  const failure = responseError(response)
+  if (failure) throw failure
+
+  const rawData = response.data
+  let groups: unknown[] = []
+  if (Array.isArray(rawData)) {
+    groups = rawData
+  } else {
+    const data = providerObject(rawData)
+    if (Array.isArray(data.list)) groups = data.list
+    else if (data.appCode) groups = [data]
+  }
+  const seen = new Set<string>()
+  const roles: DiscoveredCommunityRole[] = []
+  for (const rawGroup of groups) {
+    const group = providerObject(rawGroup)
+    const appCode = bindingText(group, 'appCode', 'app_code')
+    const list = Array.isArray(group.bindingList) ? group.bindingList : Array.isArray(group.binding_list) ? group.binding_list : []
+    if (appCode === 'arknights') {
+      for (const rawEntry of list) {
+        const entry = providerObject(rawEntry)
+        const roleUid = bindingText(entry, 'uid')
+        const server = bindingText(entry, 'gameId', 'channelMasterId') || '1'
+        if (!isId(roleUid) || !isId(server)) continue
+        const key = `skland-arknights:${roleUid}:${server}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        const name = bindingText(entry, 'nickName', 'nickname', 'name') || `明日方舟 (${roleUid})`
+        roles.push({ profileId: 'skland-arknights', roleUid, server, name: name.slice(0, 100) })
+      }
+    } else if (appCode === 'endfield') {
+      for (const rawEntry of list) {
+        const entry = providerObject(rawEntry)
+        const nested = Array.isArray(entry.roles) ? entry.roles : [entry]
+        const fallbackServer = bindingText(entry, 'serverId', 'server_id') || '1'
+        for (const rawRole of nested) {
+          const item = providerObject(rawRole)
+          const roleUid = bindingText(item, 'roleId', 'role_id')
+          const server = bindingText(item, 'serverId', 'server_id') || fallbackServer
+          if (!isId(roleUid) || !isId(server)) continue
+          const key = `skland-endfield:${roleUid}:${server}`
+          if (seen.has(key)) continue
+          seen.add(key)
+          const name = bindingText(item, 'nickname', 'nickName', 'name') || `终末地 (${roleUid})`
+          roles.push({ profileId: 'skland-endfield', roleUid, server, name: name.slice(0, 100) })
+        }
+      }
+    }
+  }
+  return roles
+}
+
 export const sklandProviders: CommunityProvider[] = [
   {
     id: 'skland-arknights', title: '明日方舟', platform: '森空岛',
-    credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。角色 UID 对应绑定信息的 uid。',
-    roleRequired: true, serverRequired: true, serverHint: '填写绑定信息里的数字 gameId 或 channelMasterId。',
+    credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON），或直接扫码登录。角色 UID 对应绑定信息的 uid。',
+    roleRequired: true, serverRequired: true, serverOptions: sklandServerOptions, serverHint: '请选择明日方舟所在渠道服。',
     validateCredential, validateRole: role,
     sign: (target, context) => signIn(target, context, false),
     activity: (target, context) => playerMetrics(target, context, false),
   },
   {
     id: 'skland-endfield', title: '明日方舟：终末地', platform: '森空岛',
-    credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。角色 UID 对应绑定信息的 roleId。',
-    roleRequired: true, serverRequired: true, serverHint: '填写绑定角色的数字 serverId。',
+    credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON），或直接扫码登录。角色 UID 对应绑定信息的 roleId。',
+    roleRequired: true, serverRequired: true, serverOptions: sklandServerOptions, serverHint: '请选择终末地所在渠道服。',
     validateCredential, validateRole: role,
     sign: (target, context) => signIn(target, context, true),
     activity: (target, context) => playerMetrics(target, context, true),
