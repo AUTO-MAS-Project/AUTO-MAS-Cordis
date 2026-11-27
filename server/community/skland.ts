@@ -26,13 +26,15 @@ function parseCredential(input: string) {
   let credential: Record<string, unknown>
   try { credential = providerObject(JSON.parse(input)) }
   catch { throw new ProviderError(credentialError) }
-  const { cred, signToken = credential.token, dId, platform, vName } = credential
+  const { cred, signToken = credential.token, dId, platform, vName, oauthToken, userId } = credential
   if (!isHeaderValue(cred) || !isHeaderValue(signToken) || !isHeaderValue(dId)
     || (platform !== undefined && platform !== '1' && platform !== '2' && platform !== '3')
-    || (vName !== undefined && (!isHeaderValue(vName) || !/^\d{1,4}(?:\.\d{1,4}){1,3}$/.test(vName)))) {
+    || (vName !== undefined && (!isHeaderValue(vName) || !/^\d{1,4}(?:\.\d{1,4}){1,3}$/.test(vName)))
+    || (oauthToken !== undefined && !isHeaderValue(oauthToken))
+    || (userId !== undefined && (!isHeaderValue(userId) || userId.length > 64))) {
     throw new ProviderError(credentialError)
   }
-  return { cred, signToken, dId, platform, vName }
+  return { cred, signToken, dId, platform, vName, oauthToken, userId }
 }
 
 function validateCredential(input: string) {

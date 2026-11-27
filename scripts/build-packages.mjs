@@ -34,6 +34,7 @@ const clients = {
   plans: { plans: 'PlansPage' },
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
   logger: { logger: 'LoggerPage' },
+  community: { 'community-qr': 'CommunityQrPage' },
 }
 
 async function write(path, contents) {

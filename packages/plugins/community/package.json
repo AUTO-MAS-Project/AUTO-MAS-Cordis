@@ -20,6 +20,9 @@
   "autoMasc": {
     "id": "community",
     "abi": 1,
+    "views": [
+      "community-qr"
+    ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",
       "jsonc-parser": "3.3.1",

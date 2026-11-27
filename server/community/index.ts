@@ -2,9 +2,12 @@ import { randomUUID } from 'node:crypto'
 import type { Feature } from '../features.ts'
 import type { Row, Store } from '../storage.ts'
 import { cloudGenshinProvider } from './cloud-genshin.ts'
+import { createMiyousheQrLogin, pollMiyousheQrLogin, type MiyousheQrChallenge } from './miyoushe-qr.ts'
 import { miyousheProviders } from './miyoushe.ts'
 import { communityPages } from './pages.ts'
 import { ProviderError, signLabels, type CommunityMetric, type CommunityProvider, type CommunitySignResult } from './provider.ts'
+import { renderQrSvgDataUrl } from './qrcode.ts'
+import { createSklandQrLogin, pollSklandQrLogin, type SklandQrChallenge } from './skland-qr.ts'
 import { sklandProviders } from './skland.ts'
 import { CredentialVault, type EncryptedCredential } from './vault.ts'
 
@@ -38,6 +41,24 @@ export type ActivityRecord = Row & { status: keyof typeof activityLabels; time: 
 type CredentialChange = { id?: string; userId?: string; channelId?: string; name: string; credential?: string }
 type AccountChange = { id?: string; name: string; userId?: string; credentialId?: string; credential?: string; enabled?: boolean;
   profileId?: string; roleUid?: string; server?: string }
+type QrChannelId = 'miyoushe' | 'skland'
+type QrSession = {
+  id: string
+  channelId: QrChannelId
+  credentialId?: string
+  userId?: string
+  name: string
+  expiresAt: number
+  challenge: MiyousheQrChallenge | SklandQrChallenge
+  polling?: Promise<QrPollOutcome>
+}
+export type QrStartResult = { sessionId: string; channelId: QrChannelId; channel: string; qrImage: string; expiresAt: string }
+export type QrPollOutcome =
+  | { status: 'waiting' | 'scanned' | 'expired' | 'canceled'; message?: string }
+  | { status: 'confirmed'; credentialId: string; credentialName: string; message: string }
+const qrChannels = new Set<string>(['miyoushe', 'skland'])
+const qrSessionTtlMs = 5 * 60 * 1000
+const maxQrSessions = 16
 
 function profileFor(id = cloudGenshinProvider.id) {
   const profile = profilesById.get(id)
@@ -61,6 +82,7 @@ export class CommunitySignIn {
   private readonly credentialUpdates = new Set<string>()
   private readonly running = new Map<string, Promise<Result>>()
   private readonly reading = new Map<string, Promise<ActivityRecord>>()
+  private readonly qrSessions = new Map<string, QrSession>()
   private sweeping?: Promise<boolean>
 
   constructor(dataDir: string, store: Store, request: typeof fetch = fetch, clock = () => new Date(), pause?: (signal: AbortSignal) => Promise<void>) {
@@ -153,6 +175,91 @@ export class CommunitySignIn {
   profiles() { return availableProfiles }
 
   channels() { return availableChannels }
+
+  supportsQrLogin(channelId?: string): channelId is QrChannelId {
+    return typeof channelId === 'string' && qrChannels.has(channelId)
+  }
+
+  private pruneQrSessions(nowMs = this.clock().getTime()) {
+    for (const [id, session] of this.qrSessions) {
+      if (session.expiresAt <= nowMs) this.qrSessions.delete(id)
+    }
+    while (this.qrSessions.size >= maxQrSessions) {
+      const oldest = this.qrSessions.keys().next().value
+      if (!oldest) break
+      this.qrSessions.delete(oldest)
+    }
+  }
+
+  async startQrLogin(input: { id?: string; userId?: string; channelId?: string; name?: string }): Promise<QrStartResult> {
+    this.abort.signal.throwIfAborted()
+    const existing = input.id !== undefined ? this.credentialRecord(input.id) : undefined
+    const channelId = existing?.channelId ?? input.channelId
+    if (!this.supportsQrLogin(channelId)) throw new Error('该社区渠道暂不支持扫码登录')
+    const channel = channelsById.get(channelId)!
+    const userId = existing?.userId ?? input.userId
+    if (userId !== undefined && !this.store.get(userTable, userId)) throw new Error('社区用户不存在')
+    const name = (input.name ?? existing?.name ?? channel.title).trim()
+    if (!name || name.length > 100) throw new Error('请输入不超过 100 个字符的凭据备注')
+    if (existing) this.mutableCredential(existing.id)
+
+    const context = this.providerContext()
+    const challenge = channelId === 'miyoushe'
+      ? await createMiyousheQrLogin(context)
+      : await createSklandQrLogin(context)
+    this.abort.signal.throwIfAborted()
+    const qrImage = renderQrSvgDataUrl(challenge.qrUrl)
+    const nowMs = this.clock().getTime()
+    this.pruneQrSessions(nowMs)
+    const sessionId = randomUUID()
+    const expiresAt = nowMs + qrSessionTtlMs
+    this.qrSessions.set(sessionId, {
+      id: sessionId, channelId, credentialId: existing?.id, userId, name, expiresAt, challenge,
+    })
+    return { sessionId, channelId, channel: channel.title, qrImage, expiresAt: new Date(expiresAt).toISOString() }
+  }
+
+  async pollQrLogin(sessionId: string): Promise<QrPollOutcome> {
+    this.abort.signal.throwIfAborted()
+    const session = this.qrSessions.get(sessionId)
+    if (!session) return { status: 'expired', message: '扫码会话已失效，请重新生成二维码' }
+    if (session.polling) return session.polling
+    if (this.clock().getTime() > session.expiresAt) {
+      this.qrSessions.delete(sessionId)
+      return { status: 'expired', message: '二维码已过期，请重新生成' }
+    }
+    const task = (async (): Promise<QrPollOutcome> => {
+      const context = this.providerContext()
+      const outcome = session.channelId === 'miyoushe'
+        ? await pollMiyousheQrLogin(context, session.challenge as MiyousheQrChallenge)
+        : await pollSklandQrLogin(context, session.challenge as SklandQrChallenge)
+      this.abort.signal.throwIfAborted()
+      if (!this.qrSessions.has(sessionId)) return { status: 'canceled', message: '扫码会话已取消' }
+      if (outcome.status !== 'confirmed') {
+        if (outcome.status === 'expired' || outcome.status === 'canceled') this.qrSessions.delete(sessionId)
+        return { status: outcome.status, ...(outcome.message ? { message: outcome.message } : {}) }
+      }
+      this.qrSessions.delete(sessionId)
+      const saved = await this.saveCredential({
+        id: session.credentialId,
+        userId: session.userId,
+        channelId: session.channelId,
+        name: session.name,
+        credential: outcome.credential,
+      })
+      return { status: 'confirmed', credentialId: saved.id, credentialName: saved.name, message: '扫码登录成功，凭据已加密保存' }
+    })()
+    session.polling = task
+    try {
+      return await task
+    } finally {
+      if (this.qrSessions.get(sessionId) === session) session.polling = undefined
+    }
+  }
+
+  cancelQrLogin(sessionId: string) {
+    this.qrSessions.delete(sessionId)
+  }
 
   credentials(userId?: string) {
     const counts = new Map<string, number>()
@@ -463,7 +570,9 @@ export class CommunitySignIn {
 
   async close() {
     this.abort.abort(new Error('游戏社区已停用'))
-    await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping])
+    const qrPolls = [...this.qrSessions.values()].map(session => session.polling).filter(Boolean)
+    this.qrSessions.clear()
+    await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping, ...qrPolls])
   }
 }
 
@@ -484,7 +593,7 @@ export function createCommunityFeature(dataDir: string, publish: () => void = ()
         tick()
         return async () => { stopped = true; clearInterval(timer); await community.close() }
       })
-      communityPages(ctx, community)
+      communityPages(ctx, community, publish)
     } },
   }
 }

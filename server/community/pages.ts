@@ -107,7 +107,7 @@ function userForm(user?: UserRow): Component {
   }
 }
 
-export function communityPages(ctx: Context, community: CommunitySignIn) {
+export function communityPages(ctx: Context, community: CommunitySignIn, publish: () => void = () => {}) {
   const registry = ui(ctx)
   const account = (id?: string) => id ? community.list().find(row => row.id === id) : undefined
   const profile = (id?: string) => id ? community.profiles().find(entry => entry.id === id) : undefined
@@ -121,6 +121,70 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
       && (!credentialId || row.credentialId === credentialId))
       .map(row => ({ ...row, canSign: row.enabled && known.has(row.profileId) }))
   }
+  const resolveQrContext = (path: string) => {
+    const updateMatch = /^\/community\/credentials\/([^/]+)\/qr$/.exec(path)
+    if (updateMatch) {
+      const credentialId = decode(updateMatch[1])
+      const stored = credentialId ? community.credential(credentialId) : undefined
+      const selected = stored ? channel(stored.channelId) : undefined
+      if (!stored || !selected || !community.supportsQrLogin(selected.id)) return
+      const parent = credentialHref(stored.id)
+      return {
+        mode: 'update' as const,
+        channelId: selected.id,
+        channel: selected.title,
+        credential: { id: stored.id, name: stored.name, userId: stored.userId, userName: stored.userName },
+        users: [] as Array<{ id: string; name: string }>,
+        parent,
+        manualHref: `${parent}/edit`,
+        title: `扫码更新 · ${stored.name}`,
+        description: '重新扫码后将自动替换并加密保存此凭据，原有游戏角色与签到计划保持不变。',
+      }
+    }
+    const userMatch = /^\/community\/users\/([^/]+)\/credentials\/([^/]+)\/qr$/.exec(path)
+    if (userMatch) {
+      const userId = decode(userMatch[1])
+      const user = userId ? community.user(userId) : undefined
+      const rawId = decode(userMatch[2])
+      const selected = channel(rawId)
+      const legacyProfile = selected ? undefined : profile(rawId)
+      const item = selected ?? community.channels().find(entry => entry.profiles.some(entryProfile => entryProfile.id === legacyProfile?.id))
+      if (!user || !item || !community.supportsQrLogin(item.id)) return
+      const manualHref = `${userHref(user.id)}/credentials/${encodeURIComponent(rawId ?? item.id)}`
+      return {
+        mode: 'create' as const,
+        channelId: item.id,
+        channel: item.title,
+        user: { id: user.id, name: user.name },
+        users: [] as Array<{ id: string; name: string }>,
+        legacyProfileId: legacyProfile?.id,
+        parent: manualHref,
+        manualHref,
+        title: `${item.title}扫码登录`,
+        description: '使用官方手机客户端扫描二维码，确认后自动获取并加密保存凭据。',
+      }
+    }
+    const newMatch = /^\/community\/(?:credentials|accounts)\/new\/([^/]+)\/qr$/.exec(path)
+    if (newMatch) {
+      const rawId = decode(newMatch[1])
+      const selected = channel(rawId)
+      const legacyProfile = selected ? undefined : profile(rawId)
+      const item = selected ?? community.channels().find(entry => entry.profiles.some(entryProfile => entryProfile.id === legacyProfile?.id))
+      if (!item || !community.supportsQrLogin(item.id)) return
+      const manualHref = path.slice(0, -3)
+      return {
+        mode: 'create' as const,
+        channelId: item.id,
+        channel: item.title,
+        users: community.users().map(user => ({ id: user.id, name: user.name })),
+        legacyProfileId: legacyProfile?.id,
+        parent: manualHref,
+        manualHref,
+        title: `${item.title}扫码登录`,
+        description: '使用官方手机客户端扫描二维码，确认后自动获取并加密保存凭据。',
+      }
+    }
+  }
   const createCredential = (path: string, base: string, parent: string, user?: UserRow): Page | undefined => {
     if (path === base) return {
       id: 'community-new', path, nav: false, parent, title: '添加社区凭据', icon: 'community',
@@ -130,15 +194,31 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
       }],
     }
     if (!path.startsWith(`${base}/`)) return
-    const id = decode(path.slice(base.length + 1))
+    const rest = path.slice(base.length + 1)
+    if (rest.endsWith('/qr')) {
+      const qr = resolveQrContext(path)
+      if (!qr) return
+      return {
+        id: 'community-credential-qr', path, nav: false, parent: qr.parent, title: qr.title, icon: 'community',
+        description: qr.description, view: 'builtin:community-qr',
+        links: [{ label: '改为手动填写', href: qr.manualHref }], components: [],
+      }
+    }
+    const id = decode(rest)
     const selected = channel(id)
     const legacyProfile = selected ? undefined : profile(id)
     const item = selected ?? community.channels().find(entry => entry.profiles.some(profile => profile.id === legacyProfile?.id))
     if (!item) return
+    const links: NonNullable<Page['links']> = [
+      ...(community.supportsQrLogin(item.id) ? [{ label: '扫码登录获取凭据', href: `${path}/qr`, primary: true }] : []),
+      ...(loginLinks(item) ?? []),
+    ]
     return {
       id: 'community-credential-new', path, nav: false, parent: base, title: `添加${item.title}凭据`, icon: 'community',
-      description: '官网登录后，请回到这里填写授权凭据。',
-      links: loginLinks(item), components: [credentialForm(item, { user, users: user ? undefined : community.users(), legacyProfile })],
+      description: community.supportsQrLogin(item.id)
+        ? '推荐使用扫码登录自动获取并加密保存凭据，也可以在官网登录后手动填写。'
+        : '官网登录后，请回到这里填写授权凭据。',
+      links, components: [credentialForm(item, { user, users: user ? undefined : community.users(), legacyProfile })],
     }
   }
 
@@ -166,7 +246,28 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
       }) : rows
     },
     'community.activity-metrics': input => community.activity(idOf(input))?.metrics ?? [],
+    'community.qr.context': input => {
+      const path = text(input, 'path', '页面路径')
+      const context = resolveQrContext(path)
+      if (!context) throw new Error('当前页面不支持扫码登录')
+      return context
+    },
   }, {
+    'community.qr.start': input => community.startQrLogin({
+      id: text(input, 'id', '凭据 ID', false) || undefined,
+      userId: text(input, 'userId', '用户 ID', false) || undefined,
+      channelId: text(input, 'channelId', '社区渠道', false) || undefined,
+      name: text(input, 'name', '凭据称呼', false) || undefined,
+    }),
+    'community.qr.poll': async input => {
+      const result = await community.pollQrLogin(text(input, 'sessionId', '扫码会话 ID'))
+      if (result.status === 'confirmed') publish()
+      return result
+    },
+    'community.qr.cancel': input => {
+      community.cancelQrLogin(text(input, 'sessionId', '扫码会话 ID'))
+      return { ok: true }
+    },
     'community.user.save': input => community.saveUser({
       id: text(input, 'id', '用户 ID', false) || undefined,
       name: text(input, 'name', '用户称呼'),
@@ -251,6 +352,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
           links: [
             ...(selected?.profiles.length ? [{ label: '添加游戏角色', primary: true,
               href: onlyGame ? `${newRolePath}/${encodeURIComponent(onlyGame.id)}` : newRolePath }] : []),
+            ...(selected && community.supportsQrLogin(selected.id) ? [{ label: '扫码更新凭据', href: `${parent}/qr` }] : []),
             ...(selected ? [{ label: '编辑凭据', href: `${parent}/edit` }] : []),
             ...(stored.roleCount ? [] : [{ label: '删除凭据', href: `${parent}/remove` }]),
           ],
@@ -260,9 +362,21 @@ export function communityPages(ctx: Context, community: CommunitySignIn) {
           }],
         }
       }
+      if (child === 'qr' && selected && community.supportsQrLogin(selected.id)) {
+        const qr = resolveQrContext(path)!
+        return {
+          ...descriptor, id: 'community-credential-qr', parent, title: qr.title,
+          description: qr.description, view: 'builtin:community-qr',
+          links: [{ label: '改为手动填写', href: qr.manualHref }], components: [],
+        }
+      }
       if (child === 'edit' && selected) return {
         ...descriptor, id: 'community-credential-edit', parent, title: '编辑社区凭据',
-        links: loginLinks(selected), components: [credentialForm(selected, { existing: stored })],
+        links: [
+          ...(community.supportsQrLogin(selected.id) ? [{ label: '扫码更新凭据', href: `${parent}/qr`, primary: true }] : []),
+          ...(loginLinks(selected) ?? []),
+        ],
+        components: [credentialForm(selected, { existing: stored })],
       }
       if (child === 'remove' && !stored.roleCount) return {
         ...descriptor, id: 'community-credential-remove', parent, title: '删除社区凭据', components: [{

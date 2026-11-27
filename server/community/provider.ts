@@ -32,7 +32,7 @@ export function providerObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-export async function readProviderJson(context: ProviderContext, url: string | URL, init: RequestInit = {}) {
+export async function readProviderJsonWithHeaders(context: ProviderContext, url: string | URL, init: RequestInit = {}) {
   let response: Response
   try {
     response = await context.request(url, { ...init, redirect: 'error', signal: AbortSignal.any([context.signal, AbortSignal.timeout(15000)]) })
@@ -63,10 +63,14 @@ export async function readProviderJson(context: ProviderContext, url: string | U
     }
     const source: unknown = JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
     if (!source || Array.isArray(source) || typeof source !== 'object') throw new Error()
-    return providerObject(source)
+    return { payload: providerObject(source), headers: response.headers }
   } catch (error) {
     context.signal.throwIfAborted()
     if (error instanceof ProviderError) throw error
     throw new ProviderError('社区接口响应格式无效或读取超时')
   } finally { reader.releaseLock() }
+}
+
+export async function readProviderJson(context: ProviderContext, url: string | URL, init: RequestInit = {}) {
+  return (await readProviderJsonWithHeaders(context, url, init)).payload
 }

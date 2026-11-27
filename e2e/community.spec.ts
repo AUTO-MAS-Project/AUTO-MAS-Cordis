@@ -164,3 +164,88 @@ test('existing role records retain game data refresh and credentials stay privat
     if (dirname(path) === temp && basename(path).startsWith('mas-community-browser-')) await rm(path, { recursive: true, force: true })
   }
 })
+
+test('QR login generates an in-page QR code, polls to confirmation, and seals the credential without exposing tokens to the browser', async ({ page }) => {
+  const temp = await realpath(tmpdir())
+  const dataDir = await mkdtemp(join(temp, 'mas-community-qr-browser-'))
+  let pollCount = 0
+  const fetch = globalThis.fetch
+  let app: Awaited<ReturnType<typeof createApp>> | undefined
+  try {
+    globalThis.fetch = async (input) => {
+      const url = new URL(input instanceof URL ? input.href : typeof input === 'string' ? input : input.url)
+      if (url.pathname === '/account/ma-cn-passport/app/createQRLogin') {
+        return Response.json({
+          retcode: 0,
+          message: 'OK',
+          data: {
+            url: 'https://user.mihoyo.com/login-platform/mobile.html?app_id=bll8iq97cem8&tk=e2e-qr-ticket',
+            ticket: 'e2e-qr-ticket',
+          },
+        })
+      }
+      if (url.pathname === '/account/ma-cn-passport/app/queryQRLoginStatus') {
+        pollCount++
+        if (pollCount === 1) return Response.json({ retcode: 0, message: 'OK', data: { status: 'Scanned' } })
+        return Response.json({
+          retcode: 0,
+          message: 'OK',
+          data: {
+            status: 'Confirmed',
+            user_info: { aid: '123456', mid: 'e2e-secret-mid' },
+            tokens: [{ token_type: 1, token: 'v2_e2e-secret-stoken' }],
+          },
+        })
+      }
+      if (url.pathname === '/account/auth/api/getLTokenBySToken') {
+        return Response.json({ retcode: 0, message: 'OK', data: { ltoken: 'e2e-secret-ltoken' } })
+      }
+      if (url.pathname === '/auth/api/getCookieAccountInfoBySToken') {
+        return Response.json({ retcode: 0, message: 'OK', data: { uid: '123456', cookie_token: 'e2e-secret-cookie-token' } })
+      }
+      if (url.pathname === '/device-fp/api/getFp') {
+        return Response.json({ retcode: 0, message: 'OK', data: { device_fp: '38d7fa104e888' } })
+      }
+      throw new Error(`Unexpected outbound request: ${url.href}`)
+    }
+    try { app = await createApp({ dataDir }) } finally { globalThis.fetch = fetch }
+    app.server.listen(0, '127.0.0.1')
+    await once(app.server, 'listening')
+    const bound = app.server.address()
+    if (!bound || typeof bound === 'string') throw new Error('HTTP address is unavailable')
+    const address = `http://127.0.0.1:${bound.port}`
+
+    const observedResponses: string[] = []
+    page.on('response', async response => {
+      if (response.url().includes('/api/ui/v1/')) {
+        observedResponses.push(await response.text().catch(() => ''))
+      }
+    })
+
+    await page.goto(`${address}/community`)
+    await page.getByRole('link', { name: '添加用户', exact: true }).click()
+    await page.getByLabel('用户称呼', { exact: true }).fill('扫码测试用户')
+    await page.getByRole('button', { name: '保存用户', exact: true }).click()
+    await page.getByRole('link', { name: '添加凭据', exact: true }).click()
+    await page.getByRole('link', { name: /^米游社/u }).click()
+    await page.getByRole('link', { name: '扫码登录获取凭据', exact: true }).click()
+
+    const qrRegion = page.getByRole('region', { name: '扫码登录', exact: true })
+    await qrRegion.getByLabel('凭据称呼', { exact: true }).fill('扫码米游社主号')
+    await qrRegion.getByRole('button', { name: '生成二维码', exact: true }).click()
+    await expect(qrRegion.getByRole('img', { name: '米游社扫码登录二维码', exact: true })).toBeVisible()
+    await expect(page).toHaveURL(/\/community\/credentials\/[^/]+$/u, { timeout: 10000 })
+    await expect(page.getByRole('heading', { name: '扫码米游社主号', exact: true })).toBeVisible()
+    await expect(page.getByRole('link', { name: '扫码更新凭据', exact: true })).toBeVisible()
+
+    const allPayloads = observedResponses.join('\n')
+    expect(allPayloads).not.toContain('e2e-secret-stoken')
+    expect(allPayloads).not.toContain('e2e-secret-cookie-token')
+    expect(allPayloads).not.toContain('e2e-secret-ltoken')
+    expect(allPayloads).not.toContain('e2e-qr-ticket')
+  } finally {
+    await app?.close()
+    const path = await realpath(dataDir)
+    if (dirname(path) === temp && basename(path).startsWith('mas-community-qr-browser-')) await rm(path, { recursive: true, force: true })
+  }
+})
