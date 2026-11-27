@@ -101,8 +101,13 @@ function serializeSession(credentials: ReturnType<typeof session>, cookieOverrid
     : cookie
 }
 
-async function deriveCookieTokenFromStoken(credentials: ReturnType<typeof session>, context: ProviderContext): Promise<string | undefined> {
-  if (!credentials.v2Stoken || !credentials.mid || !credentials.uid) return
+async function deriveCookieTokenFromStoken(
+  credentials: ReturnType<typeof session>,
+  context: ProviderContext,
+): Promise<{ token?: string; reason?: string }> {
+  if (!credentials.v2Stoken || !credentials.mid || !credentials.uid) {
+    return { reason: '缺少 stoken_v2、mid 或 uid' }
+  }
   const deviceId = credentials.deviceId ?? deterministicDeviceId(credentials.uid)
   const stokenCookie = `stoken=${credentials.v2Stoken}; mid=${credentials.mid}; stuid=${credentials.uid}`
   const attempts: Record<string, string>[] = [
@@ -117,20 +122,32 @@ async function deriveCookieTokenFromStoken(credentials: ReturnType<typeof sessio
       'x-rpc-app_version': '2.63.1', 'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
     },
   ]
+  let lastReason = '未返回 cookie_token'
   for (const url of passportCookieUrls) {
     for (const headers of attempts) {
       try {
         const response = await readProviderJson(context, url, { method: 'GET', headers })
-        if (businessState(response) !== 'success') continue
+        if (businessState(response) !== 'success') {
+          const code = response.retcode !== undefined ? `retcode=${String(response.retcode)}` : 'retcode 异常'
+          const msg = typeof response.message === 'string' && response.message.trim()
+            && !credentials.secretValues.some(secret => response.message!.toString().includes(secret))
+            ? response.message.trim().slice(0, 60)
+            : ''
+          lastReason = msg ? `${code} (${msg})` : code
+          continue
+        }
         const data = providerObject(response.data)
         const raw = typeof data.cookie_token === 'string' ? data.cookie_token : typeof data.cookie_token_v2 === 'string' ? data.cookie_token_v2 : ''
         const token = raw.trim()
-        if (token && /^[^\s;,"]+$/.test(token)) return token
-      } catch {
+        if (token && /^[^\s;,"]+$/.test(token)) return { token }
+        lastReason = '接口返回成功但无 cookie_token'
+      } catch (error) {
         context.signal.throwIfAborted()
+        lastReason = error instanceof Error ? error.message.slice(0, 60) : '请求失败'
       }
     }
   }
+  return { reason: lastReason }
 }
 
 function sessionObject(text: string) {
@@ -195,11 +212,18 @@ function awardMessage(data: unknown, credentials: ReturnType<typeof session>) {
 
 async function sign(game: Game, target: CommunityTarget, context: ProviderContext): Promise<CommunitySignResult> {
   let credentials = session(target.credential)
+  let deriveReason: string | undefined
   if (!credentials.signReady && credentials.noteReady) {
     const derived = await deriveCookieTokenFromStoken(credentials, context)
-    if (derived) credentials = session(validateCredential(serializeSession(credentials, { cookie_token: derived, cookie_token_v2: derived })))
+    if (derived.token) credentials = session(validateCredential(serializeSession(credentials, { cookie_token: derived.token, cookie_token_v2: derived.token })))
+    else deriveReason = derived.reason
   }
-  if (!credentials.signReady) return { status: 'failed', message: '米游社签到需要有效的 cookie_token' }
+  if (!credentials.signReady) {
+    return {
+      status: 'failed',
+      message: deriveReason ? `米游社签到需要有效的 cookie_token（自动换取失败：${deriveReason}）` : '米游社签到需要有效的 cookie_token',
+    }
+  }
   const { roleUid: uid, server: region } = role(target)
   const base = game.base ?? signBase
   const params = new URLSearchParams({ lang: 'zh-cn', act_id: game.actId, region, uid })
@@ -219,8 +243,8 @@ async function sign(game: Game, target: CommunityTarget, context: ProviderContex
   let state = businessState(info)
   if (state === 'expired' && credentials.noteReady) {
     const derived = await deriveCookieTokenFromStoken(credentials, context)
-    if (derived) {
-      credentials = session(validateCredential(serializeSession(credentials, { cookie_token: derived, cookie_token_v2: derived })))
+    if (derived.token) {
+      credentials = session(validateCredential(serializeSession(credentials, { cookie_token: derived.token, cookie_token_v2: derived.token })))
       headers = buildHeaders(credentials)
       info = await readProviderJson(context, `${base}/info?${params}`, { method: 'GET', headers })
       state = businessState(info)
@@ -493,8 +517,8 @@ export async function discoverMiyousheRoles(
 
   const refreshCookieToken = async () => {
     const derived = await deriveCookieTokenFromStoken(credentials, context)
-    if (!derived) return false
-    currentCredential = validateCredential(serializeSession(credentials, { cookie_token: derived, cookie_token_v2: derived }))
+    if (!derived.token) return false
+    currentCredential = validateCredential(serializeSession(credentials, { cookie_token: derived.token, cookie_token_v2: derived.token }))
     credentials = session(currentCredential)
     updatedCredential = currentCredential
     return true
