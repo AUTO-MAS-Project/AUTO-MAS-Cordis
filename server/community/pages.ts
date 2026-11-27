@@ -1,8 +1,8 @@
 import type { Context } from 'cordis'
 import { columns, field, text, ui } from '../features.ts'
-import type { Component, Field, Input, Page, PageTab } from '../ui.ts'
+import type { Component, Field, Input, Page } from '../ui.ts'
 import type { CommunitySignIn } from './index.ts'
-import { signLabels, type CommunityProvider } from './provider.ts'
+import { signLabels, type CommunityMetric, type CommunityProvider } from './provider.ts'
 
 const root = '/community'
 const accountBase = `${root}/accounts`
@@ -10,11 +10,6 @@ const activityBase = `${root}/activity`
 const userBase = `${root}/users`
 const credentialsPath = `${root}/credentials`
 const title = '游戏社区'
-const communityTabs: PageTab[] = [
-  { id: 'sign', label: '角色签到', href: root },
-  { id: 'activity', label: '游戏信息', href: activityBase },
-  { id: 'credentials', label: '账号与凭据', href: credentialsPath },
-]
 const idOf = (input: Input) => text(input, 'id', '账号 ID')
 const accountHref = (id: string) => `${accountBase}/${encodeURIComponent(id)}`
 const activityHref = (id: string) => `${activityBase}/${encodeURIComponent(id)}`
@@ -242,17 +237,63 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     }
   }
 
+  const workbench = () => {
+    const known = new Set(community.profiles().map(item => item.id))
+    const rolesByCredential = new Map<string, Array<AccountRow & {
+      canSign: boolean
+      lastAttemptTime?: string
+      activityNote?: string
+      metrics: CommunityMetric[]
+    }>>()
+    for (const row of community.list()) {
+      const record = community.activity(row.id)
+      const enriched = {
+        ...row,
+        canSign: row.enabled && known.has(row.profileId),
+        lastAttemptTime: record?.time,
+        activityNote: record?.message,
+        metrics: record?.metrics ?? [],
+      }
+      const list = rolesByCredential.get(row.credentialId)
+      if (list) list.push(enriched)
+      else rolesByCredential.set(row.credentialId, [enriched])
+    }
+    return {
+      channels: community.channels().map(item => ({
+        id: item.id,
+        title: item.title,
+        credentialHint: item.credentialHint,
+        supportsQr: community.supportsQrLogin(item.id),
+        supportsSync: community.supportsQrLogin(item.id),
+        officialLoginUrl: officialLogin.get(item.id),
+        profiles: item.profiles.map(itemProfile => ({
+          id: itemProfile.id,
+          title: itemProfile.title,
+          roleRequired: Boolean(itemProfile.roleRequired),
+          serverRequired: Boolean(itemProfile.serverRequired),
+          serverHint: itemProfile.serverHint,
+          serverOptions: itemProfile.serverOptions,
+          canReadActivity: Boolean(itemProfile.activity),
+        })),
+      })),
+      users: community.users().map(user => ({ id: user.id, name: user.name, credentialCount: user.credentialCount })),
+      credentials: community.credentials().map(stored => ({
+        ...stored,
+        supportsQr: community.supportsQrLogin(stored.channelId),
+        supportsSync: community.supportsQrLogin(stored.channelId),
+        officialLoginUrl: officialLogin.get(stored.channelId),
+        roles: rolesByCredential.get(stored.id) ?? [],
+      })),
+    }
+  }
+
   registry.scope(ctx, {
     id: 'community', path: root, title, icon: 'community',
-    description: '统一管理多游戏每日签到、体力便笺与社区凭据。',
-    tabs: communityTabs, activeTab: 'sign',
-    links: [{ label: '添加凭据', href: `${credentialsPath}/new`, primary: true }],
-    components: [{
-      type: 'table', title: '游戏角色与签到', query: 'community.accounts',
-      columns: [...columns(['userName', '所属用户']), ...signColumns],
-      rowActions: roleActions,
-    }],
+    description: '按平台凭据管理名下多游戏与多区服角色，集中查看每日签到与实时便笺。',
+    view: 'builtin:community',
+    components: [],
   }, {
+    'community.workbench': workbench,
     'community.list': () => community.list(),
     'community.users': () => community.users().map(user => ({ ...user, providerSummary: user.providers.join('、') })),
     'community.credentials': input => community.credentials(text(input, 'userId', '用户 ID', false) || undefined),
@@ -347,9 +388,8 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
 
   registry.pageRoutes(ctx, path => {
     if (path === credentialsPath) return {
-      id: 'community-credentials', path, nav: false, title: '账号与凭据', icon: 'community',
+      id: 'community-credentials', path, nav: false, parent: root, title: '账号与凭据', icon: 'community',
       description: '管理社区用户、扫码或手动绑定的渠道凭据，并同步游戏角色。',
-      tabs: communityTabs, activeTab: 'credentials',
       links: [{ label: '添加用户', href: `${userBase}/new` }, { label: '添加凭据', href: `${credentialsPath}/new`, primary: true }],
       components: [{
         type: 'table', title: '社区凭据', query: 'community.credentials',
@@ -476,9 +516,8 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
 
     if (path === activityBase) {
       return {
-        id: 'community-activity', path, nav: false, title: '游戏信息', icon: 'community',
+        id: 'community-activity', path, nav: false, parent: root, title: '游戏信息', icon: 'community',
         description: '查看各游戏角色最近一次获取的体力与日常进度。',
-        tabs: communityTabs, activeTab: 'activity',
         components: [{
           type: 'table', title: '可查询游戏信息的账号', query: 'community.activity-list',
           columns: [...columns(['userName', '所属用户']), ...activityColumns],

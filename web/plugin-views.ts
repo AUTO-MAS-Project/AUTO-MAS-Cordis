@@ -13,5 +13,6 @@ export const pluginViews = new Map<string, Component>([
   ['builtin:history', defineAsyncComponent(() => import('./plugin-pages/HistoryPage.vue'))],
   ['builtin:history-run', defineAsyncComponent(() => import('./plugin-pages/HistoryRunPage.vue'))],
   ['builtin:logger', defineAsyncComponent(() => import('./plugin-pages/LoggerPage.vue'))],
+  ['builtin:community', defineAsyncComponent(() => import('./plugin-pages/CommunityPage.vue'))],
   ['builtin:community-qr', defineAsyncComponent(() => import('./plugin-pages/CommunityQrPage.vue'))],
 ])
