@@ -244,8 +244,8 @@ function dateLabel(value: string, timeOnly = false) {
 <template>
   <section class="scheduler-workbench" aria-label="调度工作台">
     <el-alert v-if="targetsError || stateError || actionError" :title="actionError || targetsError || stateError" type="error" :closable="false" show-icon />
-    <div v-if="targetsLoading" class="workbench-empty" role="status">正在读取运行目标…</div>
-    <div v-else-if="!selection" class="workbench-empty">
+    <div v-if="targetsLoading" class="workbench-empty" data-mas-surface="panel" role="status">正在读取运行目标…</div>
+    <div v-else-if="!selection" class="workbench-empty" data-mas-surface="panel">
       <Collection aria-hidden="true" />
       <h2>还没有运行目标</h2>
       <p>创建托管后即可单独运行，也可以将多个托管加入同一队列。</p>
@@ -255,7 +255,7 @@ function dateLabel(value: string, timeOnly = false) {
       </div>
     </div>
     <template v-else>
-      <div class="workbench-toolbar">
+      <div class="workbench-toolbar" data-mas-surface="card">
         <div class="target-control">
           <label for="scheduler-target">运行目标</label>
           <select id="scheduler-target" v-model="selectedKey" :disabled="actionPending">
@@ -287,14 +287,14 @@ function dateLabel(value: string, timeOnly = false) {
       </div>
 
       <div class="workbench-panels">
-        <section class="tasks-panel" aria-labelledby="scheduler-tasks">
+        <section class="tasks-panel" data-mas-surface="panel" aria-labelledby="scheduler-tasks">
           <header class="tasks-heading">
             <div><List aria-hidden="true" /><h2 id="scheduler-tasks">任务总览</h2></div>
             <span v-if="state.rows.length">{{ finished }} / {{ state.rows.length }} 已处理</span>
           </header>
           <div class="task-groups">
             <p v-if="!groups.length" class="tasks-empty">当前目标没有可显示的托管。</p>
-            <section v-for="group in groups" :key="group.id" class="task-group">
+            <section v-for="group in groups" :key="group.id" class="task-group" data-mas-surface="inset">
               <button type="button" class="group-toggle" :aria-expanded="!closedGroups.has(group.id)" @click="toggleGroup(group.id)">
                 <component :is="closedGroups.has(group.id) ? ArrowRight : ArrowDown" class="group-chevron" aria-hidden="true" />
                 <span class="group-name">{{ group.name }}</span>

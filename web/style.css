@@ -215,14 +215,59 @@ h1, h2, p { margin: 0; }
   margin-left: var(--rail-width);
   min-width: 0;
   min-height: 100vh;
+}
+:root[data-mas-wallpaper] .main-shell {
   background-image: linear-gradient(
-    color-mix(in srgb, var(--mas-background) 83%, transparent),
-    color-mix(in srgb, var(--mas-background) 92%, transparent)
-  ), var(--mas-workspace-image, none);
+    color-mix(in srgb, var(--mas-background) 40%, transparent),
+    color-mix(in srgb, var(--mas-background) 56%, transparent)
+  ), var(--mas-workspace-image);
+  background-attachment: fixed;
   background-position: center top;
   background-repeat: no-repeat;
   background-size: cover;
 }
+:root[data-mas-mode='dark'][data-mas-wallpaper] .main-shell {
+  background-image: linear-gradient(
+    color-mix(in srgb, var(--mas-background) 66%, transparent),
+    color-mix(in srgb, var(--mas-background) 78%, transparent)
+  ), var(--mas-workspace-image);
+}
+
+:is([data-mas-surface='panel'], .management-panel, .blockly-panel) {
+  --mas-surface-backdrop: var(--mas-panel-backdrop);
+  --mas-surface-opacity: var(--mas-panel-opacity);
+}
+[data-mas-surface='card'] {
+  --mas-surface-backdrop: var(--mas-card-backdrop);
+  --mas-surface-opacity: var(--mas-card-opacity);
+}
+[data-mas-surface='inset'] {
+  --mas-surface-backdrop: var(--mas-inset-backdrop);
+  --mas-surface-opacity: var(--mas-inset-opacity);
+}
+
+:is(
+  :root[data-mas-surface-panel] :is([data-mas-surface='panel'], .management-panel, .blockly-panel),
+  :root[data-mas-surface-card] [data-mas-surface='card'],
+  :root[data-mas-surface-inset] [data-mas-surface='inset']
+) {
+  position: relative;
+  isolation: isolate;
+  background-color: transparent;
+
+  /* The layer sits behind the text and leaves nested cards free to apply their own filter. */
+  &::before {
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: inherit;
+    background-color: color-mix(in srgb, var(--mas-surface) var(--mas-surface-opacity), transparent);
+    backdrop-filter: var(--mas-surface-backdrop);
+    pointer-events: none;
+    content: '';
+  }
+}
+
 .topbar {
   display: flex;
   align-items: center;
@@ -411,6 +456,9 @@ h1, h2, p { margin: 0; }
 .choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 235px), 1fr)); gap: 12px; padding: 0 20px 20px; }
 .choice-card { display: flex; flex-direction: column; align-items: flex-start; min-height: 119px; padding: 16px; border: 1px solid var(--mas-border); border-radius: 10px; background: var(--mas-subtle); overflow-wrap: anywhere; transition: border-color .15s ease, background .15s ease; }
 .choice-card:hover { border-color: var(--mas-accent-border); background: var(--mas-console-text); }
+:root[data-mas-surface-card] .choice-card:hover::before {
+  background-color: color-mix(in srgb, var(--mas-console-text) var(--mas-surface-opacity), transparent);
+}
 .choice-title { display: flex; align-items: center; justify-content: space-between; width: 100%; gap: 12px; color: var(--mas-text); }
 .choice-title h3 { min-width: 0; margin: 0; font-size: 15px; line-height: 1.4; }
 .choice-title svg { color: var(--mas-primary); }

@@ -85,6 +85,7 @@
   text-align: left;
 }
 .group-toggle { background: var(--mas-subtle); }
+:root[data-mas-surface-inset] .task-group :is(.group-toggle, .account-row):not(:hover, .account-focused) { background: transparent; }
 .group-toggle, button.account-row { cursor: pointer; }
 .group-toggle:hover { background: var(--mas-hover); }
 .group-toggle:focus-visible, button.account-row:focus-visible { outline-offset: -3px; }

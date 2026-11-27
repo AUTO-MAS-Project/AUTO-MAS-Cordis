@@ -715,7 +715,7 @@ watch([currentPage, needsLogin], ([page, locked]) => {
                   :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
                   @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth"
                   @theme-preview="previewTheme" @theme-saved="saveTheme" />
-                <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" tabindex="-1">
+                <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" data-mas-surface="inset" tabindex="-1">
                   <summary>本地插件管理</summary>
                   <div class="widget-list plugin-local-forms">
                     <WidgetSection v-for="localWidget in localPluginControls" :key="localWidget.action"

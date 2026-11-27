@@ -14,6 +14,8 @@ type Palette = Partial<Record<typeof themeColors[number], string>>
 export type ThemeMode = 'light' | 'dark' | 'system'
 type Palettes = Partial<Record<'light' | 'dark', Palette>>
 type AssetKey = 'brand.avatar' | 'brand.favicon' | 'background.workspace' | `nav.${string}` | `page.${string}`
+type ThemeSurface = { blur?: number; opacity?: number }
+export type ThemeSurfaces = Partial<Record<'panel' | 'card' | 'inset', ThemeSurface>>
 
 export type ThemeManifest = {
   schemaVersion: 1
@@ -21,12 +23,13 @@ export type ThemeManifest = {
   label: string
   palettes?: Palettes
   assets?: Partial<Record<AssetKey, string>>
+  surfaces?: ThemeSurfaces
 }
 
 export type ThemeSnapshot = {
   revision: string
   preference: { themeId: string; mode: ThemeMode }
-  themes: { id: string; label: string; palettes: Palettes; assets: Record<string, string> }[]
+  themes: Manifest[]
 }
 
 export const themeAssetPrefix = '/api/ui/v1/themes/'
@@ -40,7 +43,7 @@ const imageTypes = new Map([
 const defaultTheme = { id: 'default', label: '内置默认' } as const
 const preferenceId = 'appearance'
 
-type Manifest = { id: string; label: string; palettes: Palettes; assets: Record<string, string> }
+type Manifest = { id: string; label: string; palettes: Palettes; assets: Record<string, string>; surfaces?: ThemeSurfaces }
 type RegisteredTheme = { root: string; revision: string; manifest: Manifest }
 
 function isId(value: unknown): value is string {
@@ -67,6 +70,23 @@ function inside(root: string, path: string) {
 function isAssetKey(key: string) {
   if (key === 'brand.avatar' || key === 'brand.favicon' || key === 'background.workspace') return true
   return /^(?:nav|page)\./u.test(key) && isId(key.slice(key.indexOf('.') + 1))
+}
+
+function parseSurfaces(value: unknown): ThemeSurfaces {
+  if (!isRecord(value)) throw new Error('主题卡片效果必须是对象')
+  const surfaces: ThemeSurfaces = {}
+  for (const [level, options] of Object.entries(value)) {
+    if ((level !== 'panel' && level !== 'card' && level !== 'inset') || !isRecord(options)) throw new Error('主题卡片层级或效果设置无效')
+    const surface: ThemeSurface = {}
+    for (const [name, amount] of Object.entries(options)) {
+      if (name !== 'blur' && name !== 'opacity') throw new Error('主题卡片效果仅支持 blur 和 opacity')
+      const max = name === 'blur' ? 32 : 1
+      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0 || amount > max) throw new Error(`主题卡片 ${name} 必须是 0 至 ${max} 之间的数字`)
+      surface[name] = amount
+    }
+    surfaces[level] = surface
+  }
+  return surfaces
 }
 
 function parseManifest(value: unknown): Manifest {
@@ -96,7 +116,8 @@ function parseManifest(value: unknown): Manifest {
       assets[key] = path
     }
   }
-  return { id: value.id, label, palettes, assets }
+  return { id: value.id, label, palettes, assets,
+    ...(value.surfaces === undefined ? {} : { surfaces: parseSurfaces(value.surfaces) }) }
 }
 
 function readManifest(root: string, relativePath: string) {
@@ -147,10 +168,11 @@ export class ThemeService {
     const mode = isMode(saved?.mode) ? saved.mode : 'light'
     const themes: ThemeSnapshot['themes'] = [{ ...defaultTheme, palettes: {}, assets: {} }]
     for (const [id, theme] of this.themes) {
-      const { label, palettes, assets } = theme.manifest
+      const { label, palettes, assets, surfaces } = theme.manifest
       const prefix = `${themeAssetPrefix}${id}/${theme.revision}/`
       themes.push({ id, label, palettes: structuredClone(palettes),
-        assets: Object.fromEntries(Object.entries(assets).map(([key, path]) => [key, `${prefix}${path}`])) })
+        assets: Object.fromEntries(Object.entries(assets).map(([key, path]) => [key, `${prefix}${path}`])),
+        ...(surfaces === undefined ? {} : { surfaces: structuredClone(surfaces) }) })
     }
     return { revision: this.revision, preference: { themeId, mode }, themes }
   }

@@ -51,8 +51,8 @@ const filterText = computed(() => search.value.trim().toLocaleLowerCase())
 const groups = computed(() => {
   const grouped = new Map<string, PluginSummary[]>()
   for (const plugin of plugins.value) {
-    const group = plugin.group || '其他'
-    if (filterText.value && ![packageName(plugin), displayName(plugin), plugin.name, group, plugin.description]
+    const group = plugin.group === 'theme' ? '主题' : plugin.group || '其他'
+    if (filterText.value && ![packageName(plugin), displayName(plugin), plugin.name, plugin.group, group, plugin.description]
       .some(text => text?.toLocaleLowerCase().includes(filterText.value))) continue
     if (!grouped.has(group)) grouped.set(group, [])
     grouped.get(group)!.push(plugin)
@@ -265,7 +265,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="plugin-manager" :class="{ 'plugin-manager-detail': mobileDetail }" aria-label="插件配置">
+  <section class="plugin-manager" :class="{ 'plugin-manager-detail': mobileDetail }" data-mas-surface="panel" aria-label="插件配置">
     <aside class="plugin-index" aria-label="已安装插件">
       <header class="plugin-index-header">
         <div class="plugin-index-title">

@@ -4,12 +4,15 @@ export type ThemeMode = 'light' | 'dark' | 'system'
 export type ThemePreference = { themeId: string; mode: ThemeMode }
 export type ThemePreview = Partial<ThemePreference>
 type ColorMode = Exclude<ThemeMode, 'system'>
+const surfaceLevels = ['panel', 'card', 'inset'] as const
+type SurfaceStyles = Partial<Record<typeof surfaceLevels[number], { blur?: number; opacity?: number }>>
 
 export interface ThemeDescription {
   id: string
   label: string
   palettes: Partial<Record<ColorMode, Record<string, string>>>
   assets: Record<string, string>
+  surfaces?: SurfaceStyles
 }
 
 export interface AppearanceSnapshot {
@@ -53,6 +56,7 @@ export function resolveTheme(snapshot: AppearanceSnapshot | undefined, preview: 
     mode,
     assets: { ...base?.assets, ...selected?.assets },
     palette: { ...base?.palettes[mode], ...selected?.palettes[mode] },
+    surfaces: selected?.surfaces,
   }
 }
 
@@ -64,6 +68,10 @@ function primaryForeground(color: string) {
     return sum + weight * linear
   }, 0)
   return (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? '#000000' : '#ffffff'
+}
+
+function themeNumber(value: unknown, max: number) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= max ? value : undefined
 }
 
 export function applyTheme(theme: ReturnType<typeof resolveTheme>) {
@@ -87,6 +95,21 @@ export function applyTheme(theme: ReturnType<typeof resolveTheme>) {
     root.style.removeProperty('--mas-primary-hover')
   }
   const background = themeAsset(theme.assets, 'background.workspace')
+  root.toggleAttribute('data-mas-wallpaper', !!background)
   if (background) root.style.setProperty('--mas-workspace-image', `url(${JSON.stringify(background)})`)
   else root.style.removeProperty('--mas-workspace-image')
+  for (const level of surfaceLevels) {
+    const style = theme.surfaces?.[level]
+    const blur = themeNumber(style?.blur, 32)
+    const opacity = themeNumber(style?.opacity, 1)
+    const enabled = blur !== undefined || opacity !== undefined
+    root.toggleAttribute(`data-mas-surface-${level}`, enabled)
+    if (enabled) {
+      root.style.setProperty(`--mas-${level}-backdrop`, blur ? `blur(${blur}px)` : 'none')
+      root.style.setProperty(`--mas-${level}-opacity`, `${(opacity ?? (blur ? 0.85 : 1)) * 100}%`)
+    } else {
+      root.style.removeProperty(`--mas-${level}-backdrop`)
+      root.style.removeProperty(`--mas-${level}-opacity`)
+    }
+  }
 }

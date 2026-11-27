@@ -423,7 +423,8 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <section class="widget" :class="`widget-${widget.type}`" :aria-label="widget.title" :aria-busy="loading">
+  <section class="widget" :class="`widget-${widget.type}`" :data-mas-surface="widget.type === 'metrics' ? undefined : 'panel'"
+    :aria-label="widget.title" :aria-busy="loading">
     <header class="widget-heading">
       <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ widget.title }}</h2>
       <span v-if="widget.type === 'table' && data !== undefined && !error" class="widget-count">{{ rows.length }} 条记录</span>
@@ -486,7 +487,7 @@ onUnmounted(() => {
 
     <template v-else-if="widget.type === 'metrics'">
       <div v-if="metrics.length" class="metric-grid">
-        <div v-for="(metric, index) in metrics" :key="index" class="metric-card" :class="`metric-tone-${index % 4}`">
+        <div v-for="(metric, index) in metrics" :key="index" class="metric-card" :class="`metric-tone-${index % 4}`" data-mas-surface="card">
           <div class="metric-label"><span class="metric-icon"><component :is="metricIcon(index)" aria-hidden="true" /></span>{{ display(metric.label) }}</div>
           <strong class="metric-value">{{ display(metric.value) }}</strong>
           <p v-if="metric.detail !== undefined" class="metric-detail">{{ display(metric.detail) }}</p>
@@ -547,7 +548,7 @@ onUnmounted(() => {
 
     <template v-else-if="widget.type === 'choices'">
       <div v-if="choices.length" class="choice-grid">
-        <a v-for="item in choices" :key="item.href" class="choice-card" :href="item.href">
+        <a v-for="item in choices" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
           <div class="choice-title"><h3>{{ item.label }}</h3><ArrowRight aria-hidden="true" /></div>
           <p v-if="item.description">{{ item.description }}</p>
           <span v-if="item.tag" class="choice-tag">{{ item.tag }}</span>

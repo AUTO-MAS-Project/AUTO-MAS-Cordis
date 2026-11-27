@@ -48,6 +48,7 @@ test('theme selection persists and scoped resources disappear with their plugin'
   assert.equal(service.select(appearance.preference).revision, appearance.revision)
   const theme = appearance.themes.find(theme => theme.id === manifest.id)!
   assert.equal(theme.palettes.dark?.primary, '#AABBCC')
+  assert.equal(Object.hasOwn(theme, 'surfaces'), false)
   const url = theme.assets['brand.avatar']
   assert(url.startsWith(`${themeAssetPrefix}${manifest.id}/`))
   assert.equal((await service.asset(url))?.type, 'image/png')
@@ -61,6 +62,33 @@ test('theme selection persists and scoped resources disappear with their plugin'
   assert.deepEqual(restarted.snapshot().preference, { themeId: manifest.id, mode: 'dark' })
   assert.notEqual(restarted.snapshot().themes.at(-1)?.assets['brand.avatar'], url)
   assert(changes() >= 3)
+})
+
+test('theme snapshots publish independent copies of optional surface settings', async t => {
+  const { ctx, root, service } = await fixture(t)
+  const surfaces = { panel: { blur: 32, opacity: 0.75 }, card: { blur: 0 }, inset: { opacity: 1 } }
+  service.register(ctx, { ...manifest, surfaces }, { root })
+  const current = () => service.snapshot().themes.find(theme => theme.id === manifest.id)!.surfaces!
+
+  surfaces.panel.blur = 12
+  const snapshot = current()
+  assert.deepEqual(snapshot, { panel: { blur: 32, opacity: 0.75 }, card: { blur: 0 }, inset: { opacity: 1 } })
+  snapshot.panel!.opacity = 0
+  assert.equal(current().panel!.opacity, 0.75)
+})
+
+test('themes reject malformed and out-of-range surface settings', async t => {
+  const { ctx, root, service } = await fixture(t)
+  const invalid = [
+    null, [], { modal: { blur: 2 } }, { panel: [] }, { panel: { tint: 0.5 } },
+    { panel: { blur: '2' } }, { card: { blur: -1 } }, { inset: { blur: 32.1 } },
+    { panel: { opacity: NaN } }, { card: { opacity: -0.1 } }, { inset: { opacity: 1.1 } },
+    { panel: { blur: Infinity } }, { card: { opacity: '0.5' } },
+  ]
+  for (const surfaces of invalid) {
+    const invalidManifest = { ...manifest, surfaces } as unknown as ThemeManifest
+    assert.throws(() => service.register(ctx, invalidManifest, { root }), /主题卡片/u)
+  }
 })
 
 test('themes reject invalid declarations and serve only declared images from their asset root', async t => {
@@ -106,9 +134,10 @@ test('asset-only HMR applies valid JSON and keeps the last valid theme on a part
   assert.equal(current().palettes.light?.primary, '#112233')
   assert.equal(current().assets['brand.avatar'], before)
 
-  await writeFile(path, JSON.stringify({ ...manifest, palettes: { light: { primary: '#445566' } } }))
+  await writeFile(path, JSON.stringify({ ...manifest, palettes: { light: { primary: '#445566' } }, surfaces: { card: { blur: 5.5, opacity: 0 } } }))
   await waitForRevision(before)
   assert.equal(current().palettes.light?.primary, '#445566')
+  assert.deepEqual(current().surfaces, { card: { blur: 5.5, opacity: 0 } })
   assert.equal(await service.asset(before), undefined)
 
   const afterManifest = current().assets['brand.avatar']

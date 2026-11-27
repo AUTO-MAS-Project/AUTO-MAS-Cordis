@@ -233,7 +233,7 @@ async function save() {
             @select="selectedId = $event" @move="moveNode" @connect="setEdge" />
         </div>
 
-        <section class="workflow-inspector" aria-label="节点属性">
+        <section class="workflow-inspector" data-mas-surface="inset" aria-label="节点属性">
           <h3>节点属性</h3>
           <template v-if="selected">
             <label class="workflow-field">
@@ -333,7 +333,7 @@ async function save() {
         </section>
       </div>
 
-      <section class="workflow-schedule" aria-label="定时规则">
+      <section class="workflow-schedule" data-mas-surface="inset" aria-label="定时规则">
         <div class="workflow-diagram-toolbar">
           <h3>定时规则</h3>
           <el-button v-if="!draft.schedule" size="small" :icon="CirclePlus" @click="addSchedule">添加定时规则</el-button>
