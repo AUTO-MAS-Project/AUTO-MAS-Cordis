@@ -689,7 +689,8 @@ watch([currentPage, needsLogin], ([page, locked]) => {
                 {{ link.label }}<component v-if="link.external || link.primary" :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
               </a>
             </div>
-            <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab" />
+            <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab"
+              :label="currentPage.id === 'settings' ? '设置分类' : `${currentPage.title}标签`" />
           </header>
 
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />

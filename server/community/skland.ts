@@ -8,6 +8,10 @@ import {
 const api = 'https://zonai.skland.com'
 const gameSite = 'https://game.skland.com'
 const bindingPath = '/api/v1/game/player/binding'
+const refreshPath = '/web/v1/auth/refresh'
+const grantCodeUrl = 'https://as.hypergryph.com/user/oauth2/v2/grant'
+const credByCodeUrl = 'https://zonai.skland.com/web/v1/user/auth/generate_cred_by_code'
+const sklandAppCode = '4ca99fa6b56cc2ba'
 const arknightsAttendance = '/api/v1/game/attendance'
 const endfieldAttendance = '/web/v1/game/endfield/attendance'
 const arknightsPlayer = '/api/v1/game/player/info'
@@ -55,12 +59,13 @@ function role({ roleUid, server }: Pick<CommunityTarget, 'roleUid' | 'server'>) 
 
 function signedRequest(
   context: ProviderContext, credential: ReturnType<typeof parseCredential>, url: URL,
-  request: { method: 'GET' | 'POST'; body?: string; gameRole?: string; endfieldCard?: boolean; arknightsWidget?: boolean },
+  request: { method: 'GET' | 'POST'; body?: string; gameRole?: string; endfieldCard?: boolean; arknightsWidget?: boolean; serverTimeSec?: number },
 ) {
   const { cred, signToken, dId } = credential
   const platform = credential.platform ?? (request.endfieldCard ? '3' : '1')
   const vName = credential.vName ?? (request.endfieldCard ? '1.0.0' : '1.21.0')
-  const timestamp = String(Math.floor(context.now.getTime() / 1000) - 2)
+  const nowSec = request.serverTimeSec ?? Math.floor(context.now.getTime() / 1000)
+  const timestamp = String(nowSec - 2)
   const signedHeaders = { platform, timestamp, dId, vName }
   const content = request.method === 'GET' ? url.search.slice(1) : request.body ?? ''
   const data = url.pathname + content + timestamp + JSON.stringify(signedHeaders)
@@ -74,6 +79,116 @@ function signedRequest(
     ...(request.arknightsWidget ? { os: 'iOS', manufacturer: 'Apple', nid: '1' } : {}),
   }
   return readProviderJson(context, url, { method: request.method, body: request.body, headers })
+}
+
+async function probeSklandServerTime(context: ProviderContext): Promise<number | undefined> {
+  try {
+    const response = await context.request(`${api}/`, {
+      method: 'HEAD',
+      headers: { 'cache-control': 'no-cache' },
+      redirect: 'error',
+      signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
+    })
+    const dateHeader = response.headers.get('date')
+    if (!dateHeader) return
+    const parsed = Date.parse(dateHeader)
+    if (Number.isFinite(parsed) && parsed > 0) return Math.floor(parsed / 1000)
+  } catch {
+    context.signal.throwIfAborted()
+  }
+}
+
+async function refreshSklandCredential(
+  context: ProviderContext,
+  credential: ReturnType<typeof parseCredential>,
+  serverTimeSec?: number,
+): Promise<ReturnType<typeof parseCredential> | undefined> {
+  try {
+    const response = await signedRequest(context, credential, new URL(refreshPath, api), { method: 'GET', serverTimeSec })
+    if (!responseError(response)) {
+      const nextToken = bindingText(providerObject(response.data), 'token')
+      if (nextToken && isHeaderValue(nextToken)) {
+        return { ...credential, signToken: nextToken }
+      }
+    }
+  } catch {
+    context.signal.throwIfAborted()
+  }
+  if (!credential.oauthToken) return
+  try {
+    const grantResp = await readProviderJson(context, grantCodeUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': 'Mozilla/5.0 (Linux; Android 12; SM-A5560 Build/V417IR; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/101.0.4951.61 Safari/537.36; SKLand/1.52.1',
+        dId: credential.dId,
+        'x-requested-with': 'com.hypergryph.skland',
+      },
+      body: JSON.stringify({ appCode: sklandAppCode, token: credential.oauthToken, type: 0 }),
+    })
+    if (String(grantResp.status) !== '0') return
+    const code = bindingText(providerObject(grantResp.data), 'code')
+    if (!code) return
+    const credResp = await readProviderJson(context, credByCodeUrl, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
+        referer: 'https://www.skland.com/',
+        origin: 'https://www.skland.com',
+        dId: credential.dId,
+        platform: '3',
+        timestamp: String(serverTimeSec ?? Math.floor(context.now.getTime() / 1000)),
+        vName: '1.0.0',
+      },
+      body: JSON.stringify({ code, kind: 1 }),
+    })
+    if (String(credResp.code) !== '0') return
+    const data = providerObject(credResp.data)
+    const cred = bindingText(data, 'cred')
+    const signToken = bindingText(data, 'token')
+    const userId = bindingText(data, 'userId') || credential.userId
+    if (isHeaderValue(cred) && isHeaderValue(signToken)) {
+      return { ...credential, cred, signToken, userId }
+    }
+  } catch {
+    context.signal.throwIfAborted()
+  }
+}
+
+async function signedRequestWithRecovery(
+  context: ProviderContext,
+  credential: ReturnType<typeof parseCredential>,
+  url: URL,
+  request: { method: 'GET' | 'POST'; body?: string; gameRole?: string; endfieldCard?: boolean; arknightsWidget?: boolean },
+): Promise<{ response: Record<string, unknown>; updatedCredential?: string }> {
+  const execute = async (active: ReturnType<typeof parseCredential>, serverTimeSec?: number) => {
+    const response = await signedRequest(context, active, url, { ...request, serverTimeSec })
+    const failure = responseError(response)
+    if (failure) throw failure
+    return response
+  }
+
+  try {
+    return { response: await execute(credential) }
+  } catch (error) {
+    context.signal.throwIfAborted()
+    if (!(error instanceof ProviderError) || error.status !== 'unavailable') throw error
+    const serverTimeSec = await probeSklandServerTime(context)
+    const localSec = Math.floor(context.now.getTime() / 1000)
+    if (serverTimeSec !== undefined && Math.abs(serverTimeSec - localSec) > 15) {
+      try {
+        return { response: await execute(credential, serverTimeSec) }
+      } catch (retryError) {
+        context.signal.throwIfAborted()
+        if (!(retryError instanceof ProviderError) || retryError.status !== 'unavailable') throw retryError
+      }
+    }
+    const refreshed = await refreshSklandCredential(context, credential, serverTimeSec)
+    if (!refreshed) throw error
+    const response = await execute(refreshed, serverTimeSec)
+    return { response, updatedCredential: JSON.stringify(refreshed) }
+  }
 }
 
 function responseError(response: Record<string, unknown>) {
@@ -213,11 +328,9 @@ async function playerMetrics(target: CommunityTarget, context: ProviderContext, 
   const url = new URL(endfield ? endfieldPlayer : arknightsPlayer, api)
   url.search = new URLSearchParams(endfield ? { roleId: roleUid, serverId: server }
     : { uid: roleUid, ts: String(Math.floor(context.now.getTime() / 1000)) }).toString()
-  const response = await signedRequest(context, credential, url, {
+  const { response } = await signedRequestWithRecovery(context, credential, url, {
     method: 'GET', endfieldCard: endfield, arknightsWidget: !endfield, gameRole: endfield ? `3_${roleUid}_${server}` : undefined,
   })
-  const failure = responseError(response)
-  if (failure) throw failure
   const data = providerObject(response.data)
   const metrics: CommunityMetric[] = []
   if (endfield) endfieldMetrics(data, metrics)
@@ -235,11 +348,11 @@ function bindingText(record: Record<string, unknown>, ...keys: string[]): string
   return ''
 }
 
-export async function discoverSklandRoles(credential: string, context: ProviderContext): Promise<DiscoveredCommunityRole[]> {
+export async function discoverSklandRoles(
+  credential: string, context: ProviderContext,
+): Promise<{ roles: DiscoveredCommunityRole[]; updatedCredential?: string }> {
   const parsed = parseCredential(credential)
-  const response = await signedRequest(context, parsed, new URL(bindingPath, api), { method: 'GET' })
-  const failure = responseError(response)
-  if (failure) throw failure
+  const { response, updatedCredential } = await signedRequestWithRecovery(context, parsed, new URL(bindingPath, api), { method: 'GET' })
 
   const rawData = response.data
   let groups: unknown[] = []
@@ -287,7 +400,7 @@ export async function discoverSklandRoles(credential: string, context: ProviderC
       }
     }
   }
-  return roles
+  return { roles, updatedCredential }
 }
 
 export const sklandProviders: CommunityProvider[] = [

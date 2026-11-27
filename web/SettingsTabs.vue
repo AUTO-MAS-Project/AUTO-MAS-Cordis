@@ -4,7 +4,7 @@ import { internalHref } from './navigation'
 
 type SettingsTab = { id: string; label: string; href: string }
 
-const props = defineProps<{ tabs: SettingsTab[]; active?: string }>()
+const props = defineProps<{ tabs: SettingsTab[]; active?: string; label?: string }>()
 const links = computed(() => props.tabs.flatMap(tab => {
   const href = internalHref(tab.href)
   return href ? [{ ...tab, href }] : []
@@ -44,7 +44,7 @@ function navigateTabs(event: KeyboardEvent, position: number) {
 </script>
 
 <template>
-  <div v-if="links.length" class="settings-tabs" role="tablist" aria-label="设置分类" @focusout="resetFocus">
+  <div v-if="links.length" class="settings-tabs" role="tablist" :aria-label="label ?? '设置分类'" @focusout="resetFocus">
     <a
       v-for="(tab, index) in links" :id="`settings-tab-${tab.id}`" :key="tab.id" :href="tab.href"
       class="settings-tab" role="tab" :aria-selected="tab.id === active" aria-controls="settings-tabpanel"

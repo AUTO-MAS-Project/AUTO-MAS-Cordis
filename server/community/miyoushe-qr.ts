@@ -251,7 +251,20 @@ async function supplementTokensByStoken(context: ProviderContext, cookies: Map<s
   if (!cookies.has('cookie_token')) pending.push(['cookie_token', cookieTokenUrl])
   if (!pending.length) return
 
-  const headers = {
+  const androidHeaders = {
+    cookie: `stoken=${stoken}; mid=${mid}; stuid=${uid}`,
+    accept: 'application/json, text/plain, */*',
+    origin: 'https://webstatic.mihoyo.com',
+    referer: 'https://act.mihoyo.com/',
+    'x-rpc-client_type': '5',
+    'x-rpc-device_id': device,
+    'x-rpc-game_biz': 'bbs_cn',
+    'x-rpc-app_version': '2.99.1',
+    'x-rpc-channel': 'miyousheluodi',
+    'x-requested-with': 'com.mihoyo.hyperion',
+    'user-agent': 'Mozilla/5.0 (Linux; Android 12; Unspecified Device) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/103.0.5060.129 Mobile Safari/537.36 miHoYoBBS/2.99.1',
+  }
+  const iosHeaders = {
     cookie: `stoken=${stoken}; mid=${mid}; stuid=${uid}`,
     'x-rpc-client_type': '1',
     'x-rpc-device_id': device,
@@ -260,16 +273,20 @@ async function supplementTokensByStoken(context: ProviderContext, cookies: Map<s
     'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
   }
   for (const [field, url] of pending) {
-    try {
-      const payload = await readProviderJson(context, url, { method: 'GET', headers })
-      if (!isZeroRetcode(payload.retcode)) continue
-      const data = providerObject(payload.data)
-      const value = stringField(data[field])
-      if (!value) continue
-      if (field === 'cookie_token' && stringField(data.uid) !== uid) continue
-      cookies.set(field, value)
-    } catch {
-      context.signal.throwIfAborted()
+    const candidates = field === 'cookie_token' ? [androidHeaders, iosHeaders] : [iosHeaders, androidHeaders]
+    for (const headers of candidates) {
+      try {
+        const payload = await readProviderJson(context, url, { method: 'GET', headers })
+        if (!isZeroRetcode(payload.retcode)) continue
+        const data = providerObject(payload.data)
+        const value = stringField(data[field])
+        if (!value) continue
+        if (field === 'cookie_token' && stringField(data.uid) && stringField(data.uid) !== uid) continue
+        cookies.set(field, value)
+        break
+      } catch {
+        context.signal.throwIfAborted()
+      }
     }
   }
   addAliases(cookies)

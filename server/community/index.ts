@@ -273,10 +273,13 @@ export class CommunitySignIn {
     this.abort.signal.throwIfAborted()
     if (!secret) throw new Error('无法读取社区凭据，请重新配置')
     const context = this.providerContext()
-    const discovered = record.channelId === 'miyoushe'
+    const { roles: discovered, updatedCredential } = record.channelId === 'miyoushe'
       ? await discoverMiyousheRoles(secret, context)
       : await discoverSklandRoles(secret, context)
     this.abort.signal.throwIfAborted()
+    if (updatedCredential && updatedCredential !== secret) {
+      await this.saveCredential({ id: record.id, name: record.name, credential: updatedCredential }).catch(() => undefined)
+    }
     let added = 0
     let skipped = 0
     for (const role of discovered) {

@@ -9,6 +9,7 @@ import {
 const signBase = 'https://api-takumi.mihoyo.com/event/luna'
 const zzzSignBase = 'https://act-nap-api.mihoyo.com/event/luna/zzz'
 const rolesUrl = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie'
+const passportCookieUrl = 'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken'
 const recordHost = 'https://api-takumi-record.mihoyo.com'
 // Public request-format constants from the legacy MAS CN web and record clients.
 const webSalt = 'DlOUwIupfU6YespEUWDJmXtutuXV6owG'
@@ -80,7 +81,50 @@ function session(input: string) {
   }
   const activityCookie = [...activityCookies.entries()].map(([key, value]) => `${key}=${value}`).join('; ')
   const secretValues = [...cookies].filter(([key]) => !uidKeys.includes(key)).map(([, value]) => value)
-  return { uid, cookie, activityCookie, signReady, noteReady, secretValues, deviceId: deviceValue(metadata.deviceId), deviceFp: deviceValue(metadata.deviceFp) }
+  return {
+    uid, cookies, v2Stoken, mid: cookies.get('mid'), cookie, activityCookie,
+    signReady, noteReady, secretValues, deviceId: deviceValue(metadata.deviceId), deviceFp: deviceValue(metadata.deviceFp),
+  }
+}
+
+function serializeSession(credentials: ReturnType<typeof session>, cookieOverrides: Record<string, string>) {
+  const merged = new Map(credentials.cookies)
+  for (const [key, value] of Object.entries(cookieOverrides)) {
+    if (value) merged.set(key, value)
+  }
+  const cookie = [...merged.entries()].map(([key, value]) => `${key}=${value}`).join('; ')
+  return credentials.deviceId || credentials.deviceFp
+    ? JSON.stringify({ cookie, deviceId: credentials.deviceId, deviceFp: credentials.deviceFp })
+    : cookie
+}
+
+async function deriveCookieTokenFromStoken(credentials: ReturnType<typeof session>, context: ProviderContext): Promise<string | undefined> {
+  if (!credentials.v2Stoken || !credentials.mid || !credentials.uid) return
+  const deviceId = credentials.deviceId ?? deterministicDeviceId(credentials.uid)
+  const stokenCookie = `stoken=${credentials.v2Stoken}; mid=${credentials.mid}; stuid=${credentials.uid}`
+  const attempts: Record<string, string>[] = [
+    {
+      cookie: stokenCookie, accept: 'application/json, text/plain, */*', origin: 'https://webstatic.mihoyo.com',
+      referer: 'https://act.mihoyo.com/', 'x-rpc-client_type': '5', 'x-rpc-app_version': '2.99.1',
+      'x-rpc-device_id': deviceId, 'x-rpc-channel': 'miyousheluodi', 'x-requested-with': 'com.mihoyo.hyperion',
+      'user-agent': bbsUserAgent,
+    },
+    {
+      cookie: stokenCookie, 'x-rpc-client_type': '1', 'x-rpc-device_id': deviceId, 'x-rpc-game_biz': 'bbs_cn',
+      'x-rpc-app_version': '2.63.1', 'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
+    },
+  ]
+  for (const headers of attempts) {
+    try {
+      const response = await readProviderJson(context, passportCookieUrl, { method: 'GET', headers })
+      if (businessState(response) !== 'success') continue
+      const data = providerObject(response.data)
+      const token = typeof data.cookie_token === 'string' ? data.cookie_token.trim() : ''
+      if (token && /^[^\s;,"]+$/.test(token)) return token
+    } catch {
+      context.signal.throwIfAborted()
+    }
+  }
 }
 
 function sessionObject(text: string) {
@@ -123,7 +167,7 @@ function optionalDeviceHeaders(headers: Headers, deviceId?: string, deviceFp?: s
   if (deviceFp) headers.set('x-rpc-device_fp', deviceFp)
 }
 
-function businessState(payload: Record<string, unknown>) {
+function businessState(payload: Record<string, unknown>): 'verification' | 'expired' | 'already' | 'success' | 'failed' {
   const { retcode, data } = payload
   const code = typeof retcode === 'string' && /^-?\d+$/.test(retcode) ? Number(retcode) : retcode
   const details = providerObject(data)
@@ -144,21 +188,38 @@ function awardMessage(data: unknown, credentials: ReturnType<typeof session>) {
 }
 
 async function sign(game: Game, target: CommunityTarget, context: ProviderContext): Promise<CommunitySignResult> {
-  const credentials = session(target.credential)
+  let credentials = session(target.credential)
+  if (!credentials.signReady && credentials.noteReady) {
+    const derived = await deriveCookieTokenFromStoken(credentials, context)
+    if (derived) credentials = session(validateCredential(serializeSession(credentials, { cookie_token: derived, cookie_token_v2: derived })))
+  }
   if (!credentials.signReady) return { status: 'failed', message: '米游社签到需要有效的 cookie_token' }
   const { roleUid: uid, server: region } = role(target)
   const base = game.base ?? signBase
   const params = new URLSearchParams({ lang: 'zh-cn', act_id: game.actId, region, uid })
   params.sort()
-  const headers = new Headers({
-    accept: 'application/json', cookie: credentials.cookie, origin: 'https://act.mihoyo.com', referer: 'https://act.mihoyo.com/',
-    'x-rpc-client_type': '5', 'x-rpc-app_version': '2.99.1',
-  })
-  optionalDeviceHeaders(headers, credentials.deviceId, credentials.deviceFp)
-  if (game.signgame) headers.set('x-rpc-signgame', game.signgame)
-  headers.set('DS', signature(context, signSalt, randomBytes(3).toString('hex'), '', params.toString()))
-  const info = await readProviderJson(context, `${base}/info?${params}`, { method: 'GET', headers })
-  const state = businessState(info)
+  const buildHeaders = (active: ReturnType<typeof session>) => {
+    const headers = new Headers({
+      accept: 'application/json', cookie: active.cookie, origin: 'https://act.mihoyo.com', referer: 'https://act.mihoyo.com/',
+      'x-rpc-client_type': '5', 'x-rpc-app_version': '2.99.1',
+    })
+    optionalDeviceHeaders(headers, active.deviceId, active.deviceFp)
+    if (game.signgame) headers.set('x-rpc-signgame', game.signgame)
+    headers.set('DS', signature(context, signSalt, randomBytes(3).toString('hex'), '', params.toString()))
+    return headers
+  }
+  let headers = buildHeaders(credentials)
+  let info = await readProviderJson(context, `${base}/info?${params}`, { method: 'GET', headers })
+  let state = businessState(info)
+  if (state === 'expired' && credentials.noteReady) {
+    const derived = await deriveCookieTokenFromStoken(credentials, context)
+    if (derived) {
+      credentials = session(validateCredential(serializeSession(credentials, { cookie_token: derived, cookie_token_v2: derived })))
+      headers = buildHeaders(credentials)
+      info = await readProviderJson(context, `${base}/info?${params}`, { method: 'GET', headers })
+      state = businessState(info)
+    }
+  }
   if (state === 'already' || state === 'success' && providerObject(info.data).is_sign === true) {
     return { status: 'already', message: '今日已签到' }
   }
@@ -417,29 +478,55 @@ const games: Game[] = [
 
 const gamesByBiz = new Map(games.map(game => [game.biz, game]))
 
-export async function discoverMiyousheRoles(credential: string, context: ProviderContext): Promise<DiscoveredCommunityRole[]> {
-  const credentials = session(credential)
-  const headers = new Headers({
-    accept: 'application/json',
-    cookie: credentials.activityCookie,
-    origin: 'https://webstatic.mihoyo.com',
-    referer: 'https://act.mihoyo.com/',
-    'x-rpc-client_type': '5',
-    'x-rpc-app_version': '2.99.1',
-    'x-rpc-channel': 'miyousheluodi',
-    'x-requested-with': 'com.mihoyo.hyperion',
-    'user-agent': bbsUserAgent,
-    DS: simpleSignature(context, webSalt, randomBytes(3).toString('hex')),
-  })
-  optionalDeviceHeaders(headers, credentials.deviceId ?? deterministicDeviceId(credentials.uid), credentials.deviceFp)
-  const response = await readProviderJson(context, rolesUrl, { method: 'GET', headers })
-  const state = businessState(response)
+export async function discoverMiyousheRoles(
+  credential: string, context: ProviderContext,
+): Promise<{ roles: DiscoveredCommunityRole[]; updatedCredential?: string }> {
+  let currentCredential = credential
+  let credentials = session(currentCredential)
+  let updatedCredential: string | undefined
+
+  const refreshCookieToken = async () => {
+    const derived = await deriveCookieTokenFromStoken(credentials, context)
+    if (!derived) return false
+    currentCredential = validateCredential(serializeSession(credentials, { cookie_token: derived, cookie_token_v2: derived }))
+    credentials = session(currentCredential)
+    updatedCredential = currentCredential
+    return true
+  }
+
+  if (!credentials.signReady && credentials.noteReady) {
+    await refreshCookieToken()
+  }
+
+  const fetchRoles = async () => {
+    const headers = new Headers({
+      accept: 'application/json, text/plain, */*',
+      cookie: credentials.cookie,
+      origin: 'https://webstatic.mihoyo.com',
+      referer: 'https://act.mihoyo.com/',
+      'x-rpc-client_type': '5',
+      'x-rpc-app_version': '2.99.1',
+      'x-rpc-channel': 'miyousheluodi',
+      'x-requested-with': 'com.mihoyo.hyperion',
+      'user-agent': bbsUserAgent,
+      DS: simpleSignature(context, webSalt, randomBytes(3).toString('hex')),
+    })
+    optionalDeviceHeaders(headers, credentials.deviceId ?? deterministicDeviceId(credentials.uid), credentials.deviceFp)
+    return readProviderJson(context, rolesUrl, { method: 'GET', headers })
+  }
+
+  let response = await fetchRoles()
+  let state = businessState(response)
+  if (state === 'expired' && credentials.noteReady && await refreshCookieToken()) {
+    response = await fetchRoles()
+    state = businessState(response)
+  }
   if (state === 'verification') throw new ProviderError('米游社角色查询触发风控验证，请在官方客户端检查后重试', 'verification')
   if (state === 'expired') throw new ProviderError('米游社凭据已失效，请重新扫码或更新凭据', 'unavailable')
   if (state !== 'success') throw new ProviderError('获取米游社绑定角色失败，请稍后重试')
 
   const rawList = providerObject(response.data).list
-  if (!Array.isArray(rawList)) return []
+  if (!Array.isArray(rawList)) return { roles: [], updatedCredential }
   const entries: Record<string, unknown>[] = []
   for (const item of rawList) {
     const record = providerObject(item)
@@ -463,7 +550,7 @@ export async function discoverMiyousheRoles(credential: string, context: Provide
     const nickname = typeof item.nickname === 'string' && item.nickname.trim() ? item.nickname.trim() : `${game.title} (${roleUid})`
     roles.push({ profileId: `miyoushe-${game.id}`, roleUid, server, name: nickname.slice(0, 100) })
   }
-  return roles
+  return { roles, updatedCredential }
 }
 
 export const miyousheProviders: CommunityProvider[] = games.map(game => {

@@ -1,6 +1,6 @@
 import type { Context } from 'cordis'
 import { columns, field, text, ui } from '../features.ts'
-import type { Component, Field, Input, Page } from '../ui.ts'
+import type { Component, Field, Input, Page, PageTab } from '../ui.ts'
 import type { CommunitySignIn } from './index.ts'
 import { signLabels, type CommunityProvider } from './provider.ts'
 
@@ -10,6 +10,11 @@ const activityBase = `${root}/activity`
 const userBase = `${root}/users`
 const credentialsPath = `${root}/credentials`
 const title = '游戏社区'
+const communityTabs: PageTab[] = [
+  { id: 'sign', label: '角色签到', href: root },
+  { id: 'activity', label: '游戏信息', href: activityBase },
+  { id: 'credentials', label: '账号与凭据', href: credentialsPath },
+]
 const idOf = (input: Input) => text(input, 'id', '账号 ID')
 const accountHref = (id: string) => `${accountBase}/${encodeURIComponent(id)}`
 const activityHref = (id: string) => `${activityBase}/${encodeURIComponent(id)}`
@@ -25,7 +30,7 @@ const sign = { id: 'community.run', label: '签到', visibleWhen: { key: 'canSig
 const refreshActivity = { id: 'community.activity.refresh', label: '刷新游戏信息', visibleWhen: { key: 'enabled', equals: true } }
 const toggleRole = { id: 'community.toggle', label: '切换启用' }
 const signColumns = [
-  ...columns(['name', '角色'], ['game', '游戏']), { key: 'enabled', label: '启用', toggle: toggleRole.id },
+  ...columns(['name', '角色'], ['game', '游戏'], ['serverLabel', '区服']), { key: 'enabled', label: '启用', toggle: toggleRole.id },
   ...columns(['dailyAt', '每日签到时间'], ['status', '最近签到'], ['message', '结果']),
 ]
 const activityColumns = columns(['name', '角色'], ['game', '游戏'], ['provider', '渠道'], ['activityStatus', '更新状态'],
@@ -239,13 +244,13 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
 
   registry.scope(ctx, {
     id: 'community', path: root, title, icon: 'community',
-    description: '按用户管理多个社区凭据、签到计划和游戏信息。',
-    links: [{ label: '游戏信息', href: activityBase }, { label: '全部凭据', href: credentialsPath },
-      { label: '添加用户', href: `${userBase}/new`, primary: true }],
+    description: '统一管理多游戏每日签到、体力便笺与社区凭据。',
+    tabs: communityTabs, activeTab: 'sign',
+    links: [{ label: '添加凭据', href: `${credentialsPath}/new`, primary: true }],
     components: [{
-      type: 'table', title: '社区用户', query: 'community.users',
-      columns: columns(['name', '用户'], ['providerSummary', '社区渠道'], ['credentialCount', '凭据数量']),
-      rowActions: [{ label: '管理凭据', href: `${userBase}/{id}` }],
+      type: 'table', title: '游戏角色与签到', query: 'community.accounts',
+      columns: [...columns(['userName', '所属用户']), ...signColumns],
+      rowActions: roleActions,
     }],
   }, {
     'community.list': () => community.list(),
@@ -342,11 +347,17 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
 
   registry.pageRoutes(ctx, path => {
     if (path === credentialsPath) return {
-      id: 'community-credentials', path, nav: false, parent: root, title: '全部凭据', icon: 'community',
-      links: [{ label: '游戏信息', href: activityBase }, { label: '添加凭据', href: `${credentialsPath}/new`, primary: true }],
+      id: 'community-credentials', path, nav: false, title: '账号与凭据', icon: 'community',
+      description: '管理社区用户、扫码或手动绑定的渠道凭据，并同步游戏角色。',
+      tabs: communityTabs, activeTab: 'credentials',
+      links: [{ label: '添加用户', href: `${userBase}/new` }, { label: '添加凭据', href: `${credentialsPath}/new`, primary: true }],
       components: [{
         type: 'table', title: '社区凭据', query: 'community.credentials',
         columns: [...columns(['userName', '所属用户']), ...credentialColumns], rowActions: credentialActions,
+      }, {
+        type: 'table', title: '社区用户', query: 'community.users',
+        columns: columns(['name', '用户'], ['providerSummary', '社区渠道'], ['credentialCount', '凭据数量']),
+        rowActions: [{ label: '管理凭据', href: `${userBase}/{id}` }],
       }],
     }
 
@@ -361,14 +372,13 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       if (!stored) return
       const selected = channel(stored.channelId)
       const parent = credentialHref(stored.id)
-      const ownerPage = userHref(stored.userId)
       const newRolePath = `${parent}/roles/new`
       const child = credentialMatch[2]
-      const descriptor = { path, nav: false, icon: 'community', description: stored.channel } satisfies Partial<Page>
+      const descriptor = { path, nav: false, icon: 'community', description: stored.userName ? `${stored.channel} · 用户：${stored.userName}` : stored.channel } satisfies Partial<Page>
       if (!child) {
         const onlyGame = selected?.profiles.length === 1 ? selected.profiles[0] : undefined
         return {
-          ...descriptor, id: 'community-credential', parent: ownerPage, title: stored.name,
+          ...descriptor, id: 'community-credential', parent: credentialsPath, title: stored.name,
           links: [
             ...(selected?.profiles.length ? [{ label: '添加游戏角色', primary: true,
               href: onlyGame ? `${newRolePath}/${encodeURIComponent(onlyGame.id)}` : newRolePath }] : []),
@@ -406,7 +416,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       }
       if (child === 'remove' && !stored.roleCount) return {
         ...descriptor, id: 'community-credential-remove', parent, title: '删除社区凭据', components: [{
-          type: 'form', title: '确认删除', action: 'community.credential.remove', submitLabel: '删除凭据', successHref: ownerPage,
+          type: 'form', title: '确认删除', action: 'community.credential.remove', submitLabel: '删除凭据', successHref: credentialsPath,
           fixed: { id: stored.id }, fields: [field('confirmed', `确认删除凭据「${stored.name}」`, { kind: 'boolean' })],
         }],
       }
@@ -426,7 +436,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     }
 
     if (path === `${userBase}/new`) return {
-      id: 'community-user-new', path, nav: false, parent: root, title: '添加社区用户', icon: 'community',
+      id: 'community-user-new', path, nav: false, parent: credentialsPath, title: '添加社区用户', icon: 'community',
       components: [userForm()],
     }
     const userMatch = /^\/community\/users\/([^/]+)(?:\/(.*))?$/.exec(path)
@@ -438,7 +448,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       const base = `${parent}/credentials`
       switch (userMatch[2]) {
         case undefined: return {
-          id: 'community-user', path, nav: false, parent: root, title: user.name, icon: 'community',
+          id: 'community-user', path, nav: false, parent: credentialsPath, title: user.name, icon: 'community',
           links: [{ label: '添加凭据', href: base, primary: true }, { label: '编辑用户', href: `${parent}/edit` },
             ...(user.credentialCount ? [] : [{ label: '删除用户', href: `${parent}/remove` }])],
           components: [{
@@ -456,7 +466,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
         case 'remove': return user.credentialCount ? undefined : {
           id: 'community-user-remove', path, nav: false, parent, title: '删除社区用户', icon: 'community',
           components: [{
-            type: 'form', title: '确认删除', action: 'community.user.remove', submitLabel: '删除用户', successHref: root,
+            type: 'form', title: '确认删除', action: 'community.user.remove', submitLabel: '删除用户', successHref: credentialsPath,
             fixed: { id: user.id }, fields: [field('confirmed', `确认删除用户「${user.name}」`, { kind: 'boolean' })],
           }],
         }
@@ -466,9 +476,9 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
 
     if (path === activityBase) {
       return {
-        id: 'community-activity', path, nav: false, parent: root, title: '游戏信息', icon: 'community',
-        description: '查看各账号最近一次获取的游戏数据。',
-        links: [{ label: '账号与签到', href: root }],
+        id: 'community-activity', path, nav: false, title: '游戏信息', icon: 'community',
+        description: '查看各游戏角色最近一次获取的体力与日常进度。',
+        tabs: communityTabs, activeTab: 'activity',
         components: [{
           type: 'table', title: '可查询游戏信息的账号', query: 'community.activity-list',
           columns: [...columns(['userName', '所属用户']), ...activityColumns],
@@ -499,7 +509,6 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     const provider = profile(entry.profileId)
     const parent = accountHref(entry.id)
     const stored = community.credential(entry.credentialId)
-    const credentialPage = stored ? credentialHref(stored.id) : userHref(entry.userId)
     const descriptor = { path, nav: false, icon: 'community', description: `${entry.game} · ${entry.provider}` } satisfies Partial<Page>
     switch (match[2]) {
       case 'edit': {
@@ -526,12 +535,12 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       }
       case 'remove': return {
         ...descriptor, id: 'community-account-remove', parent, title: '删除游戏角色', components: [{
-          type: 'form', title: '确认删除', action: 'community.remove', submitLabel: '删除角色', successHref: userHref(entry.userId),
+          type: 'form', title: '确认删除', action: 'community.remove', submitLabel: '删除角色', successHref: root,
           fixed: { id: entry.id }, fields: [field('confirmed', '确认删除此角色及其签到和游戏信息记录', { kind: 'boolean' })],
         }],
       }
       default: return {
-        ...descriptor, id: 'community-account', parent: credentialPage, title: entry.name, links: [
+        ...descriptor, id: 'community-account', parent: root, title: entry.name, links: [
           ...(provider && stored ? [{ label: '编辑角色', href: `${parent}/edit`, primary: true }] : []),
           { label: '每日签到计划', href: `${parent}/schedule` },
           ...(entry.canReadActivity ? [{ label: '游戏信息', href: activityHref(entry.id) }] : []),
@@ -540,7 +549,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
         components: [{
           type: 'table', title: '签到状态', query: 'community.accounts', queryInput: { id: entry.id },
           columns: [...columns(['userName', '所属用户'], ['credentialName', '所属凭据']), ...signColumns.slice(1), ...columns(['time', '签到时间']),
-            ...(entry.roleUid ? columns(['roleUid', '角色 UID']) : []), ...(entry.serverLabel ? columns(['serverLabel', '区服']) : [])],
+            ...(entry.roleUid ? columns(['roleUid', '角色 UID']) : [])],
           rowActions: [sign, toggleRole],
         }],
       }
