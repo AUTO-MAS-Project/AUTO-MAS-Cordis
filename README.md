@@ -4,7 +4,7 @@ AUTO-MASC（Make All Script Cordis，简称 MASC）是独立于旧安装目录�
 
 ## 启动
 
-需要 Node.js 24。以下命令在 `cordis-mas` 目录运行。
+需要 Node.js 24。以下命令在仓库根目录运行。
 
 ```sh
 corepack yarn install --immutable
@@ -203,7 +203,7 @@ Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺�
 
 ## 工作流与 Blockly 验收样例
 
-在 `cordis-mas` 中构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。
+在仓库根目录构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。
 
 1. 在「Blockly 节点编辑器」输入节点名称，点击「插入示例」。示例会写一条日志并返回收到的输入。保存草稿，刷新后重新打开，点击「预览 Node.js」和「发布节点」。
 2. 打开「调度中心 → 工作流 → 新建工作流」，添加两个已发布节点，均选择刚发布的 `v1`。第一个命名为「生成数据」，输入使用固定 JSON `{"count":2}`。第二个命名为「读取数量」，输入来源选择「生成数据」，路径填 `/count`。
