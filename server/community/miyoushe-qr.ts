@@ -8,7 +8,10 @@ const appCheckUrl = 'https://passport-api.mihoyo.com/account/ma-cn-passport/app/
 const webCreateUrl = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/createQRLogin'
 const webCheckUrl = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/queryQRLoginStatus'
 const ltokenUrl = 'https://passport-api.mihoyo.com/account/auth/api/getLTokenBySToken'
-const cookieTokenUrl = 'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken'
+const cookieTokenUrls = [
+  'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken',
+  'https://passport-api.mihoyo.com/account/auth/api/getCookieAccountInfoBySToken',
+] as const
 const multiTokenUrl = 'https://api-takumi.mihoyo.com/auth/api/getMultiTokenByLoginTicket'
 
 const appId = 'bll8iq97cem8'
@@ -246,9 +249,9 @@ async function supplementTokensByStoken(context: ProviderContext, cookies: Map<s
   const uid = uidKeys.map(key => cookies.get(key)).find(Boolean)
   if (!stoken || !mid || !uid) return
 
-  const pending: Array<readonly ['ltoken' | 'cookie_token', string]> = []
-  if (!cookies.has('ltoken')) pending.push(['ltoken', ltokenUrl])
-  if (!cookies.has('cookie_token')) pending.push(['cookie_token', cookieTokenUrl])
+  const pending: Array<readonly ['ltoken' | 'cookie_token', readonly string[]]> = []
+  if (!cookies.has('ltoken')) pending.push(['ltoken', [ltokenUrl]])
+  if (!cookies.has('cookie_token')) pending.push(['cookie_token', cookieTokenUrls])
   if (!pending.length) return
 
   const androidHeaders = {
@@ -272,20 +275,27 @@ async function supplementTokensByStoken(context: ProviderContext, cookies: Map<s
     'x-rpc-app_version': '2.63.1',
     'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
   }
-  for (const [field, url] of pending) {
+  for (const [field, urls] of pending) {
     const candidates = field === 'cookie_token' ? [androidHeaders, iosHeaders] : [iosHeaders, androidHeaders]
-    for (const headers of candidates) {
-      try {
-        const payload = await readProviderJson(context, url, { method: 'GET', headers })
-        if (!isZeroRetcode(payload.retcode)) continue
-        const data = providerObject(payload.data)
-        const value = stringField(data[field])
-        if (!value) continue
-        if (field === 'cookie_token' && stringField(data.uid) && stringField(data.uid) !== uid) continue
-        cookies.set(field, value)
-        break
-      } catch {
-        context.signal.throwIfAborted()
+    let resolved = false
+    for (const url of urls) {
+      if (resolved) break
+      for (const headers of candidates) {
+        try {
+          const { payload, headers: responseHeaders } = await readProviderJsonWithHeaders(context, url, { method: 'GET', headers })
+          if (!isZeroRetcode(payload.retcode)) continue
+          const data = providerObject(payload.data)
+          const setCookies = new Map<string, string>()
+          extractSetCookies(responseHeaders, setCookies)
+          const value = stringField(data[field]) || (field === 'cookie_token' ? stringField(data.cookie_token_v2) || stringField(setCookies.get('cookie_token')) || stringField(setCookies.get('cookie_token_v2')) : '')
+          if (!value) continue
+          if (field === 'cookie_token' && stringField(data.uid) && stringField(data.uid) !== uid) continue
+          cookies.set(field, value)
+          resolved = true
+          break
+        } catch {
+          context.signal.throwIfAborted()
+        }
       }
     }
   }

@@ -9,7 +9,10 @@ import {
 const signBase = 'https://api-takumi.mihoyo.com/event/luna'
 const zzzSignBase = 'https://act-nap-api.mihoyo.com/event/luna/zzz'
 const rolesUrl = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie'
-const passportCookieUrl = 'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken'
+const passportCookieUrls = [
+  'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken',
+  'https://passport-api.mihoyo.com/account/auth/api/getCookieAccountInfoBySToken',
+] as const
 const recordHost = 'https://api-takumi-record.mihoyo.com'
 // Public request-format constants from the legacy MAS CN web and record clients.
 const webSalt = 'DlOUwIupfU6YespEUWDJmXtutuXV6owG'
@@ -106,23 +109,26 @@ async function deriveCookieTokenFromStoken(credentials: ReturnType<typeof sessio
     {
       cookie: stokenCookie, accept: 'application/json, text/plain, */*', origin: 'https://webstatic.mihoyo.com',
       referer: 'https://act.mihoyo.com/', 'x-rpc-client_type': '5', 'x-rpc-app_version': '2.99.1',
-      'x-rpc-device_id': deviceId, 'x-rpc-channel': 'miyousheluodi', 'x-requested-with': 'com.mihoyo.hyperion',
-      'user-agent': bbsUserAgent,
+      'x-rpc-game_biz': 'bbs_cn', 'x-rpc-device_id': deviceId, 'x-rpc-channel': 'miyousheluodi',
+      'x-requested-with': 'com.mihoyo.hyperion', 'user-agent': bbsUserAgent,
     },
     {
       cookie: stokenCookie, 'x-rpc-client_type': '1', 'x-rpc-device_id': deviceId, 'x-rpc-game_biz': 'bbs_cn',
       'x-rpc-app_version': '2.63.1', 'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
     },
   ]
-  for (const headers of attempts) {
-    try {
-      const response = await readProviderJson(context, passportCookieUrl, { method: 'GET', headers })
-      if (businessState(response) !== 'success') continue
-      const data = providerObject(response.data)
-      const token = typeof data.cookie_token === 'string' ? data.cookie_token.trim() : ''
-      if (token && /^[^\s;,"]+$/.test(token)) return token
-    } catch {
-      context.signal.throwIfAborted()
+  for (const url of passportCookieUrls) {
+    for (const headers of attempts) {
+      try {
+        const response = await readProviderJson(context, url, { method: 'GET', headers })
+        if (businessState(response) !== 'success') continue
+        const data = providerObject(response.data)
+        const raw = typeof data.cookie_token === 'string' ? data.cookie_token : typeof data.cookie_token_v2 === 'string' ? data.cookie_token_v2 : ''
+        const token = raw.trim()
+        if (token && /^[^\s;,"]+$/.test(token)) return token
+      } catch {
+        context.signal.throwIfAborted()
+      }
     }
   }
 }
