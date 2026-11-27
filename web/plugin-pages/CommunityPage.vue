@@ -15,6 +15,7 @@ import {
 } from '@element-plus/icons-vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { defaultCredentialName, defaultRoleName, defaultUserName } from '../../server/community/display-names'
 import { act, errorMessage, query, type Page } from '../api'
 import './management.css'
 
@@ -174,7 +175,7 @@ const scheduleError = ref('')
 
 // User management dialog state
 const userDialogOpen = ref(false)
-const newUserName = ref('')
+const newUserName = ref(defaultUserName)
 const userSaving = ref(false)
 const userError = ref('')
 
@@ -410,7 +411,7 @@ function openCreateCredential(preferredChannelId?: string) {
   const ch = channelsMap.value.get(defaultChannel)
   credentialTab.value = ch?.supportsQr ? 'qr' : 'manual'
   credUserId.value = ''
-  credName.value = ch?.title ?? ''
+  credName.value = defaultCredentialName(ch?.title)
   credSecret.value = ''
   credError.value = ''
   credentialDialogOpen.value = true
@@ -430,16 +431,14 @@ function openEditCredential(cred: CredentialInfo, preferQr = false) {
 }
 
 function handleChannelChange(nextChannelId: string) {
+  const previousName = defaultCredentialName(activeCredChannel.value?.title)
   resetQrUi()
   credChannelId.value = nextChannelId
   const ch = channelsMap.value.get(nextChannelId)
   if (ch) {
     if (!ch.supportsQr) credentialTab.value = 'manual'
-    if (credentialMode.value === 'create') {
-      const prevTitles = new Set(workbench.value.channels.map(c => c.title))
-      if (!credName.value.trim() || prevTitles.has(credName.value.trim())) {
-        credName.value = ch.title
-      }
+    if (credentialMode.value === 'create' && (!credName.value.trim() || credName.value === previousName)) {
+      credName.value = defaultCredentialName(ch.title)
     }
   }
 }
@@ -532,7 +531,7 @@ function openCreateRole(cred: CredentialInfo) {
   roleChannelId.value = cred.channelId
   const firstProfile = channel.profiles[0]
   roleProfileId.value = firstProfile.id
-  roleName.value = ''
+  roleName.value = defaultRoleName(firstProfile.title)
   roleUid.value = ''
   roleServer.value = firstProfile.serverOptions?.[0]?.value ?? ''
   roleError.value = ''
@@ -553,8 +552,12 @@ function openEditRole(cred: CredentialInfo, role: RoleInfo) {
 }
 
 function handleProfileChange(nextProfileId: string) {
+  const previousProfile = activeRoleProfile.value
   roleProfileId.value = nextProfileId
   const profile = activeRoleChannel.value?.profiles.find(p => p.id === nextProfileId)
+  if (roleMode.value === 'create' && profile && previousProfile && roleName.value === defaultRoleName(previousProfile.title)) {
+    roleName.value = defaultRoleName(profile.title)
+  }
   roleServer.value = profile?.serverOptions?.[0]?.value ?? ''
 }
 
@@ -715,7 +718,7 @@ async function createUser() {
   userError.value = ''
   try {
     await act('community.user.save', { name })
-    newUserName.value = ''
+    newUserName.value = defaultUserName
     ElMessage.success('社区用户已添加')
     await loadWorkbench(true)
   } catch (cause) {

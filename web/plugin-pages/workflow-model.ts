@@ -76,7 +76,7 @@ export const weekdays = [
 ]
 
 export function newWorkflow(): Workflow {
-  return { id: '', name: '', revision: 0, entry: '', nodes: [] }
+  return { id: '', name: '新工作流', revision: 0, entry: '', nodes: [] }
 }
 
 export function newWorkflowNode(index: number): WorkflowNode {

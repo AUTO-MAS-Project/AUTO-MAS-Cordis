@@ -151,7 +151,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
       return { id: 'queue-editor', path, nav: false, parent: '/queues/manage', title: queue ? '编辑调度队列' : '新建调度队列',
         components: [{ type: 'form', title: '队列配置', action: 'queues.save', fields: queueFields, fixed: queue ? { id: queue.id } : {},
           initial: queue ? { name: queue.name, mode: queue.mode, time: queue.mode === 'daily' ? queueDailyTimes(queue).join('，') : queue.time,
-            scriptIds: queue.scriptIds, weekdays: queue.weekdays?.map(String), intervalMinutes: queue.intervalMinutes, anchor: queue.anchor, enabled: queue.enabled ?? true } : {},
+            scriptIds: queue.scriptIds, weekdays: queue.weekdays?.map(String), intervalMinutes: queue.intervalMinutes, anchor: queue.anchor, enabled: queue.enabled ?? true } : { name: '新调度队列' },
           submitLabel: '保存队列', successHref: '/queues/manage',
         }],
       }

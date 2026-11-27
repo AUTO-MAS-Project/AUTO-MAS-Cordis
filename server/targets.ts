@@ -567,6 +567,7 @@ function profile(input: Input, existing?: Profile): Profile {
 function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], store: Store, save: (input: Input, current?: Profile) => Profile) {
   const ui = ctx.get('mas.ui') as UiRegistry
   const name = id === 'emulators' ? '模拟器' : '游戏'
+  const defaultName = `新${name}配置`
   const chosen = (input: Input) => {
     const idValue = optionalText(input.id)
     const current = store.get<Profile>(id, idValue)
@@ -578,7 +579,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     { type: 'table', title: `${name}配置列表`, query: `${id}.list`, columns: [
       { key: 'name', label: '配置' }, { key: 'target', label: '目标' }, { key: 'enabled', label: '启用', toggle: `${id}.toggle` }, { key: 'id', label: '配置 ID' },
     ], rowActions: [{ href: `/${id}/{id}/edit`, label: '编辑' }, { id: `${id}.toggle`, label: '切换启用' }] },
-    { type: 'form', title: `保存${name}配置`, action: `${id}.save`, fields },
+    { type: 'form', title: `保存${name}配置`, action: `${id}.save`, fields, initial: { name: defaultName } },
     { type: 'form', title: `删除${name}配置`, action: `${id}.remove`, fields: [
       makeField('id', '配置 ID', { required: true }), makeField('confirmed', '确认删除', { kind: 'boolean' }),
     ] },
@@ -594,7 +595,7 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     if (path === `/${id}/new`) {
       const title = `新建${name}配置`
       return { id: `${id}-new`, path, parent: `/${id}`, nav: false, title, icon: id,
-        components: [{ type: 'form', title, action: `${id}.save`, fields, submitLabel: '保存配置', successHref: `/${id}` }] }
+        components: [{ type: 'form', title, action: `${id}.save`, fields, initial: { name: defaultName }, submitLabel: '保存配置', successHref: `/${id}` }] }
     }
     const match = editorPath.exec(path)
     if (!match) return undefined

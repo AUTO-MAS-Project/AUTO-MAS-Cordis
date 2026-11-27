@@ -49,7 +49,7 @@ export function notifications(ctx: Context) {
     { type: 'table', title: 'Webhook 通知', query: 'notifications.list', columns: [
       { key: 'name', label: '名称' }, { key: 'enabled', label: '启用', toggle: 'notifications.toggle' }, { key: 'status', label: '最新发送' },
     ], rowActions: [{ id: 'notifications.test', label: '测试' }, { id: 'notifications.toggle', label: '切换启用' }] },
-    { type: 'form', title: '新增 Webhook', action: 'notifications.add', fields: [
+    { type: 'form', title: '新增 Webhook', action: 'notifications.add', initial: { name: '新 Webhook' }, fields: [
       { key: 'name', label: '名称', required: true }, { key: 'url', label: 'Webhook URL', kind: 'password', required: true },
       { key: 'failureOnly', label: '仅失败时发送', kind: 'boolean' },
     ] },

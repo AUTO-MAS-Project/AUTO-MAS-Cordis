@@ -12,18 +12,19 @@ type Project = { id: string; name: string; revision: number; versions: number[] 
 type Draft = Project & { workspace: WorkspaceState }
 type Operation = 'open' | 'save' | 'preview' | 'publish'
 
+const defaultName = '新 Blockly 节点'
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
 const host = ref<HTMLElement>()
 const editor = shallowRef<ReturnType<typeof createBlocklyWorkspace>>()
 const projects = shallowRef<Project[]>([])
 const current = shallowRef<Project>()
-const name = ref('')
+const name = ref(defaultName)
 const workspace = shallowRef<WorkspaceState>({})
 const blocks = ref(0)
 const snapshotKey = (title: string, state: WorkspaceState) => JSON.stringify([title.trim(), state])
 const key = computed(() => snapshotKey(name.value, workspace.value))
-const savedKey = ref(snapshotKey('', {}))
+const savedKey = ref(key.value)
 const dirty = computed(() => key.value !== savedKey.value)
 const busy = ref<Operation>()
 const actionError = ref('')
@@ -45,7 +46,7 @@ function syncWorkspace() {
 function loadDraft(draft?: Draft) {
   editor.value?.load(draft?.workspace ?? {})
   current.value = draft
-  name.value = draft?.name ?? ''
+  name.value = draft?.name ?? defaultName
   preview.value = undefined
   syncWorkspace()
   savedKey.value = key.value

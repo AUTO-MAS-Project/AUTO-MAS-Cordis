@@ -163,7 +163,8 @@ export function workspace(ctx: Context) {
       links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
       components: [...migrationPanel(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, fixed: { adapter, ...(script ? { id: script.id } : {}) },
-        initial: script ? initial({ ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId, gameId: script.gameId }, fields) : {},
+        initial: script ? initial({ ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId, gameId: script.gameId }, fields)
+          : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],
     }
@@ -214,7 +215,7 @@ export function workspace(ctx: Context) {
         components: [{ type: 'form', title: '账号配置', action: 'accounts.create', fields,
           fixed: { scriptId: id, ...(account ? { id: account.id } : {}) }, initial: account ? initial({
             ...account, ...(account.accountConfig as Input | undefined), name: account.name, loginAccount: account.loginAccount, enabled: account.enabled,
-          }, fields) : {},
+          }, fields) : { name: '新账号' },
           submitLabel: account ? '保存账号' : '添加账号', successHref: base,
         }],
       }

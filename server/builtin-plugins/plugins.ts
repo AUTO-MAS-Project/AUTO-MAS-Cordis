@@ -15,7 +15,7 @@ export default function createFeature(): Feature {
     const manager = ctx.get('mas.plugins') as PluginManager
     ui(ctx).scope(ctx, { id: 'plugins', title: '插件配置', icon: 'plugins', description: '按分组管理插件、运行状态与配置', components: [
       { type: 'plugin-manager', title: '插件配置' },
-      { type: 'form', title: '登记本地插件', action: 'plugins.install', fields: [field('name', '显示名称', { required: true }), field('source', '插件模块', { kind: 'hostpath', required: true, hint: '选择 JavaScript 或 Node.js 可直接运行的 TypeScript 模块。插件安装后初始停用。' }), field('trusted', '信任此模块在后端执行', { kind: 'boolean' })] },
+      { type: 'form', title: '登记本地插件', action: 'plugins.install', initial: { name: '新本地插件' }, fields: [field('name', '显示名称', { required: true }), field('source', '插件模块', { kind: 'hostpath', required: true, hint: '选择 JavaScript 或 Node.js 可直接运行的 TypeScript 模块。插件安装后初始停用。' }), field('trusted', '信任此模块在后端执行', { kind: 'boolean' })] },
       { type: 'form', title: '卸载本地插件', action: 'plugins.uninstall', fields: [field('id', '插件', { kind: 'select', source: 'plugins.externalOptions', required: true })] },
     ] }, {
       'plugins.list': () => manager.list(),

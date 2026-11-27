@@ -1,6 +1,7 @@
 import type { Context } from 'cordis'
 import { columns, field, text, ui } from '../features.ts'
 import type { Component, Field, Input, Page } from '../ui.ts'
+import { defaultCredentialName, defaultRoleName, defaultUserName } from './display-names.ts'
 import type { CommunitySignIn } from './index.ts'
 import { signLabels, type CommunityMetric, type CommunityProvider } from './provider.ts'
 
@@ -63,7 +64,7 @@ function credentialForm(channel: ChannelRow, options: { existing?: CredentialRow
     successHref: existing ? credentialHref(existing.id) : `${credentialsPath}/{id}${legacyProfile ? `/roles/new/${encodeURIComponent(legacyProfile.id)}` : ''}`,
     fixed: { channelId: channel.id, ...(user ? { userId: user.id } : {}), ...(existing ? { id: existing.id } : {}) },
     fields,
-    initial: existing ? { name: existing.name } : undefined,
+    initial: { name: existing?.name ?? defaultCredentialName(channel.title) },
   }
 }
 
@@ -99,7 +100,7 @@ function roleForm(profile: CommunityProvider, credential: CredentialRow, existin
     fields,
     initial: existing ? {
       name: existing.name, credentialId: credential.id, roleUid: existing.roleUid, server: existing.server,
-    } : defaultServer ? { server: defaultServer } : undefined,
+    } : { name: defaultRoleName(profile.title), server: defaultServer },
   }
 }
 
@@ -117,7 +118,7 @@ function userForm(user?: UserRow): Component {
   return {
     type: 'form', title: '社区用户配置', action: 'community.user.save', submitLabel: '保存用户',
     successHref: user ? userHref(user.id) : `${userBase}/{id}`,
-    fixed: user ? { id: user.id } : undefined, initial: user ? { name: user.name } : undefined,
+    fixed: user ? { id: user.id } : undefined, initial: { name: user?.name ?? defaultUserName },
     fields: [field('name', '用户称呼', { required: true })],
   }
 }

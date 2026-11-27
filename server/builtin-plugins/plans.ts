@@ -23,7 +23,7 @@ export default function createFeature(): Feature {
       if (match && !plan) return undefined
       return { id: 'plan-editor', path, nav: false, parent: '/plans', title: plan ? '编辑计划' : '新建计划', components: [
         { type: 'form', title: '计划配置', action: 'plans.save', submitLabel: '保存计划', successHref: '/plans',
-          fixed: plan ? { id: plan.id } : {}, initial: plan ? { name: plan.name, description: plan.description, tasks: Array.isArray(plan.tasks) ? plan.tasks.join('\n') : '' } : {},
+          fixed: plan ? { id: plan.id } : {}, initial: plan ? { name: plan.name, description: plan.description, tasks: Array.isArray(plan.tasks) ? plan.tasks.join('\n') : '' } : { name: '新计划' },
           fields: [field('name', '名称', { required: true }), field('description', '说明'), field('tasks', '任务（每行一项）', { kind: 'textarea' })],
         },
       ] }

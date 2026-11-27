@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Check, Refresh, Warning } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defaultCredentialName } from '../../server/community/display-names'
 import { act, errorMessage, query, type Page } from '../api'
 import './management.css'
 
@@ -98,7 +99,7 @@ async function loadContext() {
     const loaded = await query<QrContext>('community.qr.context', { path }, controller.signal)
     if (controller.signal.aborted) return
     qrContext.value = loaded
-    name.value = loaded.credential?.name ?? loaded.channel
+    name.value = loaded.credential?.name ?? defaultCredentialName(loaded.channel)
     selectedUserId.value = loaded.user?.id ?? ''
   } catch (error) {
     if (controller.signal.aborted) return
