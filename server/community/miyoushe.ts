@@ -9,10 +9,12 @@ import {
 const signBase = 'https://api-takumi.mihoyo.com/event/luna'
 const zzzSignBase = 'https://act-nap-api.mihoyo.com/event/luna/zzz'
 const rolesUrl = 'https://api-takumi.mihoyo.com/binding/api/getUserGameRolesByCookie'
+const passportExchangeUrl = 'https://passport-api.mihoyo.com/account/ma-cn-session/app/exchange'
 const passportCookieUrls = [
   'https://api-takumi.mihoyo.com/auth/api/getCookieAccountInfoBySToken',
   'https://passport-api.mihoyo.com/account/auth/api/getCookieAccountInfoBySToken',
 ] as const
+const passportAppId = 'bll8iq97cem8'
 const recordHost = 'https://api-takumi-record.mihoyo.com'
 // Public request-format constants from the legacy MAS CN web and record clients.
 const webSalt = 'DlOUwIupfU6YespEUWDJmXtutuXV6owG'
@@ -109,6 +111,61 @@ async function deriveCookieTokenFromStoken(
     return { reason: '缺少 stoken_v2、mid 或 uid' }
   }
   const deviceId = credentials.deviceId ?? deterministicDeviceId(credentials.uid)
+  let exchangeReason: string | undefined
+  let lastReason = '未返回 cookie_token'
+
+  const exchangeBody = JSON.stringify({
+    dst_token_type: 4,
+    src_token: { token: credentials.v2Stoken, token_type: 1 },
+    mid: credentials.mid,
+  })
+  const exchangeProfiles = [
+    { clientType: '3', version: '2.90.1', ua: 'Mozilla/5.0 miHoYoBBS/2.90.1 Capture/2.2.0' },
+    { clientType: '2', version: '2.119.0', ua: 'okhttp/4.9.3' },
+  ]
+  for (const profile of exchangeProfiles) {
+    try {
+      const headers: Record<string, string> = {
+        'content-type': 'application/json',
+        'x-rpc-app_id': passportAppId,
+        'x-rpc-client_type': profile.clientType,
+        'x-rpc-device_id': deviceId,
+        'x-rpc-app_version': profile.version,
+        'x-rpc-sdk_version': profile.version,
+        'x-rpc-account_version': profile.version,
+        'x-rpc-game_biz': 'bbs_cn',
+        'user-agent': profile.ua,
+        DS: signature(context, noteSalt, String(randomInt(100000, 200000)), exchangeBody),
+      }
+      if (credentials.deviceFp) headers['x-rpc-device_fp'] = credentials.deviceFp
+      const response = await readProviderJson(context, passportExchangeUrl, {
+        method: 'POST',
+        headers,
+        body: exchangeBody,
+      })
+      if (businessState(response) !== 'success') {
+        const code = response.retcode !== undefined ? `retcode=${String(response.retcode)}` : 'retcode 异常'
+        const msg = typeof response.message === 'string' && response.message.trim()
+          && !credentials.secretValues.some(secret => response.message!.toString().includes(secret))
+          ? response.message.trim().slice(0, 60)
+          : ''
+        exchangeReason = msg ? `exchange ${code} (${msg})` : `exchange ${code}`
+        continue
+      }
+      const data = providerObject(response.data)
+      const tokenObj = providerObject(data.token)
+      const raw = typeof tokenObj.token === 'string' ? tokenObj.token
+        : typeof data.cookie_token === 'string' ? data.cookie_token
+          : typeof data.cookie_token_v2 === 'string' ? data.cookie_token_v2 : ''
+      const token = raw.trim()
+      if (token && /^[^\s;,"]+$/.test(token)) return { token }
+      exchangeReason = 'exchange 接口返回成功但无 cookie_token'
+    } catch (error) {
+      context.signal.throwIfAborted()
+      exchangeReason = error instanceof Error ? `exchange: ${error.message.slice(0, 60)}` : 'exchange 请求失败'
+    }
+  }
+
   const stokenCookie = `stoken=${credentials.v2Stoken}; mid=${credentials.mid}; stuid=${credentials.uid}`
   const attempts: Record<string, string>[] = [
     {
@@ -122,7 +179,6 @@ async function deriveCookieTokenFromStoken(
       'x-rpc-app_version': '2.63.1', 'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
     },
   ]
-  let lastReason = '未返回 cookie_token'
   for (const url of passportCookieUrls) {
     for (const headers of attempts) {
       try {
@@ -147,7 +203,7 @@ async function deriveCookieTokenFromStoken(
       }
     }
   }
-  return { reason: lastReason }
+  return { reason: exchangeReason ?? lastReason }
 }
 
 function sessionObject(text: string) {

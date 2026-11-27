@@ -5,6 +5,7 @@ import { ProviderError, providerObject, readProviderJson, readProviderJsonWithHe
 
 const appCreateUrl = 'https://passport-api.mihoyo.com/account/ma-cn-passport/app/createQRLogin'
 const appCheckUrl = 'https://passport-api.mihoyo.com/account/ma-cn-passport/app/queryQRLoginStatus'
+const passportExchangeUrl = 'https://passport-api.mihoyo.com/account/ma-cn-session/app/exchange'
 const webCreateUrl = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/createQRLogin'
 const webCheckUrl = 'https://passport-api.miyoushe.com/account/ma-cn-passport/web/queryQRLoginStatus'
 const ltokenUrl = 'https://passport-api.mihoyo.com/account/auth/api/getLTokenBySToken'
@@ -276,8 +277,43 @@ async function supplementTokensByStoken(context: ProviderContext, cookies: Map<s
     'user-agent': 'Hyperion/275 CFNetwork/1402.0.8 Darwin/22.2.0',
   }
   for (const [field, urls] of pending) {
-    const candidates = field === 'cookie_token' ? [androidHeaders, iosHeaders] : [iosHeaders, androidHeaders]
     let resolved = false
+    const dstTokenType = field === 'cookie_token' ? 4 : 2
+    const exchangeBody = JSON.stringify({
+      dst_token_type: dstTokenType,
+      src_token: { token: stoken, token_type: 1 },
+      mid,
+    })
+    for (const headers of [
+      appQrHeaders(context, device, exchangeBody),
+      {
+        ...appQrHeaders(context, device, exchangeBody),
+        'x-rpc-client_type': '2',
+        'x-rpc-app_version': '2.119.0',
+        'user-agent': 'okhttp/4.9.3',
+      },
+    ]) {
+      try {
+        const payload = await readProviderJson(context, passportExchangeUrl, {
+          method: 'POST',
+          headers,
+          body: exchangeBody,
+        })
+        if (!isZeroRetcode(payload.retcode)) continue
+        const data = providerObject(payload.data)
+        const tokenObj = providerObject(data.token)
+        const value = stringField(tokenObj.token) || stringField(data[field])
+        if (!value) continue
+        cookies.set(field, value)
+        resolved = true
+        break
+      } catch {
+        context.signal.throwIfAborted()
+      }
+    }
+    if (resolved) continue
+
+    const candidates = field === 'cookie_token' ? [androidHeaders, iosHeaders] : [iosHeaders, androidHeaders]
     for (const url of urls) {
       if (resolved) break
       for (const headers of candidates) {
