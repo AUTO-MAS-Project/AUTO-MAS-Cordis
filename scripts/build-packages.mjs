@@ -125,6 +125,10 @@ async function buildPlugin(id, source) {
   })
   if (icon) await write(join(server, iconPath), icon)
   if (id === 'theme-suzuran') await cp(join(sourceRoot, 'themes', 'suzuran'), join(server, 'themes', 'suzuran'), { recursive: true })
+  if (id === 'virtual-display') {
+    await mkdir(join(server, 'native'), { recursive: true })
+    await cp(join(sourceRoot, 'native', 'parsec-display.ps1'), join(server, 'native', 'parsec-display.ps1'))
+  }
   if (id === 'webui') await cp(join(root, 'dist', 'web'), join(dist, 'web'), { recursive: true })
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))
   if (id === 'blockly') await cp(join(root, 'dist', 'web', 'blockly-media'), join(dist, 'client', 'media'), { recursive: true })

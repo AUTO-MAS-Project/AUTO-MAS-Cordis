@@ -391,6 +391,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-masc/virtual-display@workspace:packages/plugins/virtual-display":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/virtual-display@workspace:packages/plugins/virtual-display"
+  languageName: unknown
+  linkType: soft
+
 "@auto-masc/webui@workspace:*, @auto-masc/webui@workspace:packages/plugins/webui":
   version: 0.0.0-use.local
   resolution: "@auto-masc/webui@workspace:packages/plugins/webui"
