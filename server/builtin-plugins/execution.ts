@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import type { DesktopSession } from '../desktop-session.ts'
 import { Runner } from '../execution.ts'
 import { store, text, ui } from '../features.ts'
 import type { RunStage, RunStageStatus } from '../run-lifecycle.ts'
@@ -23,6 +24,11 @@ export default function createFeature({ publish, isReloading }: FeatureRuntime):
   return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.store', 'mas.scripts', 'mas.games'], provide: ['mas.runner'], apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const games = ctx.get('mas.games') as Games
+    const desktop = () => {
+      const target = ctx.get('mas.desktop-session') as DesktopSession | undefined
+      if (!target) throw new Error('请先启用 Windows 桌面分身插件')
+      return target
+    }
     const logEventFailure = (error: unknown) => ctx.logger('execution').warn(error)
     const executor = new Runner(store(ctx), publish, run => { void ctx.parallel('mas/run-finished', run).catch(logEventFailure) }, config, {
       startsPaused: isReloading,
@@ -32,7 +38,33 @@ export default function createFeature({ publish, isReloading }: FeatureRuntime):
         ctx.emit('mas/script-resource-keys', structuredClone(script), keys)
         return [...keys]
       },
-      prepare: (script, options) => games.prepare(script, options),
+      async prepare(script, options) {
+        if (script.executionTarget === 'desktop-session') {
+          desktop().ready(script)
+          return { script, close: async () => {} }
+        }
+        const leases: (() => Promise<void>)[] = []
+        const release = async () => {
+          for (const close of leases.splice(0).reverse()) {
+            try { await close() } catch (error) { options.log(`主机资源释放失败：${String(error)}`) }
+          }
+        }
+        try {
+          await ctx.serial('mas/before-targets', structuredClone(script), options, leases)
+          const targets = await games.prepare(script, options)
+          return { ...targets, async close() {
+            try { await targets.close() } finally { await release() }
+          } }
+        } catch (error) {
+          await release()
+          throw error
+        }
+      },
+      execute(script, options, adapter) {
+        if (script.executionTarget !== 'desktop-session') return adapter(script, options)
+        const session = desktop()
+        return adapter(script, { ...options, launchProcess: (input, config) => session.launchProcess(input, config) })
+      },
       before: (script, options) => ctx.serial('mas/before-script', structuredClone(script), options),
       after: (script, options, outcome) => ctx.serial('mas/after-script', structuredClone(script), options, outcome),
       stage: event => { void ctx.parallel('mas/run-stage', event).catch(logEventFailure) },

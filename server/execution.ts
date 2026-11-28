@@ -21,6 +21,7 @@ export type Script = Row & {
   loginAccount?: string
   enabled?: boolean
   timeoutSeconds?: number
+  executionTarget?: 'desktop-session'
   workflow?: WorkflowContext
 }
 
@@ -34,6 +35,7 @@ export type Run = Row & {
   logs: string[]
   stages?: RunStageEvent[]
   output?: unknown
+  executionTarget?: Script['executionTarget']
   workflow?: WorkflowContext
 }
 
@@ -78,9 +80,11 @@ export function stopProcess(child: ChildProcess): void {
   deadline.unref()
 }
 
-export const runProcess: Adapter = async (script, { signal, log, started }) => {
+export const runProcess: Adapter = async (script, options) => {
+  const { signal, log, started, launchProcess } = options
   if (!script.command) throw new Error('请配置可执行文件')
   signal.throwIfAborted()
+  if (launchProcess) return launchProcess({ command: script.command, args: script.args, cwd: script.cwd, env: script.env }, options)
   const child = spawn(script.command, script.args ?? [], {
     cwd: script.cwd || undefined,
     env: { ...process.env, ...script.env },
@@ -200,7 +204,7 @@ export class Runner {
     keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
     if (keys.some(key => this.conflict(key))) throw new Error('脚本、工作目录或设备已被占用')
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
-      workflow: script.workflow && Object.freeze(script.workflow) }
+      workflow: script.workflow && Object.freeze(script.workflow), executionTarget: script.executionTarget }
     this.store.put('runs', run)
     keys.forEach(key => this.claimed.add(key))
     const claimAdb = (address: string, serverPort?: number) => {
@@ -271,11 +275,14 @@ export class Runner {
       await this.lifecycle.before?.(script, options)
       signal.throwIfAborted()
       invoked = true
-      await adapter(script, { ...options, started, output: value => {
+      const adapterOptions: RunOptions = { ...options, started, output: value => {
         const encoded = JSON.stringify(value)
         if (encoded === undefined || Buffer.byteLength(encoded) > 64 * 1024) throw new Error('运行结果必须是 64 KiB 以内的 JSON')
         run.output = JSON.parse(encoded)
-      } })
+      } }
+      if (this.lifecycle.execute) await this.lifecycle.execute(script, adapterOptions, adapter)
+      else if (script.executionTarget) throw new Error('任务执行位置不可用')
+      else await adapter(script, adapterOptions)
       signal.throwIfAborted()
       started('执行器已返回结果')
       report('complete-script', 'completed')

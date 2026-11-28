@@ -1,11 +1,15 @@
 export type Account = { id: string; name: string; enabled?: boolean }
 export type Script = { id: string; name: string; adapter?: string; enabled?: boolean; accounts: Account[] }
-export type Queue = { id: string; name: string; scriptIds: string[] }
-export type Targets = { queues: Queue[]; scripts: Script[]; running: string[] }
+export type QueueItem = { id: string; scriptId: string; weekdays?: number[] }
+export type Queue = { id: string; name: string; items: QueueItem[] }
+export type ScopeItem = Script & { itemId: string; weekdays?: number[]; position?: number }
+export type Targets = { queues: Queue[]; scripts: Script[]; running: string[]; desktopEnabled?: boolean }
 export type Target = { kind: 'queue' | 'script'; targetId: string }
-export type Scope = { startAt?: string; scripts: Record<string, boolean>; accounts: Record<string, string[]> }
+export type Scope = { startAtItemId?: string; executionTarget?: 'main' | 'desktop-session'; items: Record<string, boolean>; accounts: Record<string, string[]> }
 export type RunStatus = 'running' | 'success' | 'error' | 'cancelled' | 'skipped' | 'blocked' | 'pending'
+type QueueTrigger = 'manual' | 'startup' | 'daily' | 'interval'
 export type TaskResult = {
+  itemId?: string
   scriptId: string
   accountId?: string
   name: string
@@ -15,8 +19,9 @@ export type TaskResult = {
   stage?: string
   error?: string
 }
-export type RunState = { running: boolean; stopping?: boolean; started?: string; finished?: string; rows: TaskResult[] }
+export type RunState = { running: boolean; connecting?: boolean; stopping?: boolean; started?: string; finished?: string; triggers?: QueueTrigger[]; rows: TaskResult[] }
 export type PreflightRow = Pick<TaskResult, 'scriptId' | 'accountId' | 'name' | 'accountName'> & {
+  itemId: string
   status: 'ready' | 'blocked' | 'skipped'
   statusLabel: string
   reason: string
@@ -34,40 +39,44 @@ export const stageLabel: Record<string, string> = {
   'script-update': '更新脚本', 'start-script': '启动脚本', 'complete-script': '脚本执行', 'finish-task': '任务收尾',
 }
 
-export const emptyScope = (): Scope => ({ scripts: {}, accounts: {} })
+export const triggerLabel: Record<QueueTrigger, string> = { manual: '手动', startup: '启动', daily: '定时', interval: '间隔' }
+export const emptyScope = (): Scope => ({ items: {}, accounts: {} })
 export const emptyState = (): RunState => ({ running: false, rows: [] })
 export const targetKey = (target: Target) => `${target.kind}:${target.targetId}`
 export const engineKey = (target: Target) => target.kind === 'script' ? `manual:${target.targetId}` : target.targetId
 
-export function accountsInScope(scope: Scope, script: Script) {
-  return script.accounts.filter(account => account.enabled !== false && (scope.accounts[script.id]?.includes(account.id) ?? true))
+export function accountsInScope(scope: Scope, item: ScopeItem) {
+  return item.accounts.filter(account => account.enabled !== false && (scope.accounts[item.itemId]?.includes(account.id) ?? true))
 }
 
-export function scriptsInScope(scope: Scope, scripts: Script[]) {
-  const start = scope.startAt ? scripts.findIndex(script => script.id === scope.startAt) : 0
-  return scripts.slice(Math.max(0, start)).filter(script => script.enabled !== false && scope.scripts[script.id] !== false)
+export function itemsInScope(scope: Scope, items: ScopeItem[]) {
+  const start = scope.startAtItemId ? items.findIndex(item => item.itemId === scope.startAtItemId) : 0
+  return items.slice(Math.max(0, start)).filter(item => item.enabled !== false && scope.items[item.itemId] !== false)
 }
 
-export function scopeSize(scope: Scope, scripts: Script[]) {
-  return scriptsInScope(scope, scripts).reduce((count, script) => count + (script.accounts.length ? accountsInScope(scope, script).length : 1), 0)
+export function scopeSize(scope: Scope, items: ScopeItem[]) {
+  return itemsInScope(scope, items).reduce((count, item) => count + (item.accounts.length ? accountsInScope(scope, item).length : 1), 0)
 }
 
-export function selectionInput(target: Target, scope: Scope, scripts: Script[]) {
-  const selected = scriptsInScope(scope, scripts)
-  const accounts = selected.flatMap(script => {
-    if (!script.accounts.length || !Object.hasOwn(scope.accounts, script.id)) return []
-    return [[`accounts.${script.id}`, accountsInScope(scope, script).map(account => account.id)] as const]
+export function selectionInput(target: Target, scope: Scope, items: ScopeItem[]) {
+  const selected = itemsInScope(scope, items)
+  const accounts = selected.flatMap(item => {
+    if (!item.accounts.length || !Object.hasOwn(scope.accounts, item.itemId)) return []
+    return [[`itemAccounts.${item.itemId}`, accountsInScope(scope, item).map(account => account.id)] as const]
   })
-  return { ...target, scriptIds: selected.map(script => script.id), ...Object.fromEntries(accounts) }
+  return { ...target, startAtItemId: scope.startAtItemId, executionTarget: scope.executionTarget === 'main' ? null : scope.executionTarget,
+    itemIds: selected.map(item => item.itemId), ...Object.fromEntries(accounts) }
 }
 
-export function resultGroups(scripts: Script[], results: TaskResult[]) {
-  const items = new Map(scripts.map(script => [script.id, { ...script, rows: [] as TaskResult[] }]))
-  for (const result of results) {
-    if (!items.has(result.scriptId)) items.set(result.scriptId, {
-      id: result.scriptId, name: result.name, accounts: [], rows: [],
+export function resultGroups(selection: ScopeItem[], results: TaskResult[]) {
+  const items = new Map(selection.map(item => [item.itemId, { ...item, rows: [] as TaskResult[] }]))
+  for (const [index, result] of results.entries()) {
+    const legacyMatches = result.itemId ? [] : selection.filter(item => item.id === result.scriptId)
+    const itemId = result.itemId ?? (legacyMatches.length === 1 ? legacyMatches[0].itemId : `previous:${index}`)
+    if (!items.has(itemId)) items.set(itemId, {
+      itemId, id: result.scriptId, name: result.name, accounts: [], rows: [],
     })
-    items.get(result.scriptId)?.rows.push(result)
+    items.get(itemId)?.rows.push(result)
   }
   return [...items.values()].map(({ rows, ...script }) => {
     const accounts = new Map<string | undefined, { name: string; enabled?: boolean; result?: TaskResult }>(

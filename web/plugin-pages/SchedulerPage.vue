@@ -3,8 +3,8 @@ import { ArrowDown, ArrowRight, Clock, Collection, VideoPause, VideoPlay, List, 
 import { computed, nextTick, ref, watch } from 'vue'
 import { act, errorMessage, query, type Page } from '../api'
 import {
-  accountsInScope, emptyScope, emptyState, engineKey, resultGroups, scopeSize, scriptsInScope, selectionInput, stageLabel, statusLabel, targetKey,
-  type PreflightRow, type RunState, type Scope, type Script, type Target, type Targets, type TaskResult, type TimelineRow,
+  accountsInScope, emptyScope, emptyState, engineKey, itemsInScope, resultGroups, scopeSize, selectionInput, stageLabel, statusLabel, targetKey, triggerLabel,
+  type PreflightRow, type RunState, type Scope, type ScopeItem, type Target, type Targets, type TaskResult, type TimelineRow,
 } from './scheduler-model'
 
 const props = defineProps<{ page: Page; refresh: number }>()
@@ -13,19 +13,27 @@ const targets = ref<Targets>({ queues: [], scripts: [], running: [] })
 const selectedKey = ref('')
 const selection = computed(() => {
   const queue = targets.value.queues.find(queue => targetKey({ kind: 'queue', targetId: queue.id }) === selectedKey.value)
-  if (queue) return { target: { kind: 'queue', targetId: queue.id } satisfies Target, scriptIds: queue.scriptIds }
+  if (queue) return { target: { kind: 'queue', targetId: queue.id } satisfies Target, items: queue.items }
   const script = targets.value.scripts.find(script => targetKey({ kind: 'script', targetId: script.id }) === selectedKey.value)
-  if (script) return { target: { kind: 'script', targetId: script.id } satisfies Target, scriptIds: [script.id] }
+  if (script) return { target: { kind: 'script', targetId: script.id } satisfies Target, items: [{ id: script.id, scriptId: script.id, weekdays: undefined }] }
 })
-const selectedScripts = computed(() => selection.value?.scriptIds.map(id => targets.value.scripts.find(script => script.id === id) ??
-  { id, name: id, enabled: false, accounts: [] } satisfies Script) ?? [])
+const selectedItems = computed<ScopeItem[]>(() => {
+  const entries = selection.value?.items ?? []
+  const counts = new Map<string, number>()
+  for (const { scriptId } of entries) counts.set(scriptId, (counts.get(scriptId) ?? 0) + 1)
+  const scripts = new Map(targets.value.scripts.map(script => [script.id, script]))
+  return entries.map(({ id, scriptId, weekdays }, index) => ({
+    ...(scripts.get(scriptId) ?? { id: scriptId, name: scriptId, enabled: false, accounts: [] }), itemId: id, weekdays,
+    position: (counts.get(scriptId) ?? 0) > 1 ? index + 1 : undefined,
+  }))
+})
 const scope = ref<Scope>(emptyScope())
 const draft = ref<Scope>(emptyScope())
-const activeDraftScripts = computed(() => new Set(scriptsInScope(draft.value, selectedScripts.value).map(script => script.id)))
-const draftStartIndex = computed(() => selectedScripts.value.findIndex(script => script.id === draft.value.startAt))
-const count = computed(() => scopeSize(scope.value, selectedScripts.value))
-const available = computed(() => scopeSize(emptyScope(), selectedScripts.value))
-const draftCount = computed(() => scopeSize(draft.value, selectedScripts.value))
+const activeDraftItems = computed(() => new Set(itemsInScope(draft.value, selectedItems.value).map(item => item.itemId)))
+const draftStartIndex = computed(() => selectedItems.value.findIndex(item => item.itemId === draft.value.startAtItemId))
+const count = computed(() => scopeSize(scope.value, selectedItems.value))
+const available = computed(() => scopeSize(emptyScope(), selectedItems.value))
+const draftCount = computed(() => scopeSize(draft.value, selectedItems.value))
 const closedGroups = ref(new Set<string>())
 const scopeDialog = ref<HTMLDialogElement>()
 const state = ref<RunState>(emptyState())
@@ -40,7 +48,7 @@ const scopeChecking = ref(false)
 const scopeCheckVersion = ref(0)
 const preflight = ref<PreflightRow[]>([])
 const preflightError = ref('')
-const groups = computed(() => resultGroups(selectedScripts.value, state.value.rows))
+const groups = computed(() => resultGroups(selectedItems.value, state.value.rows))
 const runRows = computed(() => state.value.rows.filter((row): row is TaskResult & { id: string } => Boolean(row.id)))
 const focusedRun = ref('')
 const currentRun = computed(() => runRows.value.find(row => row.id === focusedRun.value) ??
@@ -55,11 +63,13 @@ const outputMode = ref<'logs' | 'timeline'>('logs')
 const consoleBody = ref<HTMLElement>()
 const finished = computed(() => state.value.rows.filter(row => row.status !== 'pending' && row.status !== 'running').length)
 const runLabel = computed(() => {
+  if (state.value.connecting) return '等待桌面分身登录'
   if (state.value.stopping) return '正在停止'
   if (state.value.running) return '执行中'
   if (state.value.finished || state.value.rows.length) return '最近一次运行'
   return '等待执行'
 })
+const triggerText = computed(() => state.value.triggers?.map(trigger => triggerLabel[trigger]).join('、'))
 const formatTime = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
 const formatDate = new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const createQueueHref = computed(() => props.page.links?.find(link => link.href === '/queues/new')?.href ?? '/queues/new')
@@ -163,7 +173,7 @@ function toggleGroup(id: string) {
 }
 
 function openScope() {
-  draft.value = { ...scope.value, scripts: { ...scope.value.scripts }, accounts: { ...scope.value.accounts } }
+  draft.value = { ...scope.value, items: { ...scope.value.items }, accounts: { ...scope.value.accounts } }
   clearPreflight()
   scopeDialog.value?.showModal()
 }
@@ -181,14 +191,14 @@ function clearPreflight() {
   preflightError.value = ''
 }
 
-function setScript(id: string, event: Event) {
-  draft.value.scripts[id] = (event.currentTarget as HTMLInputElement).checked
+function setItem(id: string, event: Event) {
+  draft.value.items[id] = (event.currentTarget as HTMLInputElement).checked
   clearPreflight()
 }
 
-function setAccount(script: Script, id: string, event: Event) {
-  const current = accountsInScope(draft.value, script).map(account => account.id)
-  draft.value.accounts[script.id] = (event.currentTarget as HTMLInputElement).checked ? [...current, id] : current.filter(account => account !== id)
+function setAccount(item: ScopeItem, id: string, event: Event) {
+  const current = accountsInScope(draft.value, item).map(account => account.id)
+  draft.value.accounts[item.itemId] = (event.currentTarget as HTMLInputElement).checked ? [...current, id] : current.filter(account => account !== id)
   clearPreflight()
 }
 
@@ -199,7 +209,7 @@ async function checkScope() {
   const version = scopeCheckVersion.value
   scopeChecking.value = true
   try {
-    const result = await query('queues.preflight', selectionInput(target, draft.value, selectedScripts.value)) as PreflightRow[]
+    const result = await query('queues.preflight', selectionInput(target, draft.value, selectedItems.value)) as PreflightRow[]
     if (version === scopeCheckVersion.value) preflight.value = result
   } catch (error) {
     if (version === scopeCheckVersion.value) preflightError.value = errorMessage(error)
@@ -215,7 +225,7 @@ async function runAction(kind: 'start' | 'stop') {
   actionError.value = ''
   try {
     if (kind === 'start') {
-      await act('runs.start', selectionInput(target, scope.value, selectedScripts.value))
+      await act('runs.start', selectionInput(target, scope.value, selectedItems.value))
       focusedRun.value = ''
       outputMode.value = 'logs'
       followLogs.value = true
@@ -231,8 +241,32 @@ async function runAction(kind: 'start' | 'stop') {
   }
 }
 
-function runName(row: Pick<TaskResult, 'name' | 'accountName'>) {
-  return row.accountName ? `${row.name} · ${row.accountName}` : row.name
+async function cancelDesktopStart() {
+  const target = selection.value?.target
+  if (!target) return
+  try { await act('queues.stop', { id: engineKey(target) }) }
+  catch (error) { actionError.value = errorMessage(error) }
+  finally { stateVersion.value++; emit('changed') }
+}
+
+async function connectDesktopStart() {
+  const target = selection.value?.target
+  if (!target || actionPending.value) return
+  actionPending.value = true
+  actionError.value = ''
+  try { await act('queues.connect-desktop', { id: engineKey(target) }) }
+  catch (error) { actionError.value = errorMessage(error) }
+  finally { actionPending.value = false; stateVersion.value++; emit('changed') }
+}
+
+function itemName(item: Pick<ScopeItem, 'name' | 'position'>) {
+  return item.position === undefined ? item.name : item.name + '（第 ' + item.position + ' 项）'
+}
+
+function runName(row: Pick<TaskResult, 'name' | 'accountName' | 'itemId'>) {
+  const item = selectedItems.value.find(item => item.itemId === row.itemId)
+  const name = itemName({ name: row.name, position: item?.position })
+  return row.accountName ? name + ' · ' + row.accountName : name
 }
 
 function dateLabel(value: string, timeOnly = false) {
@@ -277,8 +311,13 @@ function dateLabel(value: string, timeOnly = false) {
         <div class="toolbar-status" role="status" :class="{ 'toolbar-live': state.running }">
           <span class="activity-dot" />{{ runLabel }}
           <time v-if="state.started" :datetime="state.started">{{ dateLabel(state.started) }}</time>
+          <span v-if="triggerText" class="run-trigger">{{ triggerText }}</span>
         </div>
-        <el-button v-if="state.running" class="run-action" type="danger" plain :icon="VideoPause" :loading="actionPending" :disabled="state.stopping" @click="runAction('stop')">
+        <div v-if="state.connecting" class="run-action">
+          <el-button v-if="!actionPending" type="primary" @click="connectDesktopStart">连接分身</el-button>
+          <el-button type="danger" plain @click="cancelDesktopStart">取消等待</el-button>
+        </div>
+        <el-button v-else-if="state.running" class="run-action" type="danger" plain :icon="VideoPause" :loading="actionPending" :disabled="state.stopping" @click="runAction('stop')">
           停止执行
         </el-button>
         <el-button v-else class="run-action" type="primary" :icon="VideoPlay" :loading="actionPending" :disabled="!count || stateLoading" @click="runAction('start')">
@@ -294,13 +333,13 @@ function dateLabel(value: string, timeOnly = false) {
           </header>
           <div class="task-groups">
             <p v-if="!groups.length" class="tasks-empty">当前目标没有可显示的托管。</p>
-            <section v-for="group in groups" :key="group.id" class="task-group" data-mas-surface="inset">
-              <button type="button" class="group-toggle" :aria-expanded="!closedGroups.has(group.id)" @click="toggleGroup(group.id)">
-                <component :is="closedGroups.has(group.id) ? ArrowRight : ArrowDown" class="group-chevron" aria-hidden="true" />
-                <span class="group-name">{{ group.name }}</span>
+            <section v-for="group in groups" :key="group.itemId" class="task-group" data-mas-surface="inset">
+              <button type="button" class="group-toggle" :aria-expanded="!closedGroups.has(group.itemId)" @click="toggleGroup(group.itemId)">
+                <component :is="closedGroups.has(group.itemId) ? ArrowRight : ArrowDown" class="group-chevron" aria-hidden="true" />
+                <span class="group-name">{{ itemName(group) }}</span>
                 <span class="status-pill" :class="`status-${group.status}`">{{ statusLabel[group.status] }}</span>
               </button>
-              <ul v-show="!closedGroups.has(group.id)" class="task-accounts">
+              <ul v-show="!closedGroups.has(group.itemId)" class="task-accounts">
                 <li v-if="group.groupIssue?.error" class="group-issue">{{ group.groupIssue.error }}</li>
                 <li v-for="[accountId, account] in group.accounts" :key="accountId ?? ''">
                   <component :is="account.result?.id ? 'button' : 'div'" class="account-row" :class="{ 'account-focused': account.result?.id && currentRunId === account.result.id }"
@@ -368,31 +407,41 @@ function dateLabel(value: string, timeOnly = false) {
             <p>已选择 {{ draftCount }} 个执行项</p>
           </header>
           <div class="scope-body">
-            <label v-if="selectedScripts.length > 1" class="scope-start">
-              <span>从指定托管开始</span>
-              <select v-model="draft.startAt" @change="clearPreflight">
-                <option :value="undefined">从队列首项开始</option>
-                <option v-for="script in selectedScripts" :key="script.id" :value="script.id">{{ script.name }}</option>
+            <label v-if="targets.desktopEnabled" class="scope-start">
+              <span>执行位置</span>
+              <select v-model="draft.executionTarget" @change="clearPreflight">
+                <option :value="undefined">沿用目标的执行位置</option>
+                <option value="main">主桌面</option>
+                <option value="desktop-session">Windows 桌面分身</option>
               </select>
             </label>
-            <div v-for="(script, scriptIndex) in selectedScripts" :key="script.id" class="scope-group">
+            <label v-if="selectedItems.length > 1" class="scope-start">
+              <span>从指定托管开始</span>
+              <select v-model="draft.startAtItemId" @change="clearPreflight">
+                <option :value="undefined">从队列首项开始</option>
+                <option v-for="item in selectedItems" :key="item.itemId" :value="item.itemId">{{ itemName(item) }}</option>
+              </select>
+            </label>
+            <div v-for="(item, index) in selectedItems" :key="item.itemId" class="scope-group">
               <label class="scope-script">
-                <input type="checkbox" :checked="activeDraftScripts.has(script.id)" :disabled="script.enabled === false || scriptIndex < draftStartIndex" @change="setScript(script.id, $event)" />
-                <span>{{ script.name }}</span>
-                <small v-if="script.enabled === false">已停用</small>
+                <input type="checkbox" :checked="activeDraftItems.has(item.itemId)" :disabled="item.enabled === false || index < draftStartIndex" @change="setItem(item.itemId, $event)" />
+                <span>{{ itemName(item) }}</span>
+                <small v-if="item.enabled === false">已停用</small>
+                <small v-else-if="item.weekdays?.length === 0">未选执行星期</small>
+                <small v-else-if="item.weekdays && item.weekdays.length < 7">{{ item.weekdays.map(day => '周' + '日一二三四五六'[day]).join('、') }}</small>
               </label>
               <div class="scope-accounts">
-                <label v-for="account in script.accounts" :key="account.id">
-                  <input type="checkbox" :checked="activeDraftScripts.has(script.id) && accountsInScope(draft, script).some(item => item.id === account.id)"
-                    :disabled="!activeDraftScripts.has(script.id) || account.enabled === false" @change="setAccount(script, account.id, $event)" />
+                <label v-for="account in item.accounts" :key="account.id">
+                  <input type="checkbox" :checked="activeDraftItems.has(item.itemId) && accountsInScope(draft, item).some(option => option.id === account.id)"
+                    :disabled="!activeDraftItems.has(item.itemId) || account.enabled === false" @change="setAccount(item, account.id, $event)" />
                   <span>{{ account.name }}</span><small v-if="account.enabled === false">已停用</small>
                 </label>
-                <span v-if="!script.accounts.length">托管默认配置</span>
+                <span v-if="!item.accounts.length">托管默认配置</span>
               </div>
             </div>
             <el-alert v-if="preflightError" :title="preflightError" type="error" :closable="false" show-icon />
             <ul v-if="preflight.length" class="preflight-list" aria-label="配置预检结果">
-              <li v-for="row in preflight" :key="`${row.scriptId}:${row.accountId ?? ''}`">
+              <li v-for="row in preflight" :key="row.itemId + ':' + (row.accountId ?? '')">
                 <div><strong>{{ runName(row) }}</strong><p v-if="row.reason">{{ row.reason }}</p></div>
                 <span class="status-pill" :class="`status-${row.status === 'ready' ? 'success' : row.status}`">{{ row.statusLabel }}</span>
               </li>

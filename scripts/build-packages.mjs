@@ -26,7 +26,7 @@ async function clearOutput(path) {
 }
 
 const clients = {
-  scheduler: { scheduler: 'SchedulerPage', workflows: 'WorkflowPage' },
+  scheduler: { scheduler: 'SchedulerPage', workflows: 'WorkflowPage', 'queue-editor': 'QueueEditorPage' },
   blockly: { blockly: 'BlocklyPage' },
   scripts: { scripts: 'ScriptsPage' },
   emulators: { emulators: 'TargetsPage' },

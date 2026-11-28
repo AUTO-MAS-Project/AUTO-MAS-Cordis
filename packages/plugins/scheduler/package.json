@@ -1,6 +1,6 @@
 {
   "name": "@auto-masc/scheduler",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",
@@ -22,7 +22,8 @@
     "abi": 1,
     "views": [
       "scheduler",
-      "workflows"
+      "workflows",
+      "queue-editor"
     ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",

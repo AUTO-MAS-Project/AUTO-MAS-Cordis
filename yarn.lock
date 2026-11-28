@@ -125,6 +125,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-masc/desktop-session@workspace:packages/plugins/desktop-session":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/desktop-session@workspace:packages/plugins/desktop-session"
+  languageName: unknown
+  linkType: soft
+
 "@auto-masc/desktop@workspace:*, @auto-masc/desktop@workspace:packages/plugins/desktop":
   version: 0.0.0-use.local
   resolution: "@auto-masc/desktop@workspace:packages/plugins/desktop"

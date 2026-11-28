@@ -1,4 +1,4 @@
-import type { Script } from './execution.ts'
+import type { Adapter, Script } from './execution.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 
 export type RunOutcome = 'success' | 'error' | 'cancelled'
@@ -39,6 +39,7 @@ export type RunnerLifecycle = {
   snapshot?: (script: Script) => Script
   resourceKeys?: (script: Script) => string[]
   prepare?: (script: Script, options: TargetRunOptions) => Promise<PreparedTargets>
+  execute?: (script: Script, options: RunOptions, adapter: Adapter) => Promise<void>
   before?: (script: Readonly<Script>, options: RunOptions) => Promise<void>
   after?: (script: Readonly<Script>, options: RunOptions, outcome: RunOutcome) => Promise<void>
   stage?: (event: RunStageEvent) => void
@@ -47,6 +48,7 @@ export type RunnerLifecycle = {
 declare module 'cordis' {
   interface Events {
     'mas/script-resource-keys'(script: Readonly<Script>, keys: Set<string>): void
+    'mas/before-targets'(script: Readonly<Script>, options: TargetRunOptions, cleanup: (() => Promise<void>)[]): void | Promise<void>
     'mas/before-script'(script: Readonly<Script>, options: RunOptions): void | Promise<void>
     'mas/after-script'(script: Readonly<Script>, options: RunOptions, outcome: RunOutcome): void | Promise<void>
     'mas/run-stage'(event: Readonly<RunStageEvent>): void | Promise<void>

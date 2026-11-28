@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse } from 'yaml'
+import type { QueueTriggers } from '../queue-config.ts'
 import { previewHistory } from './history.ts'
 import { readSource, record, scrub, text, type LegacyRecord } from './source.ts'
 import { deviceReference, emulatorProfile, executable, gameProfile, hostPath, pathMetadata, type LegacyEntry } from './targets.ts'
@@ -145,7 +146,7 @@ function localTime(value: unknown): string | undefined {
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
 
 function scheduleDays(value: unknown): number[] | undefined {
-  if (!Array.isArray(value) || !value.length) return undefined
+  if (!Array.isArray(value)) return undefined
   const days = value.map(day => typeof day === 'string' ? weekdays.indexOf(day) : day)
   return days.every(day => typeof day === 'number' && Number.isInteger(day) && day >= 0 && day <= 6)
     ? [...new Set(days as number[])] : undefined
@@ -161,7 +162,7 @@ function queue({ id, type, data }: LegacyEntry, warnings: string[]): LegacyRecor
   const items = nested(data, 'QueueItem', warnings)
   const timers = nested(data, 'TimeSet', warnings).map(item => {
     const schedule = record(item.data.Info)
-    return { enabled: schedule.Enabled !== false, time: localTime(schedule.Time), weekdays: scheduleDays(schedule.Days),
+    return { id: item.id, enabled: schedule.Enabled !== false, time: localTime(schedule.Time), weekdays: scheduleDays(schedule.Days),
       validDays: schedule.Days === undefined || !!scheduleDays(schedule.Days) }
   })
   const enabledTimes = timers.filter(timer => timer.enabled)
@@ -175,19 +176,31 @@ function queue({ id, type, data }: LegacyEntry, warnings: string[]): LegacyRecor
     ? itemInterval : undefined
   const intervalMinutes = info.CycleEnabled === true ? interval(record(data.Cycle).IntervalMinutes) ?? fallbackInterval : undefined
   const startup = info.StartUpEnabled === true || ['Always', 'DailyFirst'].includes(String(info.StartUpMode))
-  const order = items.map(item => {
+  const order = items.flatMap(item => {
     const scriptId = record(item.data.Info).ScriptId
-    const days = scheduleDays(record(item.data.Schedule).Days)
-    return { scriptId, weekdays: days }
-  }).filter((item): item is { scriptId: string; weekdays: number[] | undefined } => typeof item.scriptId === 'string' && !!item.scriptId && item.scriptId !== '-')
-  const restrictedItems = order.some(item => item.weekdays && item.weekdays.length !== 7)
-  if ((info.TimeEnabled === true && (!time || enabledTimes.length > 1))
-    || (info.CycleEnabled === true && intervalMinutes === undefined) || (time && (startup || intervalMinutes !== undefined))
-    || info.StartUpMode === 'DailyFirst' || restrictedItems) {
-    warnings.push(`Review all schedule rules for ${name}. Timing and weekday information was retained in its legacy metadata.`)
+    const days = record(item.data.Schedule).Days
+    const weekdays = days === undefined ? undefined : scheduleDays(days) ?? []
+    return typeof scriptId === 'string' && scriptId && scriptId !== '-' ? [{ id: item.id, scriptId, weekdays }] : []
+  })
+  const triggers: QueueTriggers = {
+    startup: info.StartUpMode === 'DailyFirst' ? 'daily-first' : startup ? 'always' : 'never',
+    daily: { enabled: info.TimeEnabled === true, slots: timers.flatMap(timer => timer.time && timer.validDays
+      ? [{ id: timer.id, time: timer.time, weekdays: timer.weekdays, enabled: timer.enabled }] : []) },
+    interval: { enabled: intervalMinutes !== undefined, minutes: intervalMinutes ?? 60, anchor: 'start' },
+  }
+  if ((info.TimeEnabled === true && !time) || timers.some(timer => !timer.time || !timer.validDays) ||
+    (info.CycleEnabled === true && intervalMinutes === undefined) ||
+    items.some(item => {
+      const days = record(item.data.Schedule).Days
+      return days !== undefined && scheduleDays(days) === undefined
+    })) warnings.push(`Review invalid or incomplete schedule rules for ${name}.`)
+  if (info.IfScriptBeforeTask === true || info.IfScriptAfterTask === true ||
+    (info.AfterAccomplish && info.AfterAccomplish !== 'NoAction')) {
+    warnings.push(`Queue hooks or power actions require review for ${name}.`)
   }
   return {
-    id, name,
+    id, name, items: order, triggers,
+    ...(info.ExecutionSession === 'desktop' ? { executionTarget: 'desktop-session' } : {}),
     scriptIds: order.map(item => item.scriptId),
     mode: intervalMinutes !== undefined ? 'interval' : time ? 'daily' : startup ? 'startup' : 'manual',
     ...(intervalMinutes !== undefined ? { intervalMinutes } : {}),

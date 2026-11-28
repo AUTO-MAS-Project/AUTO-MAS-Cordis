@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import type { DesktopSession } from '../desktop-session.ts'
 import { runner, store } from '../features.ts'
 import { runPages } from '../run-pages.ts'
 import { Scheduler } from '../scheduler.ts'
@@ -23,7 +24,14 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
   return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.store', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow'], apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const engine = new Scheduler(store(ctx), runner(ctx), { ...config, changed: publish,
-      startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts })
+      startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts, validateTarget(script) {
+        if (script.executionTarget !== 'desktop-session') return
+        const session = ctx.get('mas.desktop-session') as DesktopSession | undefined
+        if (!session) throw new Error('请先启用 Windows 桌面分身插件')
+        session.ready(script)
+      }, deferStartup(queue, resume, fail) {
+        return (ctx.get('mas.desktop-session') as DesktopSession | undefined)?.deferStartup(queue.id, resume, fail)
+      } })
     const workflow = new WorkflowEngine(store(ctx), runner(ctx), scripts, { changed: publish,
       warn: error => ctx.logger('scheduler').warn(error), library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
     ctx.provide('mas.scheduler', engine)

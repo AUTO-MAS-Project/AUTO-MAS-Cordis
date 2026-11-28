@@ -1,0 +1,291 @@
+<script setup lang="ts">
+import { ArrowDown, ArrowUp, Delete, Plus } from '@element-plus/icons-vue'
+import { ElMessageBox } from 'element-plus'
+import { computed, ref, watch } from 'vue'
+import { act, errorMessage, query, type Page } from '../api'
+import type { QueueItem } from './scheduler-model'
+
+type Slot = { id: string; time: string; weekdays?: number[]; enabled: boolean }
+type Trigger = 'startup' | 'daily' | 'interval'
+type QueueConfig = {
+  id: string
+  name: string
+  enabled: boolean
+  executionTarget: 'desktop-session' | null
+  desktopEnabled: boolean
+  items: QueueItem[]
+  triggers: {
+    startup: 'never' | 'always' | 'daily-first'
+    daily: { enabled: boolean; slots: Slot[] }
+    interval: { enabled: boolean; minutes: number; anchor: 'start' | 'finish' }
+  }
+  running: boolean
+  nextInterval?: string
+}
+type Option = { label: string; value: string }
+
+const props = defineProps<{ page: Page; refresh: number }>()
+const emit = defineEmits<{ changed: []; navigate: [path: string] }>()
+const id = computed(() => /^\/queues\/([\w-]+)\/edit$/u.exec(props.page.path ?? '')?.[1] ?? '')
+const saved = ref<QueueConfig>()
+const draft = ref<QueueConfig>()
+const scripts = ref<Option[]>([])
+const loadError = ref('')
+const actionError = ref('')
+const pending = ref(false)
+const weekdayChoices = [1, 2, 3, 4, 5, 6, 0].map(value => ({ value, label: '周' + '日一二三四五六'[value] }))
+const allDays = weekdayChoices.map(day => day.value)
+const rowId = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join('')
+const newItem = () => ({ id: rowId(), scriptId: '' })
+const newSlot = () => ({ id: rowId(), time: '09:00', enabled: true })
+const nextInterval = computed(() => {
+  const time = saved.value?.nextInterval
+  return time ? new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(time)) : '—'
+})
+
+let loadedId: string | undefined
+watch([id, () => props.refresh], async ([queueId], _, onCleanup) => {
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  if (loadedId !== queueId) {
+    draft.value = undefined
+    actionError.value = ''
+  }
+  try {
+    const [config, options] = await Promise.all([
+      query('queues.config', { id: queueId }, controller.signal) as Promise<QueueConfig>,
+      query('queues.scripts', undefined, controller.signal) as Promise<Option[]>,
+    ])
+    if (controller.signal.aborted) return
+    saved.value = config
+    scripts.value = options
+    if (loadedId !== queueId) {
+      // The saved snapshot is kept separate so background refreshes cannot replace the draft.
+      const editable: QueueConfig = JSON.parse(JSON.stringify(config))
+      if (!editable.items.length) editable.items.push(newItem())
+      draft.value = editable
+      loadedId = queueId
+    }
+    loadError.value = ''
+  } catch (error) {
+    if (!controller.signal.aborted) loadError.value = errorMessage(error)
+  }
+}, { immediate: true })
+
+const triggers = computed<Trigger[]>({
+  get() {
+    const config = draft.value?.triggers
+    if (!config) return []
+    const enabled: Trigger[] = []
+    if (config.startup !== 'never') enabled.push('startup')
+    if (config.daily.enabled) enabled.push('daily')
+    if (config.interval.enabled) enabled.push('interval')
+    return enabled
+  },
+  set(enabled) {
+    const config = draft.value?.triggers
+    if (!config) return
+    config.startup = enabled.includes('startup') ? config.startup === 'never' ? 'always' : config.startup : 'never'
+    config.daily.enabled = enabled.includes('daily')
+    config.interval.enabled = enabled.includes('interval')
+    if (config.daily.enabled && !config.daily.slots.length) config.daily.slots.push(newSlot())
+  },
+})
+
+function move<T>(rows: T[], index: number, step: number) {
+  const next = index + step
+  if (next >= 0 && next < rows.length) [rows[index], rows[next]] = [rows[next], rows[index]]
+}
+
+function setScript(item: QueueItem, scriptId: string) {
+  if (item.scriptId === scriptId) return
+  if (item.scriptId) item.id = rowId()
+  item.scriptId = scriptId
+}
+
+function toggleDay(row: QueueItem | Slot, day: number, event: Event) {
+  const options = row.weekdays ?? allDays
+  row.weekdays = (event.currentTarget as HTMLInputElement).checked ? [...options, day] : options.filter(value => value !== day)
+}
+
+async function saveQueue() {
+  const config = draft.value
+  if (!config || pending.value) return
+  pending.value = true
+  actionError.value = ''
+  try {
+    await act('queues.save', { id: config.id || undefined, name: config.name, enabled: config.enabled,
+      items: config.items, triggers: config.triggers, executionTarget: config.executionTarget })
+    emit('changed')
+    emit('navigate', '/queues/manage')
+  } catch (error) {
+    actionError.value = errorMessage(error)
+  } finally {
+    pending.value = false
+  }
+}
+
+async function resetInterval() {
+  if (!id.value || pending.value) return
+  pending.value = true
+  actionError.value = ''
+  try {
+    await act('queues.reset-interval', { id: id.value })
+    emit('changed')
+  } catch (error) {
+    actionError.value = errorMessage(error)
+  } finally {
+    pending.value = false
+  }
+}
+
+async function deleteQueue() {
+  const config = saved.value
+  if (!config?.id || config.running || pending.value) return
+  try {
+    await ElMessageBox.confirm('确定删除队列「' + config.name + '」？已生成的任务历史会保留。', '删除队列', {
+      type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消',
+    })
+  } catch { return }
+  pending.value = true
+  actionError.value = ''
+  try {
+    await act('queues.delete', { id: config.id })
+    emit('changed')
+    emit('navigate', '/queues/manage')
+  } catch (error) {
+    actionError.value = errorMessage(error)
+  } finally {
+    pending.value = false
+  }
+}
+</script>
+
+<template>
+  <section class="management-panel queue-editor" aria-label="队列配置" :aria-busy="!draft && !loadError">
+    <el-alert v-if="loadError || actionError" :title="loadError || actionError" :closable="false" type="error" show-icon />
+    <p v-if="!draft && !loadError" role="status">正在读取队列配置…</p>
+    <form v-if="draft" class="queue-form" :inert="pending" @submit.prevent="saveQueue">
+      <label class="queue-field">
+        <span>队列名称</span>
+        <el-input v-model="draft.name" aria-label="队列名称" required />
+      </label>
+      <fieldset class="queue-fieldset">
+        <legend>托管（按执行顺序）</legend>
+        <div v-for="(item, index) in draft.items" :key="item.id" class="queue-rule">
+          <div class="queue-rule-heading">
+            <el-select :model-value="item.scriptId" :aria-label="'第 ' + (index + 1) + ' 项托管'" placeholder="请选择托管" filterable
+              @update:model-value="value => setScript(item, value)">
+              <el-option v-if="item.scriptId && !scripts.some(script => script.value === item.scriptId)" :value="item.scriptId" label="托管已不存在" disabled />
+              <el-option v-for="option in scripts" :key="option.value" :value="option.value" :label="option.label" />
+            </el-select>
+            <div class="queue-row-actions">
+              <el-button :icon="ArrowUp" :aria-label="'上移第 ' + (index + 1) + ' 项托管'" :disabled="index === 0" @click="move(draft.items, index, -1)" />
+              <el-button :icon="ArrowDown" :aria-label="'下移第 ' + (index + 1) + ' 项托管'" :disabled="index === draft.items.length - 1" @click="move(draft.items, index, 1)" />
+              <el-button :icon="Delete" :aria-label="'移除第 ' + (index + 1) + ' 项托管'" @click="draft.items.splice(index, 1)" />
+            </div>
+          </div>
+          <div class="queue-days" role="group" :aria-label="'第 ' + (index + 1) + ' 项托管执行星期'">
+            <label v-for="day in weekdayChoices" :key="day.value">
+              <input type="checkbox" :checked="(item.weekdays ?? allDays).includes(day.value)" @change="toggleDay(item, day.value, $event)" />
+              {{ day.label }}
+            </label>
+          </div>
+        </div>
+        <el-button :icon="Plus" @click="draft.items.push(newItem())">添加托管</el-button>
+      </fieldset>
+
+      <label class="queue-field">
+        <span>触发方式</span>
+        <el-select v-model="triggers" multiple aria-label="触发方式" placeholder="仅手动运行">
+          <el-option label="服务启动时" value="startup" />
+          <el-option label="每周指定时段" value="daily" />
+          <el-option label="按间隔" value="interval" />
+        </el-select>
+      </label>
+      <label v-if="triggers.includes('startup')" class="queue-field">
+        <span>启动频率</span>
+        <el-select v-model="draft.triggers.startup" aria-label="启动频率">
+          <el-option label="每次启动" value="always" />
+          <el-option label="每日首次启动" value="daily-first" />
+        </el-select>
+      </label>
+      <fieldset v-if="triggers.includes('daily')" class="queue-fieldset">
+        <legend>定时时刻</legend>
+        <small class="queue-hint">按后端主机本地时间运行。</small>
+        <div v-for="(slot, index) in draft.triggers.daily.slots" :key="slot.id" class="queue-rule">
+          <div class="queue-rule-heading">
+            <label class="queue-time">
+              <span>{{ index === 0 ? '运行时刻（HH:MM）' : '运行时刻 ' + (index + 1) + '（HH:MM）' }}</span>
+              <input v-model="slot.time" type="time" required />
+            </label>
+            <div class="queue-row-actions">
+              <label><input v-model="slot.enabled" type="checkbox" /> 启用此时刻</label>
+              <el-button :icon="Delete" :aria-label="'移除时刻 ' + (index + 1)" @click="draft.triggers.daily.slots.splice(index, 1)" />
+            </div>
+          </div>
+          <div class="queue-days" role="group" :aria-label="'时刻 ' + (index + 1) + ' 执行星期'">
+            <label v-for="day in weekdayChoices" :key="day.value">
+              <input type="checkbox" :checked="(slot.weekdays ?? allDays).includes(day.value)" @change="toggleDay(slot, day.value, $event)" />
+              {{ day.label }}
+            </label>
+          </div>
+        </div>
+        <el-button :icon="Plus" @click="draft.triggers.daily.slots.push(newSlot())">添加时刻</el-button>
+      </fieldset>
+      <fieldset v-if="triggers.includes('interval')" class="queue-fieldset">
+        <legend>间隔设置</legend>
+        <label class="queue-field">
+          <span>运行间隔（分钟）</span>
+          <el-input-number v-model="draft.triggers.interval.minutes" aria-label="运行间隔（分钟）" :min="1" :max="10080" :step="1" />
+        </label>
+        <label class="queue-field">
+          <span>间隔计时起点</span>
+          <el-select v-model="draft.triggers.interval.anchor" aria-label="间隔计时起点">
+            <el-option label="上次间隔触发" value="start" />
+            <el-option label="队列上次结束" value="finish" />
+          </el-select>
+        </label>
+        <div v-if="saved?.id && saved.triggers.interval.enabled" class="queue-interval-status">
+          <span>下次间隔触发 {{ nextInterval }}</span>
+          <el-button :disabled="saved.running" @click="resetInterval">重置间隔</el-button>
+        </div>
+      </fieldset>
+      <label v-if="saved?.desktopEnabled || draft.executionTarget" class="queue-field">
+        <span>执行位置</span>
+        <el-select :model-value="draft.executionTarget ?? 'main'" aria-label="执行位置"
+          @update:model-value="value => { if (draft) draft.executionTarget = value === 'desktop-session' ? value : null }">
+          <el-option label="主桌面" value="main" />
+          <el-option label="Windows 桌面分身" value="desktop-session" :disabled="!saved?.desktopEnabled" />
+        </el-select>
+      </label>
+      <label class="queue-enabled">
+        <input v-model="draft.enabled" type="checkbox" /> 启用自动调度
+      </label>
+      <div class="queue-editor-actions">
+        <el-button type="primary" native-type="submit" :loading="pending">保存队列</el-button>
+        <a class="management-action" href="/queues/manage">取消</a>
+        <el-button v-if="id" type="danger" plain :disabled="saved?.running" @click="deleteQueue">删除队列</el-button>
+      </div>
+    </form>
+  </section>
+</template>
+
+<style scoped>
+.queue-editor { max-width: 760px; padding: 16px; }
+.queue-form, .queue-fieldset { display: grid; gap: 14px; }
+.queue-field { display: grid; gap: 6px; }
+.queue-fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.queue-fieldset > .el-button { justify-self: start; }
+.queue-rule { display: grid; gap: 10px; }
+.queue-rule + .queue-rule { padding-top: 12px; border-top: 1px solid var(--line); }
+.queue-rule-heading, .queue-editor-actions, .queue-interval-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.queue-rule-heading > .el-select { flex: 1 1 200px; min-width: 0; }
+.queue-row-actions, .queue-days { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.queue-row-actions > .el-button { margin: 0; }
+.queue-days label, .queue-enabled { display: inline-flex; align-items: center; gap: 4px; }
+.queue-time { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.queue-time input { min-width: 105px; padding: 5px; color: inherit; background: inherit; border: 1px solid var(--line); border-radius: 4px; }
+.queue-hint { color: var(--muted); }
+</style>
+<style scoped src="./management.css"></style>
