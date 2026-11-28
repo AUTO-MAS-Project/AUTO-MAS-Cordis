@@ -41,7 +41,7 @@ export class UiRegistry {
   pages = new Map<string, Page>()
   queries = new Map<string, Handler>()
   actions = new Map<string, Handler>()
-  downloads = new Map<string, () => unknown>()
+  downloads = new Map<string, (params: URLSearchParams) => unknown>()
   panels = new Map<string, Component[]>()
   routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input) => Promise<void>>()
   private resolvers = new Set<(path: string) => Page | undefined>()
@@ -154,7 +154,7 @@ export class UiRegistry {
     })
   }
 
-  download(ctx: Context, id: string, handler: () => unknown) {
+  download(ctx: Context, id: string, handler: (params: URLSearchParams) => unknown) {
     ctx.effect(() => {
       if (this.downloads.has(id)) throw new Error(`重复注册下载: ${id}`)
       this.downloads.set(id, handler)

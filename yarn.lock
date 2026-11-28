@@ -269,6 +269,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-masc/obs-replay@workspace:packages/plugins/obs-replay":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/obs-replay@workspace:packages/plugins/obs-replay"
+  languageName: unknown
+  linkType: soft
+
 "@auto-masc/plans@workspace:*, @auto-masc/plans@workspace:packages/plugins/plans":
   version: 0.0.0-use.local
   resolution: "@auto-masc/plans@workspace:packages/plugins/plans"

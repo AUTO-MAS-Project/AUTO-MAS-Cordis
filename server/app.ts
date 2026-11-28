@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createReadStream } from 'node:fs'
-import { copyFile, mkdir, realpath, stat } from 'node:fs/promises'
+import { copyFile, mkdir, open, realpath, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -540,13 +540,20 @@ async function assembleApp(context: Context, database: Store, options: AppOption
         const id = url.pathname.slice(`${api}/download/`.length)
         const download = ui.downloads.get(id)
         if (!download) return json(response, 404, { error: '下载不存在' })
-        const data = await download()
+        const data = await download(url.searchParams)
+        if (data === undefined) return json(response, 404, { error: '下载不存在' })
         if (DownloadFile.is(data)) {
-          const info = await stat(data.path).catch(() => undefined)
-          if (!info?.isFile()) return json(response, 404, { error: '下载文件不存在' })
+          const input = await (data.open ? data.open() : open(data.path, 'r')).catch(() => undefined)
+          const info = await input?.stat().catch(() => undefined)
+          if (!input || !info?.isFile()) {
+            await input?.close()
+            return json(response, 404, { error: '下载文件不存在' })
+          }
           response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': info.size, 'cache-control': 'no-store',
             'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(data.name)}`, 'x-content-type-options': 'nosniff' })
-          createReadStream(data.path).on('error', error => response.destroy(error)).pipe(response)
+          const stream = input.createReadStream()
+          response.once('close', () => stream.destroy())
+          stream.on('error', error => response.destroy(error)).pipe(response)
           return
         }
         response.setHeader('content-disposition', `attachment; filename="mas-${id}.json"`)

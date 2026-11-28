@@ -37,6 +37,7 @@ export const builtinSources: Record<string, string> = {
   'notification-qqbot': './builtin-plugins/notification-qqbot.ts',
   'notification-serverchan': './builtin-plugins/notification-serverchan.ts',
   'notification-cmcc': './builtin-plugins/notification-cmcc.ts',
+  'obs-replay': './builtin-plugins/obs-replay.ts',
   'virtual-display': './builtin-plugins/virtual-display.ts',
   mcp: './builtin-plugins/mcp.ts',
   home: './builtin-plugins/home.ts',

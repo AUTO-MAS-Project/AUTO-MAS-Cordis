@@ -14,6 +14,7 @@ type StageEvent = {
   at: string
   message?: string
 }
+type DetailedRun = RunSummary & { replay?: { name: string; href: string } }
 
 const stageColors = {
   started: 'primary',
@@ -29,7 +30,7 @@ const runId = computed(() => props.page.path?.split('/').at(-1))
 const queryInput = computed(() => ({ id: runId.value }))
 const getInput = () => queryInput.value
 const refresh = () => props.refresh
-const { rows: runs, loading, error } = usePageList<RunSummary>(() => runId.value ? 'history.list' : undefined, refresh, getInput)
+const { rows: runs, loading, error } = usePageList<DetailedRun>(() => runId.value ? 'history.list' : undefined, refresh, getInput)
 const { rows: stages, loading: stagesLoading, error: stagesError } = usePageList<StageEvent>(() => runId.value ? 'runs.timeline' : undefined, refresh, getInput)
 const { rows: lines, loading: logsLoading, error: logsError } = usePageList<string>(() => runId.value ? 'runs.logs' : undefined, refresh, getInput)
 const { rows: output, error: outputError } = usePageList<string>(() => runId.value ? 'runs.output' : undefined, refresh, getInput)
@@ -48,6 +49,7 @@ const run = computed(() => runs.value[0])
         <div><dt>开始时间</dt><dd><time :datetime="run.started">{{ formatRunDate(run.started) }}</time></dd></div>
         <div v-if="run.finished"><dt>结束时间</dt><dd><time :datetime="run.finished">{{ formatRunDate(run.finished) }}</time></dd></div>
         <div v-if="run.error" class="history-run-failure"><dt>结果详情</dt><dd>{{ run.error }}</dd></div>
+        <div v-if="run.replay"><dt>OBS 失败回放</dt><dd><a class="replay-download" :href="run.replay.href" :download="run.replay.name">下载回放</a></dd></div>
       </dl>
       <p v-else-if="!error" class="management-empty">{{ loading ? '正在加载运行记录…' : '这条运行记录已不可用。' }}</p>
     </section>
@@ -95,6 +97,7 @@ const run = computed(() => runs.value[0])
 .history-run-times dt { color: var(--muted); }
 .history-run-times dd { margin: 0; overflow-wrap: anywhere; }
 .history-run-failure dd { color: var(--mas-danger); }
+.replay-download { color: var(--el-color-primary); text-decoration: underline; }
 .history-timeline { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 .history-timeline th, .history-timeline td { padding: 9px 8px; vertical-align: top; border-top: 1px solid var(--line); }
 .history-timeline thead th { font-weight: 600; color: var(--muted); background: var(--mas-subtle); white-space: nowrap; }
