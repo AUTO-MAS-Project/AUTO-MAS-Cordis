@@ -19,6 +19,9 @@ win:
     - portable
 nsis:
   artifactName: ${productName}-${version}-win-${arch}-setup.${ext}
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  license: LICENSE
 portable:
   artifactName: ${productName}-${version}-win-${arch}-portable.${ext}
 mac:
