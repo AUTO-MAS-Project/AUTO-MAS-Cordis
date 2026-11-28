@@ -1,20 +1,21 @@
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { builtinPackageName } from './builtin-sources.ts'
+import { create } from 'tar'
+import { builtinPackageName, builtinPluginId } from './builtin-sources.ts'
 import { fetchPluginTarball, stagePluginArchive } from './market.ts'
 import type { Row, Store } from './storage.ts'
 
 export const releaseCollection = 'builtin-releases'
 
-export type ReleaseSelection = Row & { version: string; key: string }
+export type ReleaseSelection = Row & { version: string; key: string; previous?: { version: string; key: string } }
 export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[] }
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
 
 export function describeRelease(root: string, id: string): PackageRelease {
   const metadata = json(join(root, 'package.json'))
-  if (metadata.name !== builtinPackageName(id) || metadata.autoMasc?.id !== id || metadata.autoMasc?.abi !== 1 ||
+  if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || metadata.autoMasc?.id !== id || metadata.autoMasc?.abi !== 1 ||
       typeof metadata.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/u.test(metadata.version)) {
     throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
   }
@@ -70,8 +71,10 @@ export function selectedRelease(dataDir: string, selection: ReleaseSelection): P
   return selected
 }
 
-export async function stageBuiltinRelease(store: Store, dataDir: string, id: string, version: string, archive?: Buffer) {
-  const name = builtinPackageName(id)
+export async function stageBuiltinRelease(store: Store, dataDir: string, id: string, version: string, archive?: Buffer,
+  options: { name?: string; activeVersion?: string; preserveEnabled?: boolean; keepSelection?: boolean } = {}) {
+  const { name = builtinPackageName(id), activeVersion, preserveEnabled } = options
+  if (builtinPluginId(name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
   const body = archive ?? await fetchPluginTarball(name, version)
   const root = join(dataDir, 'plugin-versions')
   mkdirSync(root, { recursive: true })
@@ -79,7 +82,29 @@ export async function stageBuiltinRelease(store: Store, dataDir: string, id: str
     const release = describeRelease(folder, id)
     if (entry !== 'dist/index.js' || version !== release.version) throw new Error('插件版本与归档不匹配')
     ensureDependencies(root, folder)
-    store.put<ReleaseSelection>(releaseCollection, { id, version, key })
+    const existing = store.get<ReleaseSelection>(releaseCollection, id)
+    if (existing?.key === key) return
+    const previous = activeVersion !== undefined && existing?.version === activeVersion
+      ? { key: existing.key, version: existing.version } : existing?.previous
+    store.transaction(() => {
+      store.put<ReleaseSelection>(releaseCollection, options.keepSelection && existing
+        ? { ...existing, previous: { version, key } } : { id, version, key, previous })
+      if (preserveEnabled !== undefined && !store.get('plugins', id)) store.put('plugins', { id, enabled: preserveEnabled })
+    })
   })
   return { name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
+}
+
+export async function retainBundledRelease(store: Store, dataDir: string, release: PackageRelease, enabled: boolean, keepSelection = false) {
+  const chunks: Buffer[] = []
+  let bytes = 0
+  const archive = create({ cwd: release.root, gzip: true, prefix: 'package', portable: true, mtime: new Date(0) }, ['package.json', 'dist'])
+  for await (const chunk of archive) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    bytes += buffer.length
+    if (bytes > 16 * 1024 * 1024) throw new Error('插件归档过大')
+    chunks.push(buffer)
+  }
+  return stageBuiltinRelease(store, dataDir, release.id, release.version, Buffer.concat(chunks),
+    { name: release.name, activeVersion: release.version, preserveEnabled: enabled, keepSelection })
 }

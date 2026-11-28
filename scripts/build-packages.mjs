@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
-import { builtinPackageName, builtinSources } from '../server/builtin-sources.ts'
+import { builtinPackageName, builtinSources, defaultPluginIds } from '../server/builtin-sources.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const sourceRoot = join(root, 'server')
@@ -132,10 +132,12 @@ async function buildPlugin(id, source) {
   if (id === 'webui') await cp(join(root, 'dist', 'web'), join(dist, 'web'), { recursive: true })
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))
   if (id === 'blockly') await cp(join(root, 'dist', 'web', 'blockly-media'), join(dist, 'client', 'media'), { recursive: true })
-  const target = join(release, 'packages', id)
-  await mkdir(target, { recursive: true })
-  await cp(dist, join(target, 'dist'), { recursive: true })
-  await cp(join(directory, 'package.json'), join(target, 'package.json'))
+  if (defaultPluginIds.has(id) || id === 'desktop' || process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
+    const target = join(release, 'packages', id)
+    await mkdir(target, { recursive: true })
+    await cp(dist, join(target, 'dist'), { recursive: true })
+    await cp(join(directory, 'package.json'), join(target, 'package.json'))
+  }
 }
 
 await build({ root })
@@ -146,7 +148,8 @@ const releaseManifest = await readJson(join(root, 'package.json'))
 if (runtime.version !== releaseManifest.version) throw new Error('Runtime and distribution versions must match')
 await clearOutput(join(runtimeDir, 'dist'))
 await copyGraph([join(sourceRoot, 'main.ts')], join(runtimeDir, 'dist', 'server'))
-const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module' })}\n`
+const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module',
+  compatibilityPlugins: process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1' })}\n`
 await write(join(runtimeDir, 'dist', 'package.json'), hostMetadata)
 await write(join(release, 'package.json'), hostMetadata)
 const serverEntry = join(runtimeDir, 'dist', 'server', 'main.js')

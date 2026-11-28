@@ -261,9 +261,12 @@ export async function stagePluginArchive(directory: string, name: string, versio
 
 export async function installMarketPlugin(dataDir: string, name: string, version: string, register: Register, request: typeof fetch = fetch) {
   const body = await fetchPluginTarball(name, version, request)
+  let restartRequired = false
   const { key, entry } = await stagePluginArchive(join(dataDir, 'plugins', 'market'), name, version, body, async (_directory, entry, key) => {
-    await register(`${name}@${version}`, `market/${key}/${entry}`)
+    const result = object(await register(`${name}@${version}`, `market/${key}/${entry}`))
+    restartRequired = result.restartRequired === true
   })
+  if (restartRequired) return { name, version, source: `market/${key}/${entry}`, restartRequired, message: '已暂存，重启后应用新版本' }
   return { name, version, source: `market/${key}/${entry}`, enabled: false, message: '已安装，请在插件中心审核后启用' }
 }
 
@@ -273,7 +276,8 @@ export function createMarketFeature(dataDir: string): Feature {
     component: { inject: ['mas.ui', 'mas.plugins'], apply(ctx) {
       const ui = ctx.get('mas.ui') as UiRegistry
       const manager = ctx.get('mas.plugins') as { install: Register; builtinId(name: string): string | undefined;
-        useVersion(id: string, version: string, archive?: string): Promise<unknown>; resetVersion(id: string): unknown }
+        useVersion(id: string, version: string, archive?: string, packageName?: string): Promise<unknown>; resetVersion(id: string): unknown;
+        resetMarketVersion(name: string): unknown; retainOptionalBundle(): Promise<unknown> }
       const builtin = (input: Record<string, unknown>) => {
         const id = typeof input.name === 'string' && manager.builtinId(input.name.trim())
         if (!id) throw new Error('请输入发行版内置插件的完整 npm 包名')
@@ -297,10 +301,12 @@ export function createMarketFeature(dataDir: string): Feature {
           { key: 'archive', label: '插件归档', kind: 'archive', required: true },
           { key: 'confirmed', label: '信任此归档并选择该版本', kind: 'boolean' },
         ] },
-        { type: 'form', title: '恢复内置版本', action: 'market.reset-release', result: true, fields: [
+        { type: 'form', title: '回退插件版本', action: 'market.reset-release', result: true, fields: [
           { key: 'name', label: '完整 npm 包名', required: true },
-          { key: 'confirmed', label: '重启后恢复随发行版提供的版本', kind: 'boolean' },
+          { key: 'confirmed', label: '重启后使用上一版本或随发行版提供的版本', kind: 'boolean' },
         ] },
+        { type: 'form', title: '为精简发行保留随包插件', action: 'market.retain-bundle', result: true,
+          fields: [{ key: 'confirmed', label: '将兼容发行附带的可选插件复制到当前数据目录', kind: 'boolean' }] },
       ], {
         'market.browse': () => {
           if (!browse || browse.until < Date.now()) {
@@ -310,15 +316,21 @@ export function createMarketFeature(dataDir: string): Feature {
         },
       }, {
         'market.search': input => searchMarket(typeof input.search === 'string' ? input.search : ''),
+        'market.retain-bundle': input => {
+          if (input.confirmed !== true) throw new Error('请确认保留随包插件')
+          return manager.retainOptionalBundle()
+        },
         'market.install-local': input => {
           if (input.confirmed !== true || typeof input.version !== 'string' || typeof input.archive !== 'string' || !input.archive) {
             throw new Error('请选择归档和版本并确认信任')
           }
-          return manager.useVersion(builtin(input), input.version.trim(), input.archive)
+          return manager.useVersion(builtin(input), input.version.trim(), input.archive, String(input.name).trim())
         },
         'market.reset-release': input => {
           if (input.confirmed !== true) throw new Error('请确认恢复版本')
-          return manager.resetVersion(builtin(input))
+          const name = typeof input.name === 'string' ? input.name.trim() : ''
+          const id = manager.builtinId(name)
+          return id ? manager.resetVersion(id) : manager.resetMarketVersion(name)
         },
         'market.install': async input => {
           if (input.confirmed !== true) throw new Error('请确认登记此插件版本')
@@ -329,7 +341,7 @@ export function createMarketFeature(dataDir: string): Feature {
           installing.add(key)
           try {
             const builtin = manager.builtinId(name)
-            if (builtin) return await manager.useVersion(builtin, version)
+            if (builtin) return await manager.useVersion(builtin, version, undefined, name)
             return await installMarketPlugin(dataDir, name, version, (label, source) => manager.install(label, source))
           } finally {
             installing.delete(key)

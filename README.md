@@ -29,16 +29,19 @@ npm start
 ```sh
 corepack yarn package:dir
 corepack yarn package:desktop
+corepack yarn build:packages
 corepack yarn pack:plugins
 ```
 
-`package:dir` 生成可直接运行的目录，`package:desktop` 生成宿主平台产物。Windows 构建同时提供 NSIS 安装包和便携版。两个命令都先将源码编译为 Node.js 可执行的 JavaScript，并将独立插件、浏览器资源、工作区客户端和主题打进发行版。单独构建这些工作区可运行 `corepack yarn build:packages`。
+`package:dir` 生成可直接运行的目录，`package:desktop` 生成宿主平台产物。Windows 构建提供 NSIS 安装包和便携版。新发行版默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。桌面发行版另带桌面集成。游戏专项、MaaFramework、雷电、ModAVD、社区和通知发送渠道可从市场按需安装。
 
 `pack:plugins` 将 `@auto-masc/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。插件版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-masc/scheduler pack`，或在具有对应 npm scope 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-masc/runtime`。
 
-纯 Web 部署可将索引中的全部 tarball 安装到同一 npm 项目，再运行该项目的 `auto-masc` 命令。发布到 npm 后，可直接运行 `npm exec --package=@auto-masc/runtime@0.4.0 -- auto-masc`。
+发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-masc/runtime@0.5.0 -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。
 
-在「插件配置 → market」按完整包名和版本安装，也可从本地 `.tgz` 选择兼容的内置插件版本。插件配置显示当前版本及待重启版本。重启后端即可应用，恢复随包版本也在此处操作。插件启停和既有配置继续按插件 ID 保存。若某个版本阻止后端启动，可在启动时设置 `MAS_IGNORE_PLUGIN_RELEASES=1`，再恢复随包版本。升级原生宿主、兼容协议或运行时依赖仍需更新发行版。
+在「插件配置 → market」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。
+
+已有全插件部署可先采用兼容发行。在同一构建环境设置 `MAS_COMPAT_PLUGIN_BUNDLE=1` 后执行构建及打包命令，保留随包插件。使用精简发行前，在兼容版的市场执行「为精简发行保留随包插件」，把可选包复制到现有数据目录。托管、插件启停及配置继续使用原 ID。
 
 ## 插件开发工作区
 

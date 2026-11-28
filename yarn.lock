@@ -5,13 +5,13 @@ __metadata:
   version: 9
   cacheKey: 10c0
 
-"@auto-masc/adapter-baah@workspace:*, @auto-masc/adapter-baah@workspace:packages/plugins/baah":
+"@auto-masc/adapter-baah@workspace:packages/plugins/baah":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-baah@workspace:packages/plugins/baah"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-bettergi@workspace:*, @auto-masc/adapter-bettergi@workspace:packages/plugins/bettergi":
+"@auto-masc/adapter-bettergi@workspace:packages/plugins/bettergi":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-bettergi@workspace:packages/plugins/bettergi"
   languageName: unknown
@@ -23,19 +23,19 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-hsr@workspace:*, @auto-masc/adapter-hsr@workspace:packages/plugins/hsr":
+"@auto-masc/adapter-hsr@workspace:packages/plugins/hsr":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-hsr@workspace:packages/plugins/hsr"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-m9a@workspace:*, @auto-masc/adapter-m9a@workspace:packages/plugins/m9a":
+"@auto-masc/adapter-m9a@workspace:packages/plugins/m9a":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-m9a@workspace:packages/plugins/m9a"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-maa@workspace:*, @auto-masc/adapter-maa@workspace:packages/plugins/maa":
+"@auto-masc/adapter-maa@workspace:packages/plugins/maa":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-maa@workspace:packages/plugins/maa"
   languageName: unknown
@@ -47,31 +47,31 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-maafw@workspace:*, @auto-masc/adapter-maafw@workspace:packages/plugins/maafw":
+"@auto-masc/adapter-maafw@workspace:packages/plugins/maafw":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-maafw@workspace:packages/plugins/maafw"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-mss@workspace:*, @auto-masc/adapter-mss@workspace:packages/plugins/mss":
+"@auto-masc/adapter-mss@workspace:packages/plugins/mss":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-mss@workspace:packages/plugins/mss"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-node-module@workspace:*, @auto-masc/adapter-node-module@workspace:packages/plugins/node-module":
+"@auto-masc/adapter-node-module@workspace:packages/plugins/node-module":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-node-module@workspace:packages/plugins/node-module"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-oknte@workspace:*, @auto-masc/adapter-oknte@workspace:packages/plugins/oknte":
+"@auto-masc/adapter-oknte@workspace:packages/plugins/oknte":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-oknte@workspace:packages/plugins/oknte"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-okww@workspace:*, @auto-masc/adapter-okww@workspace:packages/plugins/okww":
+"@auto-masc/adapter-okww@workspace:packages/plugins/okww":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-okww@workspace:packages/plugins/okww"
   languageName: unknown
@@ -83,13 +83,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-whimbox@workspace:*, @auto-masc/adapter-whimbox@workspace:packages/plugins/whimbox":
+"@auto-masc/adapter-whimbox@workspace:packages/plugins/whimbox":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-whimbox@workspace:packages/plugins/whimbox"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-zenless@workspace:*, @auto-masc/adapter-zenless@workspace:packages/plugins/zenless":
+"@auto-masc/adapter-zenless@workspace:packages/plugins/zenless":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-zenless@workspace:packages/plugins/zenless"
   languageName: unknown
@@ -107,13 +107,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/blockly@workspace:*, @auto-masc/blockly@workspace:packages/plugins/blockly":
+"@auto-masc/blockly@workspace:packages/plugins/blockly":
   version: 0.0.0-use.local
   resolution: "@auto-masc/blockly@workspace:packages/plugins/blockly"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/community@workspace:*, @auto-masc/community@workspace:packages/plugins/community":
+"@auto-masc/community@workspace:packages/plugins/community":
   version: 0.0.0-use.local
   resolution: "@auto-masc/community@workspace:packages/plugins/community"
   languageName: unknown
@@ -131,7 +131,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/desktop@workspace:*, @auto-masc/desktop@workspace:packages/plugins/desktop":
+"@auto-masc/desktop@workspace:packages/plugins/desktop":
   version: 0.0.0-use.local
   resolution: "@auto-masc/desktop@workspace:packages/plugins/desktop"
   languageName: unknown
@@ -197,13 +197,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/maa-updates@workspace:*, @auto-masc/maa-updates@workspace:packages/plugins/maa-updates":
+"@auto-masc/maa-updates@workspace:packages/plugins/maa-updates":
   version: 0.0.0-use.local
   resolution: "@auto-masc/maa-updates@workspace:packages/plugins/maa-updates"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/maafw-projects@workspace:*, @auto-masc/maafw-projects@workspace:packages/plugins/maafw-projects":
+"@auto-masc/maafw-projects@workspace:packages/plugins/maafw-projects":
   version: 0.0.0-use.local
   resolution: "@auto-masc/maafw-projects@workspace:packages/plugins/maafw-projects"
   languageName: unknown
@@ -215,7 +215,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/mcp@workspace:*, @auto-masc/mcp@workspace:packages/plugins/mcp":
+"@auto-masc/mcp@workspace:packages/plugins/mcp":
   version: 0.0.0-use.local
   resolution: "@auto-masc/mcp@workspace:packages/plugins/mcp"
   languageName: unknown
@@ -257,7 +257,7 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-webhook@workspace:*, @auto-masc/notification-webhook@workspace:packages/plugins/notifications":
+"@auto-masc/notification-webhook@workspace:packages/plugins/notifications":
   version: 0.0.0-use.local
   resolution: "@auto-masc/notification-webhook@workspace:packages/plugins/notifications"
   languageName: unknown
@@ -291,25 +291,10 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@auto-masc/runtime@workspace:packages/runtime"
   dependencies:
-    "@auto-masc/adapter-baah": "workspace:*"
-    "@auto-masc/adapter-bettergi": "workspace:*"
     "@auto-masc/adapter-general": "workspace:*"
-    "@auto-masc/adapter-hsr": "workspace:*"
-    "@auto-masc/adapter-m9a": "workspace:*"
-    "@auto-masc/adapter-maa": "workspace:*"
-    "@auto-masc/adapter-maafw": "workspace:*"
-    "@auto-masc/adapter-mss": "workspace:*"
-    "@auto-masc/adapter-node-module": "workspace:*"
-    "@auto-masc/adapter-oknte": "workspace:*"
-    "@auto-masc/adapter-okww": "workspace:*"
-    "@auto-masc/adapter-whimbox": "workspace:*"
-    "@auto-masc/adapter-zenless": "workspace:*"
     "@auto-masc/appearance": "workspace:*"
     "@auto-masc/auth": "workspace:*"
-    "@auto-masc/blockly": "workspace:*"
-    "@auto-masc/community": "workspace:*"
     "@auto-masc/data-management": "workspace:*"
-    "@auto-masc/desktop": "workspace:*"
     "@auto-masc/devices": "workspace:*"
     "@auto-masc/emulators": "workspace:*"
     "@auto-masc/execution": "workspace:*"
@@ -318,12 +303,8 @@ __metadata:
     "@auto-masc/hmr": "workspace:*"
     "@auto-masc/home": "workspace:*"
     "@auto-masc/logger": "workspace:*"
-    "@auto-masc/maa-updates": "workspace:*"
-    "@auto-masc/maafw-projects": "workspace:*"
     "@auto-masc/market": "workspace:*"
-    "@auto-masc/mcp": "workspace:*"
     "@auto-masc/notification-center": "workspace:*"
-    "@auto-masc/notification-webhook": "workspace:*"
     "@auto-masc/plans": "workspace:*"
     "@auto-masc/plugins": "workspace:*"
     "@auto-masc/scheduler": "workspace:*"
@@ -331,8 +312,6 @@ __metadata:
     "@auto-masc/scripts": "workspace:*"
     "@auto-masc/settings": "workspace:*"
     "@auto-masc/storage": "workspace:*"
-    "@auto-masc/theme-suzuran": "workspace:*"
-    "@auto-masc/updates": "workspace:*"
     "@auto-masc/webui": "workspace:*"
     "@cordisjs/hmr": "npm:2.0.0-rc.0"
     "@cordisjs/loader": "npm:1.0.0-rc.10"
@@ -385,13 +364,13 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/theme-suzuran@workspace:*, @auto-masc/theme-suzuran@workspace:packages/plugins/theme-suzuran":
+"@auto-masc/theme-suzuran@workspace:packages/plugins/theme-suzuran":
   version: 0.0.0-use.local
   resolution: "@auto-masc/theme-suzuran@workspace:packages/plugins/theme-suzuran"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/updates@workspace:*, @auto-masc/updates@workspace:packages/plugins/updates":
+"@auto-masc/updates@workspace:packages/plugins/updates":
   version: 0.0.0-use.local
   resolution: "@auto-masc/updates@workspace:packages/plugins/updates"
   languageName: unknown

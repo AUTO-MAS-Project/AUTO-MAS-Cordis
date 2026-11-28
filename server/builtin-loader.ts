@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from 'cordis'
-import { builtinPackageName, builtinSources } from './builtin-sources.ts'
+import { builtinPackageName, builtinSources, defaultPluginIds } from './builtin-sources.ts'
 import type { Feature, FeatureRuntime } from './features.ts'
 import { describeRelease, releaseCollection, selectedRelease, type PackageRelease, type ReleaseSelection } from './plugin-releases.ts'
 import type { createHmrFeature } from './plugin-hmr.ts'
@@ -38,21 +38,35 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
   const compiled = import.meta.url.endsWith('.js')
   const vendorRoot = fileURLToPath(new URL('../packages/', import.meta.url))
   const require = createRequire(import.meta.url)
+  const compatibilityBundle = compiled && (require('../package.json') as { compatibilityPlugins?: boolean }).compatibilityPlugins === true
   const selected = new Map<string, PackageRelease>()
+  const previous = new Map<string, PackageRelease>()
   const bundled = new Map<string, PackageRelease>()
   const ids = [...Object.keys(builtinSources), 'hmr']
   for (const id of ids) {
     if (compiled) {
       const staged = join(vendorRoot, id)
-      bundled.set(id, describeRelease(existsSync(staged) ? staged : dirname(dirname(require.resolve(builtinPackageName(id)))), id))
+      let root = existsSync(staged) ? staged : undefined
+      if (!root && (defaultPluginIds.has(id) || compatibilityBundle)) for (const name of [builtinPackageName(id), ...(id === 'notifications' ? ['@auto-masc/notifications'] : [])]) {
+        try { root = dirname(dirname(require.resolve(name))); break }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error }
+      }
+      if (root) try { bundled.set(id, describeRelease(root, id)) }
+      catch (error) {
+        warn(`随包插件 ${id} 不可用。${(error as Error).message}`)
+      }
     }
     if (process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') continue
     const requested = runtime.database.get<ReleaseSelection>(releaseCollection, id)
     if (!requested) continue
+    if (requested.previous) {
+      try { previous.set(id, selectedRelease(runtime.dataDir, { id, ...requested.previous })) }
+      catch (error) { warn(`插件 ${id} 的上一版本不可用。${(error as Error).message}`) }
+    }
     try { selected.set(id, selectedRelease(runtime.dataDir, requested)) }
-    catch (error) { warn(`插件 ${id}@${requested.version} 无法加载，使用随发行版提供的版本。${(error as Error).message}`) }
+    catch (error) { warn(`插件 ${id}@${requested.version} 无法加载。${(error as Error).message}`) }
   }
-  const entries = new Map(Object.entries(builtinSources).filter(([id]) => !bundled.has(id)).map(([id, path]) => {
+  const entries = new Map((compiled ? [] : Object.entries(builtinSources)).map(([id, path]) => {
     const entry = pathToFileURL(realpathSync.native(fileURLToPath(new URL(path, import.meta.url)))).href
     if (!key) return [id, entry]
     // Cordis discovers a reloadable component through its module export. The
@@ -63,7 +77,16 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
       export default feature.component;`
     return [id, `data:text/javascript,${encodeURIComponent(source)}`]
   }))
-  function active(id: string) { return selected.get(id) ?? bundled.get(id) }
+  function active(id: string) { return selected.get(id) ?? previous.get(id) ?? bundled.get(id) }
+  function rejectStaged(id: string) {
+    if (!selected.has(id) && !previous.has(id)) return false
+    const reject = selected.has(id) ? selected : previous
+    const failed = reject.get(id)!
+    reject.delete(id)
+    warn(`插件 ${id}@${failed.version} 加载失败，正在尝试上一版本。`)
+    return true
+  }
+  if (compiled) for (const id of defaultPluginIds) if (!active(id)) throw new Error(`缺少默认插件 ${builtinPackageName(id)}`)
   async function loadRelease(id: string) {
     const release = active(id)
     if (!release) return undefined
@@ -73,8 +96,11 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
       if (typeof factory !== 'function') throw new Error('插件包未导出组件工厂')
       return { release, factory }
     } catch (error) {
-      if (!selected.delete(id)) throw error
-      warn(`插件 ${id}@${release.version} 导入失败，正在加载随发行版提供的版本。`)
+      if (!rejectStaged(id)) {
+        if (defaultPluginIds.has(id)) throw error
+        warn(`插件 ${id}@${release.version} 导入失败。${(error as Error).message}`)
+        return undefined
+      }
       return await loadRelease(id)
     }
   }
@@ -83,20 +109,39 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
     catch { return undefined }
   }
   return {
-    ids: Object.keys(builtinSources),
+    ids: Object.keys(builtinSources).filter(id => !compiled || active(id)),
+    bundledByDefault(id: string) { return !compiled || bundled.has(id) },
+    optionalBundled: () => [...bundled.values()].filter(release => !defaultPluginIds.has(release.id) && release.id !== 'desktop'),
+    rejectStaged,
     version(id: string) { return active(id)?.version ?? sourceVersion(id) },
     bundledVersion(id: string) { return bundled.get(id)?.version ?? sourceVersion(id) },
     webRoot: () => {
       const release = active('webui')
       return release ? join(release.root, 'dist', 'web') : undefined
     },
-    async hmrFactory(fallback: typeof createHmrFeature): Promise<typeof createHmrFeature> {
-      return (await loadRelease('hmr'))?.factory ?? fallback
+    async hmrFeature(fallback: typeof createHmrFeature, ...args: Parameters<typeof createHmrFeature>) {
+      for (;;) {
+        try { return ((await loadRelease('hmr'))?.factory ?? fallback)(...args) }
+        catch (error) {
+          if (rejectStaged('hmr')) continue
+          warn(`已使用宿主热重载组件。${(error as Error).message}`)
+          return fallback(...args)
+        }
+      }
     },
-    async load(id: string): Promise<Feature> {
+    async load(id: string): Promise<Feature | undefined> {
       const loaded = await loadRelease(id)
-      if (loaded) return clientFeature((loaded.factory as Factory)(runtime, id), loaded.release)
+      if (loaded) {
+        try { return clientFeature((loaded.factory as Factory)(runtime, id), loaded.release) }
+        catch (error) {
+          if (rejectStaged(id)) return this.load(id)
+          if (defaultPluginIds.has(id)) throw error
+          warn(`插件 ${id} 的组件声明不可用。${(error as Error).message}`)
+          return undefined
+        }
+      }
       const entry = entries.get(id)
+      if (!entry && !defaultPluginIds.has(id)) return undefined
       if (!entry) throw new Error(`未知内置插件: ${id}`)
       const module = await import(entry)
       return key ? module.feature : (module.default as Factory)(runtime, id)

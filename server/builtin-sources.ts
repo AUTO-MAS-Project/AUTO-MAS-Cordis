@@ -58,6 +58,17 @@ export const builtinSources: Record<string, string> = {
 
 const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src', 'node-module'])
 
+export const defaultPluginIds = new Set([
+  'storage', 'webui', 'logger', 'script-manager', 'emulators', 'games', 'execution', 'general', 'devices',
+  'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'history', 'plugins', 'market',
+  'data-management', 'auth', 'notification-center', 'hmr',
+])
+
+export function builtinPluginId(name: string) {
+  if (name === '@auto-masc/notifications') return 'notifications'
+  return [...Object.keys(builtinSources), 'hmr'].find(id => builtinPackageName(id) === name)
+}
+
 export function builtinPackageName(id: string) {
   if (id === 'notifications') return '@auto-masc/notification-webhook'
   return `@auto-masc/${adapters.has(id) ? 'adapter-' : ''}${id}`

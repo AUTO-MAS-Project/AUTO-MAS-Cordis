@@ -30,6 +30,9 @@ for (const id of [...Object.keys(builtinSources), 'hmr']) {
 
 const runtimeRoot = join(root, 'packages', 'runtime')
 const runtime = await readManifest(runtimeRoot)
+if (process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
+  for (const name of versions.keys()) runtime.dependencies[name] ??= 'workspace:*'
+}
 for (const [name, version] of Object.entries(runtime.dependencies)) {
   if (!version.startsWith('workspace:')) continue
   if (!versions.has(name)) throw new Error(`Runtime references an unbuilt workspace: ${name}`)
