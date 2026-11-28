@@ -448,7 +448,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const config = credential ? { username: credential.username } : await readConfig(feature.id).catch(() => undefined)
     const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
     const defaultEnabled = feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
-      : !authEntry && (feature.id !== 'logger' || !options.headless)
+      : !authEntry && !feature.id.match(/^notification-(?!center$)/u) && (feature.id !== 'logger' || !options.headless)
     const enabled = feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
       (typeof persisted === 'boolean' ? persisted : defaultEnabled)
     ids.set(feature.id, await loader.create({ name: feature.id, disabled: !enabled, config }))

@@ -35,6 +35,7 @@ const clients = {
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
   logger: { logger: 'LoggerPage' },
   community: { community: 'CommunityPage', 'community-qr': 'CommunityQrPage' },
+  'notification-qqbot': { 'notification-qqbot': 'QqBotPage' },
 }
 
 async function write(path, contents) {

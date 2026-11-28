@@ -48,6 +48,12 @@ function startBackend() {
     backend = child
     const timeout = setTimeout(() => reject(new Error('The web server took too long to start.')), 20000)
     child.on('message', message => {
+      if (message?.type === 'mas-desktop-request' && message.action === 'notify' && Number.isSafeInteger(message.id) && message.id > 0) {
+        void notifyWindows(message.content).then(shown => {
+          if (child.connected) child.send({ type: 'mas-desktop-response', id: message.id, shown }, () => {})
+        })
+        return
+      }
       const reply = capabilities.receive(message)
       if (reply && child.connected) {
         child.send(reply, () => {})
@@ -67,6 +73,27 @@ function startBackend() {
       }
       reject(error)
     })
+  })
+}
+
+function notifyWindows(content) {
+  if (quitting || process.platform !== 'win32' || !Notification.isSupported()
+    || typeof content?.title !== 'string' || !content.title.trim() || typeof content.body !== 'string') return Promise.resolve(false)
+  return new Promise(resolve => {
+    let toast
+    const timeout = setTimeout(() => finish(false), 3000)
+    function finish(shown) {
+      clearTimeout(timeout)
+      toast?.removeAllListeners('show')
+      toast?.removeAllListeners('failed')
+      resolve(shown)
+    }
+    try {
+      toast = new Notification({ title: content.title.slice(0, 160), body: content.body.slice(0, 1000), icon: iconPath })
+      toast.once('show', () => finish(true))
+      toast.once('failed', () => finish(false))
+      toast.show()
+    } catch { finish(false) }
   })
 }
 
@@ -228,7 +255,7 @@ function registerNativeActions() {
 }
 
 app.setName(appName)
-if (process.platform === 'win32') app.setAppUserModelId('CordisMAS.Desktop')
+if (process.platform === 'win32') app.setAppUserModelId('org.cordismas.desktop')
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()

@@ -1,0 +1,30 @@
+{
+  "name": "@auto-masc/notification-smtp",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "cordis-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MASC notification-smtp Cordis component",
+  "autoMasc": {
+    "id": "notification-smtp",
+    "abi": 1,
+    "hostDependencies": {
+      "cordis": "4.0.0-rc.13",
+      "jsonc-parser": "3.3.1",
+      "schemastery": "3.18.0",
+      "nodemailer": "10.6.1"
+    }
+  }
+}

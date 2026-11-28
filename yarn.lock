@@ -221,9 +221,51 @@ __metadata:
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notifications@workspace:*, @auto-masc/notifications@workspace:packages/plugins/notifications":
+"@auto-masc/notification-center@workspace:*, @auto-masc/notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notifications@workspace:packages/plugins/notifications"
+  resolution: "@auto-masc/notification-center@workspace:packages/plugins/notification-center"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-cmcc@workspace:packages/plugins/notification-cmcc":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-cmcc@workspace:packages/plugins/notification-cmcc"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-qqbot@workspace:packages/plugins/notification-qqbot":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-qqbot@workspace:packages/plugins/notification-qqbot"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-satori@workspace:packages/plugins/notification-satori":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-satori@workspace:packages/plugins/notification-satori"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-serverchan@workspace:packages/plugins/notification-serverchan":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-serverchan@workspace:packages/plugins/notification-serverchan"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-smtp@workspace:packages/plugins/notification-smtp":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-smtp@workspace:packages/plugins/notification-smtp"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-webhook@workspace:*, @auto-masc/notification-webhook@workspace:packages/plugins/notifications":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-webhook@workspace:packages/plugins/notifications"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/notification-windows@workspace:packages/plugins/notification-windows":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/notification-windows@workspace:packages/plugins/notification-windows"
   languageName: unknown
   linkType: soft
 
@@ -274,7 +316,8 @@ __metadata:
     "@auto-masc/maafw-projects": "workspace:*"
     "@auto-masc/market": "workspace:*"
     "@auto-masc/mcp": "workspace:*"
-    "@auto-masc/notifications": "workspace:*"
+    "@auto-masc/notification-center": "workspace:*"
+    "@auto-masc/notification-webhook": "workspace:*"
     "@auto-masc/plans": "workspace:*"
     "@auto-masc/plugins": "workspace:*"
     "@auto-masc/scheduler": "workspace:*"
@@ -292,6 +335,7 @@ __metadata:
     "@modelcontextprotocol/sdk": "npm:1.32.2"
     cordis: "npm:4.0.0-rc.13"
     jsonc-parser: "npm:3.3.1"
+    nodemailer: "npm:10.6.1"
     schemastery: "npm:3.18.0"
     tar: "npm:7.5.23"
     unzipper: "npm:0.12.5"
@@ -1133,6 +1177,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@types/nodemailer@npm:8.0.2":
+  version: 8.0.2
+  resolution: "@types/nodemailer@npm:8.0.2"
+  dependencies:
+    "@types/node": "npm:*"
+  checksum: 10c0/1ad3f83ac130cf9af65ce9eb7985b08b27b4723316c2be621522effc31c63d7d2d76880815490499fbe8b1aff3da889d24b54b3db892526d1166b12702404ff0
+  languageName: node
+  linkType: hard
+
 "@types/responselike@npm:^1.0.0":
   version: 1.0.3
   resolution: "@types/responselike@npm:1.0.3"
@@ -1575,6 +1628,7 @@ __metadata:
     "@modelcontextprotocol/sdk": "npm:1.32.2"
     "@playwright/test": "npm:1.65.1"
     "@types/node": "npm:24.19.2"
+    "@types/nodemailer": "npm:8.0.2"
     "@types/unzipper": "npm:0.10.11"
     "@types/ws": "npm:8.18.2"
     "@vitejs/plugin-vue": "npm:6.0.11"
@@ -1585,6 +1639,7 @@ __metadata:
     electron-builder: "npm:26.18.0"
     element-plus: "npm:2.14.8"
     jsonc-parser: "npm:3.3.1"
+    nodemailer: "npm:10.6.1"
     schemastery: "npm:3.18.0"
     tar: "npm:7.5.23"
     typescript: "npm:6.0.2"
@@ -3549,6 +3604,13 @@ __metadata:
   version: 0.4.0
   resolution: "node-int64@npm:0.4.0"
   checksum: 10c0/a6a4d8369e2f2720e9c645255ffde909c0fbd41c92ea92a5607fc17055955daac99c1ff589d421eee12a0d24e99f7bfc2aabfeb1a4c14742f6c099a51863f31a
+  languageName: node
+  linkType: hard
+
+"nodemailer@npm:10.6.1":
+  version: 10.6.1
+  resolution: "nodemailer@npm:10.6.1"
+  checksum: 10c0/a050116bf03e84cfd1d391ae010f8f5067c8caaab9e908bbf7e3b2de49e7d6471fa739c8a126c3ea57fa927c962c7533848d22df0641f3b7c64ec2c5f888ae92
   languageName: node
   linkType: hard
 

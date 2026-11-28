@@ -1,6 +1,6 @@
 {
-  "name": "@auto-masc/notifications",
-  "version": "0.1.1",
+  "name": "@auto-masc/notification-webhook",
+  "version": "0.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",

@@ -1,0 +1,129 @@
+import type { Context } from 'cordis'
+import type { Store } from '../storage.ts'
+
+export type NotificationType = 'task' | 'community'
+export type Notification = {
+  id: string
+  type: NotificationType | 'test'
+  title: string
+  text: string
+  failed?: boolean
+  time: string
+  payload?: unknown
+}
+export type DeliveryOutcome = 'sent' | 'submitted' | 'skipped'
+export type NotificationChannel = {
+  id: string
+  label: string
+  events: NotificationType[]
+  failureOnly?: boolean
+  send(notification: Notification, signal: AbortSignal, target?: string): Promise<DeliveryOutcome>
+}
+
+type ChannelEntry = { channel: NotificationChannel; stopped: AbortController; pending: Set<Promise<DeliveryOutcome>> }
+type Delivery = { id: string; time: string; status: string; error?: string }
+const results = 'notification-channel-results'
+const deliveryLimit = 1000
+
+export class NotificationError extends Error {
+  readonly safeMessage: string
+
+  constructor(message: string) {
+    super(message)
+    this.safeMessage = message
+  }
+}
+
+export function deliveryError(error: unknown): string {
+  if (error instanceof Error && 'safeMessage' in error && typeof error.safeMessage === 'string') return error.safeMessage
+  return '发送失败，请核对渠道配置和网络连接'
+}
+
+export class NotificationService {
+  private readonly channels = new Map<string, ChannelEntry>()
+  private readonly deliveries = new Map<string, Promise<DeliveryOutcome>>()
+  private readonly store: Pick<Store, 'get' | 'put'>
+  private readonly changed: () => void
+
+  constructor(store: Pick<Store, 'get' | 'put'>, changed: () => void = () => {}) {
+    this.store = store
+    this.changed = changed
+  }
+
+  register(ctx: Context, channel: NotificationChannel) {
+    ctx.effect(() => {
+      if (this.channels.has(channel.id)) throw new Error('该通知渠道已经注册')
+      const entry: ChannelEntry = { channel, stopped: new AbortController(), pending: new Set() }
+      this.channels.set(channel.id, entry)
+      this.changed()
+      return async () => {
+        if (this.channels.get(channel.id) === entry) this.channels.delete(channel.id)
+        entry.stopped.abort()
+        this.changed()
+        await Promise.allSettled(entry.pending)
+      }
+    })
+  }
+
+  status(id: string) {
+    return this.store.get<Delivery>(results, id)
+  }
+
+  list() {
+    return [...this.channels.values()].map(({ channel }) => ({ ...this.status(channel.id), id: channel.id, name: channel.label }))
+  }
+
+  async dispatch(notification: Notification) {
+    const pending = [...this.channels.values()].flatMap(entry => {
+      if (notification.type === 'test' || !entry.channel.events.includes(notification.type)
+        || (entry.channel.failureOnly && !notification.failed)) return []
+      const key = `${notification.type}:${notification.id}:${entry.channel.id}`
+      const previous = this.deliveries.get(key)
+      if (previous) return [previous]
+      const promise = this.deliver(entry, notification)
+      this.deliveries.set(key, promise)
+      if (this.deliveries.size > deliveryLimit) this.deliveries.delete(this.deliveries.keys().next().value!)
+      return [promise]
+    })
+    await Promise.allSettled(pending)
+  }
+
+  async test(id: string, target?: string) {
+    const entry = this.channels.get(id)
+    if (!entry) throw new NotificationError('通知渠道未启用')
+    const result = await this.deliver(entry, { id: `test:${Date.now()}`, type: 'test', title: 'AUTO-MASC 测试通知',
+      text: '这是一条测试通知。', time: new Date().toISOString(), payload: { type: 'notification.test' } }, target)
+    if (result === 'skipped') throw new NotificationError('没有可用的通知目标')
+    return { 状态: result === 'sent' ? '已发送' : '已提交' }
+  }
+
+  private deliver(entry: ChannelEntry, notification: Notification, target?: string) {
+    const { channel, stopped, pending } = entry
+    const task = Promise.resolve().then(async (): Promise<DeliveryOutcome> => {
+      try {
+        stopped.signal.throwIfAborted()
+        const result = await channel.send(notification, AbortSignal.any([stopped.signal, AbortSignal.timeout(30_000)]), target)
+        if (!stopped.signal.aborted && result !== 'skipped') {
+          this.store.put<Delivery>(results, { id: channel.id, time: new Date().toISOString(), status: result === 'sent' ? '已发送' : '已提交' })
+          this.changed()
+        }
+        return result
+      } catch (error) {
+        if (stopped.signal.aborted) return 'skipped'
+        const message = deliveryError(error)
+        this.store.put<Delivery>(results, { id: channel.id, time: new Date().toISOString(), status: '发送失败', error: message })
+        this.changed()
+        throw new NotificationError(message)
+      }
+    })
+    pending.add(task)
+    void task.then(() => pending.delete(task), () => pending.delete(task))
+    return task
+  }
+}
+
+declare module 'cordis' {
+  interface Events {
+    'mas/community-signed'(notification: Readonly<Notification>): void
+  }
+}

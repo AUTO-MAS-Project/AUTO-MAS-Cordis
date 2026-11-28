@@ -30,6 +30,13 @@ export const builtinSources: Record<string, string> = {
   appearance: './builtin-plugins/appearance.ts',
   'theme-suzuran': './builtin-plugins/theme-suzuran.ts',
   notifications: './builtin-plugins/notifications.ts',
+  'notification-center': './builtin-plugins/notification-center.ts',
+  'notification-windows': './builtin-plugins/notification-windows.ts',
+  'notification-smtp': './builtin-plugins/notification-smtp.ts',
+  'notification-satori': './builtin-plugins/notification-satori.ts',
+  'notification-qqbot': './builtin-plugins/notification-qqbot.ts',
+  'notification-serverchan': './builtin-plugins/notification-serverchan.ts',
+  'notification-cmcc': './builtin-plugins/notification-cmcc.ts',
   mcp: './builtin-plugins/mcp.ts',
   home: './builtin-plugins/home.ts',
   scripts: './builtin-plugins/scripts.ts',
@@ -50,5 +57,6 @@ export const builtinSources: Record<string, string> = {
 const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src', 'node-module'])
 
 export function builtinPackageName(id: string) {
+  if (id === 'notifications') return '@auto-masc/notification-webhook'
   return `@auto-masc/${adapters.has(id) ? 'adapter-' : ''}${id}`
 }
