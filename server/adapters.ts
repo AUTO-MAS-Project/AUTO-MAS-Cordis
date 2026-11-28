@@ -2,6 +2,7 @@ import type { Context } from 'cordis'
 import { fileURLToPath } from 'node:url'
 import type { Feature } from './features.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
+import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 import type { MaaRunInput } from './maa/project.ts'
 
@@ -76,10 +77,14 @@ const general: AdapterSpec = {
     { key: 'command', label: '可执行文件', kind: 'hostpath', required: true },
     { key: 'args', label: '启动参数（JSON 数组）', kind: 'textarea', hint: '每个参数是独立项。带空格的路径请使用 JSON 字符串。' },
     { key: 'cwd', label: '工作目录', kind: 'hostpath', directory: true },
+    { key: 'startupText', label: '启动确认日志（可选）', hint: '匹配一行中的固定文本后标记已启动。' },
+    { key: 'startupTimeout', label: '启动确认时限（秒）', kind: 'number', default: 30, hint: '填写启动确认日志后生效。' },
+    { key: 'successText', label: '成功日志（可选）', hint: '退出码为 0 且本轮日志包含该文本才算成功。' },
+    { key: 'failureText', label: '失败日志（可选）', hint: '本轮日志出现该文本即终止并记录失败。' },
   ],
   accountFields: [{ key: 'args', label: '账号额外参数', kind: 'textarea', hint: '附加到托管的启动参数之后。' }],
-  prepare: input => ({ command: optionalText(input.command), args: textList(input.args), cwd: optionalText(input.cwd) }),
-  run: runProcess,
+  prepare: input => ({ command: optionalText(input.command), args: textList(input.args), cwd: optionalText(input.cwd), ...generalResultRules(input) }),
+  run: (script, options) => withGeneralResult(script, options, runProcess),
 }
 
 export const maaFields: Field[] = [
