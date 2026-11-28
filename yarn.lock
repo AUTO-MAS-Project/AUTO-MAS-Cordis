@@ -125,6 +125,18 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-masc/emulator-ldplayer@workspace:packages/plugins/emulator-ldplayer":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/emulator-ldplayer@workspace:packages/plugins/emulator-ldplayer"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/emulator-modavd@workspace:packages/plugins/emulator-modavd":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/emulator-modavd@workspace:packages/plugins/emulator-modavd"
+  languageName: unknown
+  linkType: soft
+
 "@auto-masc/emulators@workspace:*, @auto-masc/emulators@workspace:packages/plugins/emulators":
   version: 0.0.0-use.local
   resolution: "@auto-masc/emulators@workspace:packages/plugins/emulators"

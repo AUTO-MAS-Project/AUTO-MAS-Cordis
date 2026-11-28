@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Store, type Row } from './storage.ts'
-import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent } from './run-lifecycle.ts'
+import { runPhases, type PreparedTargets, type RunOptions, type RunOutcome, type RunPhase, type RunnerLifecycle, type RunStageEvent, type TargetRunOptions } from './run-lifecycle.ts'
 import type { WorkflowContext } from './workflow-model.ts'
 
 export type Script = Row & {
@@ -16,6 +16,7 @@ export type Script = Row & {
   projectPath?: string
   env?: Record<string, string>
   emulatorId?: string
+  emulatorInstance?: string
   gameId?: string
   loginAccount?: string
   enabled?: boolean
@@ -44,13 +45,15 @@ declare module 'cordis' {
 
 export type Adapter = (script: Script, options: RunOptions) => Promise<void>
 
-export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string }
+export type Account = Row & { name: string; loginAccount?: string; scriptId: string; enabled: boolean; args?: string[]; planId?: string;
+  emulatorId?: string; emulatorInstance?: string }
 
 export function forAccount(store: Store, script: Script, account: Account): Script {
   if (account.scriptId !== script.id || account.enabled === false) throw new Error('账号已停用或不属于此托管')
   const plan = account.planId ? store.get('plans', account.planId) : undefined
   return { ...script, name: `${script.name} · ${account.name}`, accountId: account.id, accountConfig: account.accountConfig, loginAccount: account.loginAccount,
-    args: [...script.args ?? [], ...account.args ?? []], tasks: plan?.tasks ?? script.tasks }
+    args: [...script.args ?? [], ...account.args ?? []], tasks: plan?.tasks ?? script.tasks,
+    ...(account.emulatorId ? { emulatorId: account.emulatorId, emulatorInstance: account.emulatorInstance } : {}) }
 }
 
 export function targetsFor(store: Store, script: Script): Script[] {
@@ -183,11 +186,18 @@ export class Runner {
       workflow: script.workflow && Object.freeze(script.workflow) }
     this.store.put('runs', run)
     keys.forEach(key => this.claimed.add(key))
+    const claimAdb = (address: string, serverPort?: number) => {
+      const key = serverPort && serverPort !== 5037 ? `adb:${serverPort}:${address.trim().toLowerCase()}` : `adb:${address.trim().toLowerCase()}`
+      if (keys.includes(key)) return
+      if (this.claimed.has(key)) throw new Error(`ADB 设备 ${address} 已被其他任务占用`)
+      keys.push(key)
+      this.claimed.add(key)
+    }
     const controller = new AbortController()
     const done = Promise.resolve().then(async () => {
       const timeout = setTimeout(() => controller.abort(new Error('运行超时')), (script.timeoutSeconds ?? this.defaultTimeout()) * 1000)
       try {
-        await this.execute(run, script, adapter, controller.signal)
+        await this.execute(run, script, adapter, controller.signal, claimAdb)
       } finally {
         clearTimeout(timeout)
         keys.forEach(key => this.claimed.delete(key))
@@ -204,7 +214,7 @@ export class Runner {
     return { run, done }
   }
 
-  private async execute(run: Run, original: Script, adapter: Adapter, signal: AbortSignal) {
+  private async execute(run: Run, original: Script, adapter: Adapter, signal: AbortSignal, claimAdb: TargetRunOptions['claimAdb']) {
     const stages = run.stages!
     const log: RunOptions['log'] = line => {
       run.logs.push(line.slice(0, 16000))
@@ -235,7 +245,7 @@ export class Runner {
     try {
       report(progress.phase, 'started')
       signal.throwIfAborted()
-      targets = await this.lifecycle.prepare?.(original, options)
+      targets = await this.lifecycle.prepare?.(original, { ...options, claimAdb })
       signal.throwIfAborted()
       report(progress.phase, this.lifecycle.prepare ? 'completed' : 'skipped')
       const script = targets?.script ?? original

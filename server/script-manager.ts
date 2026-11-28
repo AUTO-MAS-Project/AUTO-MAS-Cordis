@@ -3,10 +3,12 @@ import { stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from 'cordis'
 import { AdapterCatalog, optionalText, textList, type AdapterSpec } from './adapters.ts'
+import { managedEmulator } from './emulator-managers.ts'
 import { forAccount, targetsFor, type Account, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
+import { starwardSettings } from './starward.ts'
 import { Store } from './storage.ts'
-import type { EmulatorProfile, GameProfile } from './targets.ts'
+import { mumuIndex, selectedMumuInstance, type EmulatorProfile, type GameProfile } from './targets.ts'
 import type { Field, Input } from './ui.ts'
 
 type ManagedScript = Script & { emulatorId?: string; gameId?: string; adapterConfig?: Input }
@@ -18,8 +20,12 @@ type Associations = {
 type EditorValue = string | number | boolean | string[]
 type ConfigurationIssue = { kind: 'adapter' | 'emulator' | 'game'; message: string; targetId?: string }
 
+export function supportsAccountEmulator(adapter: string) {
+  return ['general', 'maa', 'maafw', 'm9a', 'mss', 'baah', 'maaend', 'src'].includes(adapter)
+}
+
 const protectedFields = new Set([
-  'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig', 'emulatorId', 'gameId',
+  'id', 'name', 'adapter', 'enabled', 'accountId', 'accountConfig', 'adapterConfig', 'emulatorId', 'emulatorInstance', 'gameId',
   'command', 'cwd', 'projectPath', 'installRoot', 'env', 'device',
 ])
 
@@ -194,9 +200,17 @@ export class ScriptManager {
     const timeoutSeconds = input.timeoutSeconds == null || input.timeoutSeconds === '' ? undefined : timeout(Number(input.timeoutSeconds))
     const id = existing?.id ?? randomUUID()
     const emulatorId = this.linkedId(input, 'emulatorId', existing?.emulatorId, this.associations.emulators?.(), '模拟器')
+    const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
+    let emulatorInstance: string | undefined
+    if (managedEmulator(emulator?.kind)) {
+      emulatorInstance = Object.hasOwn(input, 'emulatorInstance') ? mumuIndex(input.emulatorInstance)
+        : existing && existing.emulatorId === emulatorId ? selectedMumuInstance(existing, emulator) : undefined
+      if (emulatorInstance === undefined) emulatorInstance = mumuIndex(emulator?.instanceIndex)
+      if (emulatorInstance === undefined) throw new Error('请选择模拟器实例')
+    }
     const gameId = this.linkedId(input, 'gameId', existing?.gameId, this.associations.games?.(), '游戏')
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds,
-      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, gameId }
+      enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId }
     return this.store.transaction(() => {
       if (existing && JSON.stringify(this.get(id)) !== JSON.stringify(existing)) throw new Error('托管配置已变化，请重新加载后保存')
       const saved = this.store.put<ManagedScript>('scripts', script)
@@ -226,8 +240,19 @@ export class ScriptManager {
     const planId = spec.usesPlan ? optionalText(input.planId) : ''
     if (planId && !this.store.get('plans', planId)) throw new Error('任务计划不存在')
     const accountConfig = pickFields(input, spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? [])
+    const emulatorId = supportsAccountEmulator(script.adapter)
+      ? this.linkedId(input, 'emulatorId', account?.emulatorId, this.associations.emulators?.(), '模拟器')
+      : undefined
+    const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
+    let emulatorInstance: string | undefined
+    if (managedEmulator(emulator?.kind)) {
+      emulatorInstance = mumuIndex(input.emulatorInstance)
+        ?? (account?.emulatorId === emulatorId ? mumuIndex(account?.emulatorInstance) : undefined)
+        ?? mumuIndex(emulator?.instanceIndex)
+      if (emulatorInstance === undefined) throw new Error('请选择账号使用的模拟器实例')
+    }
     const args = script.adapter === 'general' ? textList(accountConfig.args) : []
-    return this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig })
+    return this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig, emulatorId, emulatorInstance })
   }
 
   toggleAccount(id: string, enabled?: boolean) {
@@ -285,6 +310,15 @@ export class ScriptManager {
       const emulator = this.associations.emulators?.()?.get(emulatorId)
       if (!emulator || emulator.enabled === false) throw new Error('关联的模拟器不可用')
       snapshot.emulator = structuredClone(emulator)
+      if (managedEmulator(emulator.kind)) {
+        snapshot.emulatorInstance = selectedMumuInstance(snapshot, emulator)
+        delete snapshot.address
+        delete snapshot.adbPath
+        if (record(snapshot.adapterConfig)) {
+          delete snapshot.adapterConfig.address
+          delete snapshot.adapterConfig.adbPath
+        }
+      }
     }
     if (gameId) {
       const game = this.associations.games?.()?.get(gameId)
@@ -302,7 +336,9 @@ export class ScriptManager {
     const emulator = emulatorId ? this.associations.emulators?.()?.get(emulatorId) : undefined
     if (emulatorId && (!emulator || emulator.enabled === false)) {
       issues.push({ kind: 'emulator', targetId: emulatorId, message: emulator ? '关联的模拟器配置已停用' : '关联的模拟器配置不可用' })
-    } else if (emulator && !emulator.address) {
+    } else if (managedEmulator(emulator?.kind) && selectedMumuInstance(script, emulator) === undefined) {
+      issues.push({ kind: 'emulator', message: '请在托管配置中选择模拟器实例' })
+    } else if (emulator && !managedEmulator(emulator.kind) && !emulator.address) {
       issues.push({ kind: 'emulator', targetId: emulatorId, message: '模拟器缺少 ADB 地址' })
     }
     const gameId = optionalText(script.gameId)
@@ -311,8 +347,16 @@ export class ScriptManager {
       issues.push({ kind: 'game', targetId: gameId, message: game ? '关联的游戏配置已停用' : '关联的游戏配置不可用' })
     } else if (game?.kind === 'desktop' && !game.command) {
       issues.push({ kind: 'game', targetId: gameId, message: '游戏缺少桌面启动程序' })
-    } else if (game?.kind === 'adb' && (!game.packageName || !(game.address || emulator?.address || script.address || record(script.adapterConfig) && script.adapterConfig.address))) {
-      issues.push({ kind: 'game', targetId: gameId, message: '安卓游戏缺少应用包名或 ADB 地址' })
+    } else if (game?.kind === 'starward') {
+      try {
+        if (process.platform !== 'win32') throw new Error('Starward 游戏启动仅适用于 Windows')
+        starwardSettings(game.gameBiz, game.installPath)
+      } catch (error) {
+        issues.push({ kind: 'game', targetId: gameId, message: error instanceof Error ? error.message : String(error) })
+      }
+    } else if (game?.kind === 'adb' && optionalText(game.packageName) && !(managedEmulator(emulator?.kind) || game.address || emulator?.address
+      || script.address || record(script.adapterConfig) && script.adapterConfig.address)) {
+      issues.push({ kind: 'game', targetId: gameId, message: '安卓游戏缺少 ADB 地址' })
     }
     return issues
   }
@@ -327,13 +371,19 @@ export class ScriptManager {
     const game = snapshot.game as GameProfile | undefined
     if (emulator?.command) await checkExecutable(emulator.command, '模拟器启动程序', emulator.cwd)
     if (game?.kind === 'desktop' && game.command) await checkExecutable(game.command, '游戏启动程序', game.cwd)
-    if (emulator?.adbPath || game?.adbPath) await checkExecutable((emulator?.adbPath || game?.adbPath)!, 'ADB 程序')
+    const adbPath = emulator?.kind !== 'mumu' && (emulator?.adbPath || game?.adbPath)
+    if (adbPath) await checkExecutable(adbPath, 'ADB 程序')
     if (script.adapter === 'general') {
       if (snapshot.cwd) await checkFile(snapshot.cwd, '脚本工作目录', true)
       await checkExecutable(snapshot.command ?? '', '脚本程序', snapshot.cwd)
     }
     await spec?.validateRun?.(snapshot, signal)
     signal?.throwIfAborted()
+  }
+
+  emulatorInstance(script: Script) {
+    const id = optionalText(script.emulatorId)
+    return selectedMumuInstance(script, id ? this.associations.emulators?.()?.get(id) : undefined)
   }
 }
 

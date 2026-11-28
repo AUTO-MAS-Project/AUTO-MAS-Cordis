@@ -29,12 +29,13 @@ export type RunOptions = {
 }
 
 export type PreparedTargets = { script: Script; close: () => Promise<void> }
+export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & { claimAdb?: (address: string, serverPort?: number) => void }
 
 export type RunnerLifecycle = {
   startsPaused?: () => boolean
   snapshot?: (script: Script) => Script
   resourceKeys?: (script: Script) => string[]
-  prepare?: (script: Script, options: RunOptions) => Promise<PreparedTargets>
+  prepare?: (script: Script, options: TargetRunOptions) => Promise<PreparedTargets>
   before?: (script: Readonly<Script>, options: RunOptions) => Promise<void>
   after?: (script: Readonly<Script>, options: RunOptions, outcome: RunOutcome) => Promise<void>
   stage?: (event: RunStageEvent) => void

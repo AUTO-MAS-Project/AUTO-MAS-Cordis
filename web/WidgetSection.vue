@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { act, errorMessage, query } from './api'
 import type { Field, FieldValue, Option, RowAction, TableColumn, Widget } from './api'
+import type { SchemaNode } from '../server/schema'
 import { desktop } from './desktop'
 import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
@@ -34,10 +35,14 @@ const actionResult = ref('')
 const submitting = ref(false)
 const activeRowAction = ref<{ action: string; index: number }>()
 const values = reactive<Record<string, FormValue>>(Object.create(null))
-const fieldOptions = reactive<Record<string, Option[]>>({})
+const fieldOptions = reactive<Partial<Record<string, Option[] | null>>>({})
+const fieldSchemas = reactive<Partial<Record<string, SchemaNode | null>>>({})
+const jsonMode = reactive<Record<string, boolean>>({})
+const objectValid = reactive<Record<string, boolean>>({})
 const fieldErrors = reactive<Record<string, string>>({})
 const readingFiles = reactive<Record<string, File>>({})
-const canSubmit = computed(() => !Object.keys(readingFiles).length)
+const canSubmit = computed(() => !Object.keys(readingFiles).length && dependentSourcesReady.value && visibleFields.value.every(field =>
+  field.kind !== 'json-object' || !useSchema(field) || objectValid[field.key] !== false))
 const schemaDraft = ref(props.widget.initialValue)
 const schemaEdited = ref(false)
 const schemaValid = ref(true)
@@ -54,7 +59,8 @@ const download = computed(() => {
   }
 })
 
-const visibleFields = computed(() => (props.widget.fields ?? []).filter(field => {
+const applicableFields = computed(() => (props.widget.fields ?? []).filter(field => {
+  if (field.sourceBy && sourceValue(field.sourceBy) === undefined) return false
   const rule = field.visibleWhen
   if (!rule) return true
   if (Object.hasOwn(props.widget.fixed ?? {}, rule.key)) return props.widget.fixed?.[rule.key] === rule.equals
@@ -62,7 +68,10 @@ const visibleFields = computed(() => (props.widget.fields ?? []).filter(field =>
   const controllingValue = controllingField ? fieldValue(controllingField) : props.widget.initial?.[rule.key]
   return controllingValue === rule.equals
 }))
-const fieldSources = computed(() => visibleFields.value.filter(field => field.source))
+const visibleFields = computed(() => applicableFields.value.filter(field => fieldOptions[field.key] !== null))
+const fieldSources = computed(() => applicableFields.value.filter(field => field.source))
+const dependentSourcesReady = computed(() => fieldSources.value.every(field =>
+  !field.sourceBy || (field.kind === 'json-object' ? fieldSchemas[field.key] : fieldOptions[field.key]) !== undefined || Boolean(fieldValue(field))))
 const choices = computed(() => (props.widget.items ?? []).flatMap(item => {
   const href = internalHref(item.href)
   return href ? [{ ...item, href }] : []
@@ -156,10 +165,30 @@ function fieldValue(field: Field): FormValue {
 }
 
 function setField(field: Field, value: FormValue) {
+  if (value !== fieldValue(field)) {
+    for (const dependent of props.widget.fields ?? []) {
+      if (dependent.sourceBy !== field.key) continue
+      values[dependent.key] = ''
+      delete fieldOptions[dependent.key]
+      delete fieldSchemas[dependent.key]
+      delete objectValid[dependent.key]
+      delete fieldErrors[dependent.key]
+    }
+  }
   values[field.key] = value
   delete fieldErrors[field.key]
   actionError.value = ''
   if (previewingTheme.value && (field.key === 'themeId' || field.key === 'mode')) previewThemeDraft()
+}
+
+function sourceValue(key: string) {
+  const parent = props.widget.fields?.find(field => field.key === key)
+  const value = Object.hasOwn(props.widget.fixed ?? {}, key) ? props.widget.fixed?.[key] : parent && fieldValue(parent)
+  if (isFieldValue(value) && value !== '') return value
+}
+
+function sourceInputKeys(field: Field) {
+  return [...(field.sourceBy ? [field.sourceBy] : []), ...field.sourceInputs ?? []]
 }
 
 function previewThemeDraft() {
@@ -209,6 +238,23 @@ function orderedSelection(field: Field) {
 
 function optionsFor(field: Field) {
   return fieldOptions[field.key] ?? field.options ?? []
+}
+
+function objectValue(field: Field) {
+  const source = inputText(field).trim()
+  if (!source) return {}
+  try {
+    const value: unknown = JSON.parse(source)
+    return isRecord(value) ? value : undefined
+  } catch { return undefined }
+}
+
+function hasSchema(field: Field) {
+  return Object.keys(fieldSchemas[field.key]?.dict ?? {}).length > 0 && objectValue(field) !== undefined
+}
+
+function useSchema(field: Field) {
+  return !jsonMode[field.key] && hasSchema(field) ? fieldSchemas[field.key] ?? undefined : undefined
 }
 
 function moveSelection(field: Field, index: number, direction: number) {
@@ -299,12 +345,20 @@ async function refreshData() {
     }))
   }
   for (const field of fieldSources.value) {
-    queries.push(query(field.source!, undefined, request.signal).then(result => {
-      if (request.signal.aborted) return
-      fieldOptions[field.key] = toList(result).flatMap(option => {
+    const entries = sourceInputKeys(field).map(key => [key, sourceValue(key)] as const)
+    const stale = () => request.signal.aborted || entries.some(([key, value]) => sourceValue(key) !== value)
+    queries.push(query(field.source!, entries.length ? Object.fromEntries(entries) : undefined, request.signal).then(result => {
+      if (stale()) return
+      if (field.kind === 'json-object') {
+        fieldSchemas[field.key] = isRecord(result) && result.type === 'object' ? result as SchemaNode : null
+        return
+      }
+      fieldOptions[field.key] = field.sourceBy && result === null ? null : toList(result).flatMap(option => {
         if (!isRecord(option) || !isFieldValue(option.value)) return []
         return [{ label: String(option.label ?? option.value), value: option.value }]
       })
+    }).catch(error => {
+      if (!stale()) throw error
     }))
   }
   const results = await Promise.allSettled(queries)
@@ -413,7 +467,8 @@ function busyAction(index: number) {
   return active?.index === index ? active.action : undefined
 }
 
-watch(() => [props.refresh, props.widget.query, props.widget.downloadAvailableQuery, ...fieldSources.value.map(field => field.source)], refreshData)
+watch(() => [props.refresh, props.widget.query, props.widget.downloadAvailableQuery,
+  ...fieldSources.value.flatMap(field => [field.source, ...sourceInputKeys(field).map(sourceValue)])], refreshData)
 onMounted(refreshData)
 onUnmounted(() => {
   disposed = true
@@ -446,7 +501,7 @@ onUnmounted(() => {
       :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
       <div class="form-fields">
         <el-form-item v-for="field in visibleFields" :key="field.key" :label="field.label" :required="field.required" :error="fieldErrors[field.key]"
-          :class="{ 'form-field-wide': ['textarea', 'multiselect'].includes(field.kind ?? '') }">
+          :class="{ 'form-field-wide': ['textarea', 'multiselect', 'json-object'].includes(field.kind ?? '') }">
           <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
             <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" placeholder="请选择" :clearable="!field.required"
               :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
@@ -460,6 +515,12 @@ onUnmounted(() => {
                 <el-button :icon="ArrowDown" link :disabled="index === orderedSelection(field).length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="moveSelection(field, index, 1)" />
               </li>
             </ol>
+          </template>
+          <template v-else-if="field.kind === 'json-object'">
+            <SchemaEditor v-if="useSchema(field)" :schema="useSchema(field)!" :model-value="objectValue(field)"
+              @update:model-value="setField(field, JSON.stringify($event, null, 2))" @validity="objectValid[field.key] = $event" />
+            <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
+            <el-button v-if="hasSchema(field)" link native-type="button" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
           </template>
           <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" controls-position="right" @update:model-value="setField(field, $event)" />
           <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />

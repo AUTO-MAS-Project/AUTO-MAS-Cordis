@@ -51,10 +51,13 @@ export function emulatorProfile({ id, type, data }: LegacyEntry): LegacyRecord {
   const address = adbAddress(info)
   const installs = list(info.Paths).map(item => hostPath(record(item).installPath)).filter(Boolean)
   const paths = pathMetadata({ emulatorExecutable: manager, adbExecutable })
+  const managerName = win32.basename(manager).toLowerCase()
+  const kind = managerName === 'mumumanager.exe' ? 'mumu' : ['ldconsole.exe', 'dnconsole.exe'].includes(managerName) ? 'ldplayer'
+    : managerName === 'modavd.exe' && win32.basename(win32.dirname(manager)).toLowerCase() === 'tools' ? 'modavd' : undefined
   return {
     id, name: text(info.Name, id), address, timeoutSeconds: seconds(info.MaxWaitTime), enabled: false,
-    ...(adbExecutable ? { adbPath: adbExecutable } : {}),
-    // A vendor manager executable is not an instance command. Preserve the path for manual configuration.
+    ...(adbExecutable ? { adbPath: adbExecutable } : {}), ...(kind ? { kind, command: manager } : {}),
+    // Older records may only have the application or installation folder. Keep these paths for discovery and review.
     legacy: { type, product, paths, ...(installs.length ? { installations: installs } : {}), slotCount: list(info.Slots).length },
   }
 }

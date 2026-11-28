@@ -4,6 +4,8 @@ export const builtinSources: Record<string, string> = {
   logger: './builtin-plugins/logger.ts',
   'script-manager': './builtin-plugins/script-manager.ts',
   emulators: './builtin-plugins/targets.ts',
+  'emulator-ldplayer': './builtin-plugins/emulator-native.ts',
+  'emulator-modavd': './builtin-plugins/emulator-native.ts',
   games: './builtin-plugins/targets.ts',
   execution: './builtin-plugins/execution.ts',
   general: './builtin-plugins/runtime-adapters.ts',

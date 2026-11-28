@@ -9,7 +9,7 @@ import { describeSchema, parseConfig, type SchemaNode, type Schema } from './sch
 export type Input = Record<string, unknown>
 type Handler = (input: Input) => unknown | Promise<unknown>
 type Registration = [Map<string, unknown>, string, unknown]
-export type Field = { key: string; label: string; kind?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
+export type Field = { key: string; label: string; kind?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
 export type TableColumn = { key: string; label: string; toggle?: string }
 export type Component = {

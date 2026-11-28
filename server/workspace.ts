@@ -1,7 +1,7 @@
 import type { Context } from 'cordis'
 import { AdapterCatalog, optionalText } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
-import type { ScriptManager } from './script-manager.ts'
+import { supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
 import { Store } from './storage.ts'
 import { UiRegistry, type Component, type Field, type Input, type Page } from './ui.ts'
 
@@ -51,7 +51,7 @@ function migrationPanel(script?: Script): Component[] {
 }
 
 function associations(ui: UiRegistry, script?: Script): Field[] {
-  return [
+  const fields: Field[] = [
     { key: 'emulatorId', label: '关联模拟器', source: 'emulators.options' },
     { key: 'gameId', label: '关联游戏', source: 'games.options' },
   ].map(({ key, label, source }) => {
@@ -59,6 +59,11 @@ function associations(ui: UiRegistry, script?: Script): Field[] {
     if (ui.queries.has(source)) return { key, label, kind: 'select', source }
     return { key, label, kind: 'select', options: value ? [{ value, label: value }] : [] }
   })
+  if (ui.queries.has('emulators.instances')) {
+    fields.splice(1, 0, { key: 'emulatorInstance', label: '模拟器实例', kind: 'select', source: 'emulators.instances', sourceBy: 'emulatorId',
+      hint: '留空时使用模拟器配置中已有的默认实例。' })
+  }
+  return fields
 }
 
 function runOptions(input: Input) {
@@ -163,7 +168,8 @@ export function workspace(ctx: Context) {
       links: [{ label: '返回', href: parent }, ...(['maafw', 'm9a', 'mss'].includes(adapter) ? [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }] : [])],
       components: [...migrationPanel(script), ...(unavailable ? [{ type: 'text' as const, title: '当前主机不可用', text: unavailable }] : [{
         type: 'form' as const, title: '托管配置', action: 'scripts.create', fields, fixed: { adapter, ...(script ? { id: script.id } : {}) },
-        initial: script ? initial({ ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId, gameId: script.gameId }, fields)
+        initial: script ? initial({ ...script, ...(script.adapterConfig as Input | undefined), emulatorId: script.emulatorId,
+          emulatorInstance: scripts.emulatorInstance(script), gameId: script.gameId }, fields)
           : { name: `新${spec.title.split(' · ', 1)[0]}托管` },
         submitLabel: script ? '保存配置' : '创建托管', successHref: '/scripts/{id}',
       }])],
@@ -206,8 +212,12 @@ export function workspace(ctx: Context) {
       const adapterFields = spec?.accountFields ?? []
       const savedLoginField: Field[] = account?.loginAccount && !adapterFields.some(field => field.key === 'loginAccount')
         ? [{ key: 'loginAccount', label: '登录账号', hint: '记录游戏账号标识，执行时由所选执行插件的配置决定。' }] : []
+      const deviceFields = supportsAccountEmulator(script.adapter) && ui.queries.has('emulators.options')
+        ? associations(ui).filter(field => field.key !== 'gameId').map(field => field.key === 'emulatorId'
+          ? { ...field, label: '账号单独使用的模拟器', hint: '留空时继承托管配置。' } : field)
+        : []
       const fields: Field[] = [
-        { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' }, ...savedLoginField, ...adapterFields,
+        { key: 'name', label: '账号备注', required: true, hint: '用于托管列表、调度选择和运行历史。' }, ...savedLoginField, ...adapterFields, ...deviceFields,
         ...(spec?.usesPlan ? [{ key: 'planId', label: '任务计划', kind: 'select', source: 'accounts.plans' }] : []),
         { key: 'enabled', label: '参与调度', kind: 'boolean', default: true },
       ]

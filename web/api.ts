@@ -14,10 +14,12 @@ export interface Option {
 export interface Field {
   key: string
   label: string
-  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'hostpath'
+  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'hostpath' | 'json-object'
   required?: boolean
   options?: Option[]
   source?: string
+  sourceBy?: string
+  sourceInputs?: string[]
   default?: FieldValue | FieldValue[]
   directory?: boolean
   ordered?: boolean

@@ -1,0 +1,27 @@
+{
+  "name": "@auto-masc/emulator-modavd",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "exports": "./dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "keywords": [
+    "cordis-mas-plugin"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "description": "AUTO-MASC emulator-modavd Cordis component",
+  "autoMasc": {
+    "id": "emulator-modavd",
+    "abi": 1,
+    "hostDependencies": {
+      "cordis": "4.0.0-rc.13"
+    }
+  }
+}

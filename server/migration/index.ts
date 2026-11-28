@@ -231,7 +231,7 @@ export async function previewMigration(path: string, options: { includeHistory?:
   const importedAccounts = accounts(legacyScripts, legacyPlans, warnings)
   if (scripts.length || queues.length) warnings.push('Imported scripts, accounts and schedules are disabled until reviewed.')
   if (emulators.length || games.length) warnings.push('Imported emulator and game profiles are disabled until reviewed.')
-  const missingAddresses = emulators.filter(emulator => !emulator.address).length
+  const missingAddresses = emulators.filter(emulator => !emulator.address && !emulator.command).length
   if (missingAddresses) warnings.push(`${missingAddresses} emulator records need an ADB address. Their legacy paths were retained for review.`)
   if (!scripts.length && !queues.length && !plans.length && !emulators.length && !games.length && !history.length && !warnings.length) {
     warnings.push('No migration records were found in this folder.')

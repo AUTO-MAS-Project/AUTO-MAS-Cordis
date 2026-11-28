@@ -1,37 +1,42 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import { readdir, readlink } from 'node:fs/promises'
-import { basename, isAbsolute, resolve } from 'node:path'
+import { readdir, readlink, stat } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { optionalText, textList } from './adapters.ts'
-import { stopProcess, type Script } from './execution.ts'
+import { adbEnvironment, instanceIndex, managedEmulator, managerCommand, NativeEmulator, nativeManagerKind, type NativeInstance } from './emulator-managers.ts'
+import { discoverEmulators, emulatorIdentity, type DiscoveredEmulator } from './emulator-discovery.ts'
+import { stopProcess, type Runner, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
+import type { TargetRunOptions } from './run-lifecycle.ts'
+import { starwardExecutable, starwardGames, starwardLaunchUri, starwardSettings } from './starward.ts'
 import type { Row, Store } from './storage.ts'
 import type { Component, Field, Input, UiRegistry } from './ui.ts'
 
 type Program = { command?: string; args?: string[]; cwd?: string }
 type Profile = Row & Program & { name: string; enabled: boolean; timeoutSeconds: number; address?: string; adbPath?: string }
-export type EmulatorProfile = Profile & { address: string; kind?: 'adb' | 'mumu'; instanceIndex?: number }
-export type GameProfile = Profile & { kind: 'adb' | 'desktop'; packageName?: string; activity?: string; waitForWindow?: boolean }
+export type EmulatorProfile = Profile & { kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd'; instanceIndex?: number; window?: boolean }
+export type GameProfile = Profile & { kind: 'adb' | 'desktop' | 'starward'; packageName?: string; activity?: string; waitForWindow?: boolean;
+  gameBiz?: string; installPath?: string; windowExecutable?: string }
 type Stage = 'emulator' | 'game'
-type State = 'started' | 'completed' | 'failed' | 'skipped' | 'delegated' | 'cancelled'
 type Cleanup = () => Promise<void>
-type RunOptions = { signal: AbortSignal; log: (line: string) => void; report?: (stage: Stage, state: State, message?: string) => void }
 type Process = { pid: number; exited(): boolean; close: Cleanup }
 type DesktopProcess = { pid: number; windowHandle?: number }
 type CommandResult = { code: number; stdout: string; stderr?: string }
-type Connection = { address?: string; adbPath: string }
+type Connection = { address?: string; adbPath: string; adbServerPort?: number }
 
 const launcherIntent = ['-a', 'android.intent.action.MAIN', '-c', 'android.intent.category.LAUNCHER']
 
 export type TargetHost = {
   platform: NodeJS.Platform
-  command(executable: string, args: string[], signal: AbortSignal): Promise<CommandResult>
+  command(executable: string, args: string[], signal: AbortSignal, options?: { timeout?: number; env?: NodeJS.ProcessEnv }): Promise<CommandResult>
   start(executable: string, args: string[], cwd: string | undefined, signal: AbortSignal): Promise<Process>
   desktop(executable: string, signal: AbortSignal): Promise<DesktopProcess[]>
+  openStarward?(uri: string, signal: AbortSignal): Promise<void>
   mumuAdbOwner?(address: string, signal: AbortSignal): Promise<number | undefined>
+  tcpOwner?(address: string, signal: AbortSignal): Promise<number | undefined>
   pause(ms: number, signal: AbortSignal): Promise<void>
 }
 
@@ -45,21 +50,44 @@ function executablePath(path: string) {
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical
 }
 
-function exec(executable: string, args: string[], signal: AbortSignal, env = process.env): Promise<CommandResult> {
+function emulatorKey(profile: Pick<EmulatorProfile, 'kind' | 'address' | 'command' | 'instanceIndex'>) {
+  return emulatorIdentity({ ...profile, command: profile.command ? executablePath(profile.command) : undefined })
+}
+
+function exec(executable: string, args: string[], signal: AbortSignal, env = process.env, timeout = 8000): Promise<CommandResult> {
   signal.throwIfAborted()
+  const decode = (value: Buffer) => {
+    const utf8 = value.toString('utf8')
+    return process.platform === 'win32' && utf8.includes('\uFFFD') ? new TextDecoder('gb18030').decode(value) : utf8
+  }
   return new Promise((resolve, reject) => {
-    execFile(executable, args, { signal, windowsHide: true, shell: false, timeout: 8000, maxBuffer: 512 * 1024, env }, (error, stdout, stderr) => {
+    execFile(executable, args, { signal, windowsHide: true, shell: false, timeout, maxBuffer: 1024 * 1024, env, encoding: 'buffer' }, (error, stdout, stderr) => {
       if (signal.aborted) return reject(signal.reason)
       if (error && typeof error.code !== 'number') return reject(new Error('无法运行目标探测程序，或程序未在限定时间内退出'))
-      resolve({ code: Number(error?.code ?? 0), stdout, stderr })
+      resolve({ code: Number(error?.code ?? 0), stdout: decode(stdout), stderr: decode(stderr) })
     })
   })
 }
 
 const host: TargetHost = {
   platform: process.platform,
-  command: exec,
+  command: (executable, args, signal, options) => exec(executable, args, signal, options?.env, options?.timeout),
   pause: (ms, signal) => sleep(ms, undefined, { signal }),
+  async openStarward(uri, signal) {
+    const result = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', [
+      '$ErrorActionPreference = "Stop"',
+      '$protocol = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\\Starward" -ErrorAction SilentlyContinue',
+      '$command = Get-Item -LiteralPath "Registry::HKEY_CLASSES_ROOT\\Starward\\shell\\open\\command" -ErrorAction SilentlyContinue',
+      'if ($null -eq $protocol -or $protocol.GetValueNames() -notcontains "URL Protocol" -or $null -eq $command -or [string]::IsNullOrWhiteSpace($command.GetValue(""))) { exit 2 }',
+      '$start = [System.Diagnostics.ProcessStartInfo]::new()',
+      '$start.FileName = $env:MAS_TARGET_STARWARD_URI',
+      '$start.UseShellExecute = $true',
+      '$process = [System.Diagnostics.Process]::Start($start)',
+      'if ($null -ne $process) { $process.Dispose() }',
+    ].join('\n')], signal, { ...process.env, MAS_TARGET_STARWARD_URI: uri })
+    if (result.code === 2) throw new Error('当前 Windows 用户未注册 Starward URL 协议，请在 Starward 的设置中启用')
+    if (result.code) throw new Error('Windows 无法打开 Starward URL 协议，请检查 Starward 安装和协议注册')
+  },
   async mumuAdbOwner(address, signal) {
     const endpoint = /^(127\.0\.0\.1|\[::1\]):(\d{1,5})$/u.exec(address)
     if (process.platform !== 'win32' || !endpoint) return undefined
@@ -75,6 +103,15 @@ const host: TargetHost = {
     })
     const pid = Number(result?.stdout.trim())
     if (result?.code === 0 && Number.isSafeInteger(pid) && pid > 0) return pid
+  },
+  async tcpOwner(address, signal) {
+    const endpoint = /^127\.0\.0\.1:(\d{1,5})$/u.exec(address)
+    if (process.platform !== 'win32' || !endpoint) return undefined
+    const result = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
+      '$p=@(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -LocalPort ([int]$env:MAS_TARGET_VM_PORT) -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique); if ($p.Count -eq 1) { $p[0] }'],
+    signal, { ...process.env, MAS_TARGET_VM_PORT: endpoint[1] })
+    const pid = Number(result.stdout.trim())
+    return result.code === 0 && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined
   },
   async start(executable, args, cwd, signal) {
     signal.throwIfAborted()
@@ -141,21 +178,30 @@ function explicit(script: Script, key: 'address' | 'adbPath' | 'windowHandle') {
   return record(script.adapterConfig)[key] || script[key]
 }
 
-function connection(script: Script, emulator?: EmulatorProfile, game?: GameProfile): Connection {
+function connection(script: Script, emulator?: EmulatorProfile, game?: GameProfile): Connection & { managerAddress: boolean } {
   const android = game?.kind === 'adb' ? game : undefined
-  return { address: optionalText(explicit(script, 'address')) || emulator?.address || android?.address,
-    adbPath: optionalText(explicit(script, 'adbPath')) || emulator?.adbPath || android?.adbPath || 'adb' }
+  const managerAddress = managedEmulator(emulator?.kind)
+  return { managerAddress, address: managerAddress ? undefined : optionalText(explicit(script, 'address')) || emulator?.address || android?.address,
+    adbPath: managerAddress ? 'adb' : optionalText(explicit(script, 'adbPath')) || emulator?.adbPath || android?.adbPath || 'adb' }
 }
 
-function selectedScript(script: Script, connection: Connection, useAdb: boolean, windowHandle?: number): Script {
+function selectedScript(script: Script, target: ReturnType<typeof connection>, useAdb: boolean, windowHandle?: number): Script {
   const properties: Input = {}
   if (useAdb) {
     const top = optionalText(script.address)
     const nested = optionalText(record(script.adapterConfig).address)
     const topAdb = optionalText(script.adbPath)
     const nestedAdb = optionalText(record(script.adapterConfig).adbPath)
-    if (top && nested && top !== nested || topAdb && nestedAdb && topAdb !== nestedAdb) throw new Error('托管与专项配置中的 ADB 设置冲突，请保留同一目标')
-    Object.assign(properties, connection)
+    const addressConflict = !target.managerAddress && top && nested && top !== nested
+    if (addressConflict || !target.managerAddress && topAdb && nestedAdb && topAdb !== nestedAdb) {
+      throw new Error('托管与专项配置中的 ADB 设置冲突，请保留同一目标')
+    }
+    properties.address = target.address
+    properties.adbPath = target.adbPath
+    if (target.adbServerPort !== undefined) {
+      properties.adbServerPort = target.adbServerPort
+      properties.env = { ...script.env, ...adbEnvironment(target.adbServerPort) }
+    }
   }
   if (windowHandle && !explicit(script, 'windowHandle')) properties.windowHandle = windowHandle
   if (!Object.keys(properties).length) return script
@@ -171,7 +217,8 @@ class Android {
     if (!target.address) throw new Error('请选择模拟器或为安卓游戏配置唯一 ADB 地址')
     this.address = checkedAdb(target.address)
     this.adbPath = target.adbPath
-    this.runtime = runtime
+    const env = adbEnvironment(target.adbServerPort)
+    this.runtime = env ? { ...runtime, command: (exe, args, signal) => runtime.command(exe, args, signal, { env: { ...process.env, ...env } }) } : runtime
   }
 
   run(args: string[], signal: AbortSignal) { return this.runtime.command(this.adbPath, ['-s', this.address, ...args], signal) }
@@ -232,15 +279,106 @@ async function waitReady<T>(read: () => Promise<T | undefined>, signal: AbortSig
   }
 }
 
-function mumuIndex(value: unknown) {
-  const index = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value
-  if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index > 2147483647) throw new Error('请输入有效的 MuMu 实例编号（从 0 开始）')
-  return String(index)
+export function mumuIndex(value: unknown) {
+  return instanceIndex(value)
+}
+
+export function selectedMumuInstance(script: Script, emulator?: Partial<EmulatorProfile>) {
+  if (!emulator || !managedEmulator(emulator.kind)) return undefined
+  if (script.emulatorInstance !== undefined) return mumuIndex(script.emulatorInstance)
+  const legacy = record(record(script.legacy).device)
+  return (legacy.emulatorId === emulator.id ? mumuIndex(legacy.index) : undefined) ?? mumuIndex(emulator.instanceIndex)
+}
+
+function sameInstance(first: NativeInstance | undefined, second: NativeInstance) {
+  return !!first?.pid && first.pid === second.pid && (!first.startedAt || first.startedAt === second.startedAt)
+}
+
+async function prepareNativeEmulator(
+  emulator: EmulatorProfile, native: NativeEmulator, index: string, runtime: TargetHost, signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions,
+): Promise<Connection> {
+  const initial = await native.status(index, signal)
+  let owned: NativeInstance | undefined
+  if (initial.running) options.log(`正在使用现有模拟器实例 ${initial.name}`)
+  else {
+    signal.throwIfAborted()
+    // A cancelled controller must not interrupt the acknowledgement of a launch it sent.
+    // Until the manager confirms it, a running instance cannot safely be considered ours.
+    const seconds = Number.isInteger(emulator.timeoutSeconds) ? Math.max(1, Math.min(300, emulator.timeoutSeconds)) : 90
+    const acknowledgement = AbortSignal.timeout((native.kind === 'ldplayer' ? 8 : seconds + 10) * 1000)
+    await native.start(index, emulator.window === true, seconds, acknowledgement)
+    undo.push(async () => {
+      const cleanup = AbortSignal.timeout(40000)
+      const current = await native.status(index, cleanup)
+      if (!current.running) return
+      if (!sameInstance(owned, current)) {
+        options.log(`未确认模拟器实例 ${current.name} 属于本轮运行，已保留现有实例`)
+        return
+      }
+      await native.stop(index, cleanup)
+      await waitReady(async () => sameInstance(owned, await native.status(index, cleanup)) ? undefined : true, cleanup, runtime)
+    })
+    const acquired = await native.status(index, AbortSignal.timeout(5000))
+    if (acquired.running && acquired.pid) owned = acquired
+    options.log(`已请求启动模拟器实例 ${initial.name}`)
+  }
+  return waitReady(async () => {
+    const current = await native.status(index, signal)
+    if (owned && !sameInstance(owned, current)) throw new Error('本轮启动的模拟器实例已退出或被替换')
+    if (initial.running && initial.pid && current.running && current.pid && !sameInstance(initial, current)) {
+      throw new Error('准备期间模拟器进程发生变化，请重跑托管')
+    }
+    if (!current.running) return undefined
+    if (!initial.running && current.pid) owned ??= current
+    if (!current.booted && native.kind === 'ldplayer') return undefined
+    const connection = await native.connection(current, emulator.adbPath, signal)
+    if (!connection) return undefined
+    if (emulator.address && !sameAdbEndpoint(emulator.address, connection.address)) throw new Error('模拟器报告的 ADB 地址与配置不一致')
+    options.claimAdb?.(connection.address, connection.adbServerPort)
+    const android = new Android(connection, runtime)
+    await android.connect(signal)
+    return await android.status(signal) === 'ready' ? connection : undefined
+  }, signal, runtime)
 }
 
 function mumuCommand(command: string | undefined) {
   if (!command || !isAbsolute(command) || basename(command).toLowerCase() !== 'mumumanager.exe') throw new Error('请选择 MuMuManager.exe 的绝对路径')
   return command
+}
+
+async function mumuAdbPath(command: string) {
+  const path = join(dirname(command), 'adb.exe')
+  const info = await stat(path).catch(error => {
+    if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
+  })
+  return info?.isFile() ? path : 'adb'
+}
+
+function* mumuJson(stdout: string): Generator<unknown> {
+  const output = stdout.replace(/^\uFEFF/, '').trim()
+  // The CLI can print diagnostic lines beside its JSON result.
+  const candidates = [output, ...Array.from(output.matchAll(/^[ \t]*(?:\{[^\r\n]*\}|\{[ \t]*\r?\n[\s\S]*?^\})[ \t]*\r?$/gm), match => match[0])]
+  for (const candidate of candidates) {
+    let value: unknown
+    try { value = JSON.parse(candidate) } catch { continue }
+    yield value
+  }
+}
+
+async function mumuInfo(runtime: TargetHost, command: string, index: string, signal: AbortSignal): Promise<Input[]> {
+  if (runtime.platform !== 'win32') throw new Error('MuMu 模拟器管理仅适用于 Windows')
+  const response = await runtime.command(command, ['info', '-v', index], signal)
+  if (response.code) throw new Error('无法查询 MuMu 实例，请核对多开器路径和实例')
+  for (const value of mumuJson(response.stdout)) {
+    if (!value || typeof value !== 'object') continue
+    const data = record(value)
+    const entries = Array.isArray(value) ? value : mumuIndex(data.index) !== undefined ? [data] : Object.values(data)
+    const rows = entries.map(record).filter(row => mumuIndex(row.index) !== undefined)
+    if (index === 'all' && (rows.length || !entries.length)) return rows
+    const selected = rows.find(row => mumuIndex(row.index) === index && typeof row.is_process_started === 'boolean' && typeof row.is_android_started === 'boolean')
+    if (selected) return [selected]
+  }
+  throw new Error(index === 'all' ? 'MuMu 管理程序未返回有效的实例列表' : 'MuMu 管理程序未返回所选实例的状态')
 }
 
 function mumuVmPid(info: Input): number | undefined {
@@ -253,7 +391,8 @@ function mumuAdbAddress(info: Input): string | undefined {
   const host = optionalText(info.adb_host_ip) || optionalText(info.adb_host)
   const port = Number(info.adb_port)
   if (host && Number.isInteger(port) && port > 0 && port <= 65535) {
-    return `${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`
+    const address = `${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`
+    if (address.length <= 256 && !address.startsWith('-') && isTcp(address)) return address
   }
 }
 
@@ -261,31 +400,41 @@ function mumuRunning(info: Input) {
   return info.is_process_started === true || info.is_android_started === true
 }
 
+function mumuAndroidReady(info: Input) {
+  return info.is_android_started === true || info.is_process_started === true && info.player_state === 'start_finished'
+}
+
 async function prepareMumu(
-  emulator: EmulatorProfile, android: Android, runtime: TargetHost, signal: AbortSignal, undo: Cleanup[], log: RunOptions['log'],
+  emulator: EmulatorProfile, index: string, adbPath: string, runtime: TargetHost, signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions,
 ) {
   if (runtime.platform !== 'win32') throw new Error('MuMu 模拟器管理仅适用于 Windows')
-  if (!isTcp(emulator.address) || android.address !== emulator.address) throw new Error('MuMu 实例与托管的 ADB 地址必须一致')
+  const { log, claimAdb } = options
   const command = mumuCommand(emulator.command)
-  const index = mumuIndex(emulator.instanceIndex)
   async function inspect(request: AbortSignal) {
-    const response = await runtime.command(command, ['info', '-v', index], request)
-    if (response.code) throw new Error('无法查询 MuMu 实例，请核对实例编号和管理程序')
-    let info: Input
-    try { info = record(JSON.parse(response.stdout.replace(/^\uFEFF/, ''))) }
-    catch { throw new Error('MuMu 管理程序未返回有效的实例状态') }
-    if (String(info.index) !== index || typeof info.is_process_started !== 'boolean' || typeof info.is_android_started !== 'boolean') {
-      throw new Error('MuMu 管理程序未返回所选实例的状态')
-    }
+    const [info] = await mumuInfo(runtime, command, index, request)
     return info
   }
 
-  async function vmPid(info: Input, request: AbortSignal) {
+  async function adbAddress(info: Input, request: AbortSignal) {
+    const address = mumuAdbAddress(info)
+    if (address) return address
+    if (!mumuAndroidReady(info)) return undefined
+    const response = await runtime.command(command, ['adb', '-v', index], request)
+    if (response.code) return undefined
+    for (const value of mumuJson(response.stdout)) {
+      const data = record(value)
+      if (data.index !== undefined && mumuIndex(data.index) !== index) continue
+      const reported = mumuAdbAddress(data)
+      if (reported) return reported
+    }
+  }
+
+  async function vmPid(info: Input, request: AbortSignal, address?: string | null) {
     const managerPid = mumuVmPid(info)
     if (managerPid !== undefined) return managerPid
-    if (info.is_android_started === true && mumuAdbAddress(info)?.toLowerCase() === android.address.toLowerCase()) {
-      return runtime.mumuAdbOwner?.(android.address, request)
-    }
+    if (!mumuAndroidReady(info) || !runtime.mumuAdbOwner) return undefined
+    const reported = address === undefined ? await adbAddress(info, request) : address
+    if (reported) return runtime.mumuAdbOwner(reported, request)
   }
 
   const initial = await inspect(signal)
@@ -294,8 +443,6 @@ async function prepareMumu(
   if (borrowed) {
     log(`正在使用现有 MuMu 实例 ${index} · ${emulator.name}`)
   } else {
-    await android.connect(signal)
-    if (await android.status(signal) === 'ready') throw new Error('MuMu 尚未启动，但配置的 ADB 地址已被其他设备使用')
     signal.throwIfAborted()
     // Launch is acknowledged by the manager, which exits separately from the VM.
     const launched = await runtime.command(command, ['control', '-v', index, 'launch'], AbortSignal.timeout(8000))
@@ -322,25 +469,50 @@ async function prepareMumu(
     log(`已请求启动 MuMu 实例 ${index} · ${emulator.name}`)
   }
 
-  await waitReady(async () => {
+  return waitReady(async () => {
     const current = await inspect(signal)
     if (!mumuRunning(current)) return undefined
-    const pid = borrowed ? undefined : await vmPid(current, signal)
+    if (Number(current.launch_err_code)) throw new Error(`MuMu 实例 ${index} 启动失败`)
+    const ready = mumuAndroidReady(current)
+    const reported = ready ? await adbAddress(current, signal) : undefined
+    const pid = borrowed ? undefined : await vmPid(current, signal, reported ?? null)
     if (!borrowed && ownedPid !== undefined && pid !== undefined && pid !== ownedPid) {
       throw new Error(`本轮启动的 MuMu 实例 ${index} 已退出或被替换`)
     }
     if (!borrowed) ownedPid ??= pid
-    if (Number(current.launch_err_code)) throw new Error(`MuMu 实例 ${index} 启动失败`)
-    if (current.is_android_started !== true || (!borrowed && ownedPid !== undefined && pid === undefined)) return undefined
-    const reported = mumuAdbAddress(current)
-    if (reported && reported.toLowerCase() !== android.address.toLowerCase()) throw new Error('MuMu 实例报告的 ADB 地址与配置不一致，请核对实例编号和端口')
+    if (!reported || !borrowed && ownedPid !== undefined && pid === undefined) return undefined
+    if (emulator.address && !sameAdbEndpoint(emulator.address, reported)) {
+      throw new Error('MuMu 实例报告的 ADB 地址与配置不一致，请核对实例编号和端口')
+    }
+    claimAdb?.(reported)
+    const android = new Android({ address: reported, adbPath }, runtime)
     await android.connect(signal)
-    return await android.status(signal) === 'ready' ? true : undefined
+    return await android.status(signal) === 'ready' ? android.address : undefined
   }, signal, runtime)
+}
+
+function sameAdbEndpoint(first: string, second: string) {
+  const normalize = (value: string) => value.toLowerCase().replace(/^(?:localhost|\[::1\]):/u, '127.0.0.1:')
+  return normalize(first) === normalize(second)
+}
+
+async function starwardWindow(script: Script, game: GameProfile | undefined) {
+  if (game?.kind !== 'starward') return false
+  if (game.waitForWindow || game.windowExecutable || explicit(script, 'windowHandle')) return true
+  if (!['maafw', 'm9a', 'mss'].includes(script.adapter)) return false
+  const projectPath = optionalText(script.projectPath || record(script.adapterConfig).projectPath)
+  if (!projectPath) return false
+  const { loadProject, supportsController } = await import('./maa/project.ts')
+  const project = await loadProject(projectPath)
+  const name = optionalText(script.controller || record(script.adapterConfig).controller)
+  const controller = name ? project.controllers.find(item => item.name === name)
+    : project.controllers.find(item => supportsController(item.type))
+  return controller?.type.toLowerCase() === 'win32'
 }
 
 function androidPackage(value: unknown) {
   const name = optionalText(value)
+  if (value == null || typeof value === 'string' && !name) return undefined
   if (!/^[A-Za-z][\w]*(?:\.[A-Za-z][\w]*)+$/.test(name)) throw new Error('请输入有效的安卓应用包名')
   return name
 }
@@ -353,9 +525,161 @@ function androidActivity(value: unknown) {
 
 export class Emulators {
   private readonly store: Store
-  constructor(store: Store) { this.store = store }
+  private readonly runtime: TargetHost
+  private discoveries = new Map<string, { row: DiscoveredEmulator; expires: number }>()
+  private readonly maintenance = new Set<string>()
+  private readonly available: Set<string>
+
+  constructor(store: Store, runtime: TargetHost = host, optionalManagers = true) {
+    this.store = store
+    this.runtime = runtime
+    this.available = new Set(optionalManagers ? ['ldplayer', 'modavd'] : [])
+  }
   get(id: string) { return this.store.get<EmulatorProfile>('emulators', id) }
   list() { return this.store.list<EmulatorProfile>('emulators') }
+  managedBusy(profile: EmulatorProfile) { return this.maintenance.has(emulatorKey({ ...profile, instanceIndex: undefined })) }
+  supports(kind: string) { return !nativeManagerKind(kind) || this.available.has(kind) }
+  register(kind: string) {
+    this.available.add(kind)
+    return () => { this.available.delete(kind) }
+  }
+
+  private manager(kind: unknown, command: string | undefined) {
+    if (!nativeManagerKind(kind)) throw new Error('请选择雷电或 ModAVD 管理配置')
+    return new NativeEmulator(kind, managerCommand(kind, command), this.runtime)
+  }
+
+  async discovery() {
+    const result = await discoverEmulators(this.runtime, async (kind, command, signal) => {
+      if (kind === 'mumu') return (await mumuInfo(this.runtime, mumuCommand(command), 'all', signal)).map(row => ({
+        instanceIndex: Number(row.index), name: optionalText(row.name) || `MuMu 实例 ${row.index}`, address: mumuAdbAddress(row),
+        status: mumuRunning(row) ? '在线' : '已关机', version: optionalText(row.version) || undefined,
+      }))
+      return (await this.manager(kind, command).list(signal)).map(row => ({
+        instanceIndex: Number(row.index), name: row.name, address: row.address,
+        status: row.running ? '在线' : '已关机', version: row.version,
+      }))
+    }, AbortSignal.timeout(14000))
+    const now = Date.now()
+    for (const [id, entry] of this.discoveries) if (entry.expires <= now) this.discoveries.delete(id)
+    const identities = new Set(this.list().map(emulatorKey))
+    for (const row of result.rows) this.discoveries.set(row.id, { row, expires: now + 120000 })
+    return { ...result, rows: result.rows.map(row => ({ ...row, imported: identities.has(emulatorKey(row)), available: this.supports(row.kind) })) }
+  }
+
+  importDiscovered(ids: unknown) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => typeof id !== 'string')) throw new Error('请选择要导入的发现结果')
+    const now = Date.now()
+    const selected = [...new Set<string>(ids)].map(id => {
+      const entry = this.discoveries.get(id)
+      if (!entry || entry.expires <= now) throw new Error('发现结果已过期，请重新扫描')
+      return entry.row
+    })
+    return this.store.transaction(() => {
+      const identities = new Set(this.list().map(emulatorKey))
+      let count = 0
+      for (const row of selected) {
+        if (!this.supports(row.kind)) throw new Error(`请在插件市场安装并启用 emulator-${row.kind}`)
+        const identity = emulatorKey(row)
+        if (identities.has(identity)) continue
+        this.store.put<EmulatorProfile>('emulators', { id: randomUUID(), kind: row.kind, name: row.name, enabled: true,
+          address: row.kind === 'adb' ? row.address : undefined, command: row.command, instanceIndex: row.instanceIndex, timeoutSeconds: 90 })
+        identities.add(identity)
+        count++
+      }
+      return { count }
+    })
+  }
+
+  async operate(input: Input, runner?: Runner) {
+    const profile = this.get(optionalText(input.emulatorId))
+    if (!profile) throw new Error('模拟器配置不存在')
+    const index = instanceIndex(input.index ?? profile.instanceIndex)
+    const action = optionalText(input.operation)
+    const signal = AbortSignal.timeout(action === 'create' ? 1230000 : 125000)
+    if (profile.kind && !this.supports(profile.kind)) throw new Error(`请启用 emulator-${profile.kind}`)
+    const native = nativeManagerKind(profile.kind) ? this.manager(profile.kind, profile.command) : undefined
+    if (action === 'inspect') {
+      if (native) return native.list(AbortSignal.timeout(8000))
+      if (profile.kind === 'mumu') return this.instances(profile.id)
+      return { address: profile.address }
+    }
+    if (action === 'check' || action === 'components') return native?.operation(action, index, input, signal)
+    if (runner?.busy() || this.managedBusy(profile)) throw new Error('任务运行或模拟器维护期间不能修改实例')
+    if (!native) throw new Error('此操作支持雷电或 ModAVD')
+    if (!index && ['start', 'stop'].includes(action)) throw new Error('请选择实例')
+    const key = emulatorKey({ ...profile, instanceIndex: undefined })
+    this.maintenance.add(key)
+    try {
+      if (action === 'start') return await native.start(index!, input.window === true, profile.timeoutSeconds, signal)
+      if (action === 'stop') return await native.stop(index!, signal)
+      if (action === 'set' && Array.isArray(input.indices)) {
+        if (!input.indices.length || input.indices.length > 32) throw new Error('请选择 1 至 32 个要设置的实例')
+        const indices = [...new Set(input.indices.map(value => instanceIndex(value)))]
+        if (indices.some(value => value === undefined)) throw new Error('存在无效的模拟器实例编号')
+        const result = []
+        for (const number of indices as string[]) {
+          try {
+            await native.operation('set', number, input, signal)
+            result.push({ index: number, status: '已保存' })
+          } catch (error) {
+            result.push({ index: number, status: '失败', error: error instanceof Error ? error.message : String(error) })
+          }
+        }
+        return result
+      }
+      if (action === 'delete' && index !== undefined) {
+        const profiles = new Map(this.list().filter(item => emulatorKey({ ...item, instanceIndex: undefined }) === key).map(item => [item.id, item]))
+        const references = [...this.store.list<Script>('scripts'), ...this.store.list<Script>('accounts')]
+        if ([...profiles.values()].some(item => item.instanceIndex === Number(index)) || references.some(row =>
+          row.emulatorId && selectedMumuInstance(row, profiles.get(row.emulatorId)) === index)) {
+          throw new Error('此模拟器实例被 Cordis 配置、托管或账号引用，请先解除绑定')
+        }
+      }
+      return await native.operation(action, index, input, signal)
+    } finally { this.maintenance.delete(key) }
+  }
+
+  async screenshot(input: Input) {
+    const profile = this.get(optionalText(input.emulatorId))
+    if (!profile?.kind || !nativeManagerKind(profile.kind) || !this.supports(profile.kind) || this.managedBusy(profile)) {
+      throw new Error('当前模拟器不可截图')
+    }
+    const index = instanceIndex(input.index ?? profile.instanceIndex)
+    if (index === undefined) throw new Error('请选择模拟器实例')
+    const signal = AbortSignal.timeout(12000)
+    const manager = this.manager(profile.kind, profile.command)
+    const state = await manager.status(index, signal)
+    const connection = state.running && await manager.connection(state, profile.adbPath, signal)
+    if (!connection) throw new Error('模拟器尚未上线，请先启动并确认 ADB 已就绪')
+    const android = new Android(connection, this.runtime)
+    await android.connect(signal)
+    if (await android.status(signal) !== 'ready') throw new Error('安卓尚未就绪')
+    const env = { ...process.env, ...adbEnvironment(connection.adbServerPort) }
+    const bytes = await new Promise<Buffer>((resolve, reject) => {
+      execFile(connection.adbPath, ['-s', connection.address, 'exec-out', 'screencap', '-p'],
+        { env, signal, windowsHide: true, encoding: 'buffer', maxBuffer: 8 * 1024 * 1024 }, (error, output) => {
+          if (error) reject(new Error('读取安卓截图失败'))
+          else resolve(output)
+        })
+    })
+    if (!bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) throw new Error('ADB 未返回有效 PNG 截图')
+    return { png: `data:image/png;base64,${bytes.toString('base64')}` }
+  }
+
+  async instances(id: string) {
+    const emulator = this.get(id)
+    if (!emulator || !managedEmulator(emulator.kind)) return null
+    if (emulator.kind && !this.supports(emulator.kind)) throw new Error(`请启用 emulator-${emulator.kind}`)
+    const signal = AbortSignal.timeout(8000)
+    const rows = emulator.kind === 'mumu' ? await mumuInfo(this.runtime, mumuCommand(emulator.command), 'all', signal)
+      : await this.manager(emulator.kind, emulator.command).list(signal)
+    return rows.map(row => {
+      const value = mumuIndex(row.index)!
+      const name = optionalText(row.name)
+      return { value, label: name ? `${name}（实例 ${value}）` : `实例 ${value}` }
+    }).sort((a, b) => Number(a.value) - Number(b.value))
+  }
 }
 
 export class Games {
@@ -386,13 +710,18 @@ export class Games {
     const { emulatorId, gameId, emulator, game } = this.selection(script)
     if (!emulatorId && !gameId) return []
     const address = connection(script, emulator, game).address
-    return [emulatorId && `target:emulator:${emulatorId}`, gameId && `target:game:${gameId}`,
-      emulator?.kind === 'mumu' && emulator.command && `target:mumu:${executablePath(emulator.command)}:${emulator.instanceIndex}`,
-      address && `adb:${address.toLowerCase()}`, game?.kind === 'desktop' && game.command && `target:desktop:${executablePath(game.command)}`]
+    const managed = managedEmulator(emulator?.kind)
+    const instance = selectedMumuInstance(script, emulator)
+    const desktop = game?.kind === 'desktop' ? game.command : game?.kind === 'starward'
+      ? game.windowExecutable || (game.installPath && starwardExecutable(game.gameBiz, game.installPath)) : undefined
+    return [!managed && emulatorId && `target:emulator:${emulatorId}`, gameId && !(managed && game?.kind === 'adb') && `target:game:${gameId}`,
+      instance !== undefined && emulator?.command && `target:${emulatorKey({ ...emulator, instanceIndex: Number(instance) })}`,
+      address && `adb:${address.toLowerCase()}`, desktop && `target:desktop:${executablePath(desktop)}`,
+      game?.kind === 'starward' && game.gameBiz && `target:starward:${game.gameBiz}`]
       .filter((key): key is string => Boolean(key))
   }
 
-  async prepare(script: Script, options: RunOptions): Promise<{ script: Script; close: Cleanup }> {
+  async prepare(script: Script, options: TargetRunOptions): Promise<{ script: Script; close: Cleanup }> {
     const { emulatorId, gameId, emulator, game } = this.selection(script)
     const target = connection(script, emulator, game)
     const runtime = this.runtime
@@ -406,7 +735,7 @@ export class Games {
       }
       if (errors.length) throw new Error(errors.map(error => error instanceof Error ? error.message : String(error)).join('；'))
     })()
-    async function stage<T>(name: Stage, id: string, seconds: number, operation: (signal: AbortSignal) => Promise<T>) {
+    async function stage<T>(name: Stage, id: string, seconds: number, operation: (signal: AbortSignal) => Promise<T>, delegated?: string) {
       if (!id) {
         const skipped = ['general', 'node-module', 'workflow', 'flow', 'flow-step'].includes(script.adapter)
         options.report?.(name, skipped ? 'skipped' : 'delegated', skipped ? '未选择托管目标' : '沿用执行器原有的设备或游戏管理方式')
@@ -420,8 +749,8 @@ export class Games {
         signal.throwIfAborted()
         const result = await operation(signal)
         signal.throwIfAborted()
-        options.log(`${label}已就绪 · ${targetName}`)
-        options.report?.(name, 'completed')
+        if (!delegated) options.log(`${label}已就绪 · ${targetName}`)
+        options.report?.(name, delegated ? 'delegated' : 'completed', delegated)
         return result
       } catch (error) {
         const cause = options.signal.aborted ? options.signal.reason : signal.aborted ? new Error(`${label}就绪超时`) : error
@@ -432,15 +761,28 @@ export class Games {
       }
     }
     try {
-      const useAdb = Boolean(emulatorId || game?.kind === 'adb')
+      const scriptLaunchesAndroidGame = game?.kind === 'adb' && !optionalText(game.packageName)
+      const useAdb = Boolean(emulatorId || game?.kind === 'adb' && (!scriptLaunchesAndroidGame || target.address || game.adbPath))
       await stage('emulator', emulatorId, emulator?.timeoutSeconds ?? 90, async signal => {
         if (!emulator || emulator.enabled === false) throw new Error('所选模拟器不存在或已停用')
+        if (emulator.kind && !this.emulators.supports(emulator.kind)) throw new Error(`请启用 emulator-${emulator.kind}`)
+        if (this.emulators.managedBusy(emulator)) throw new Error('所选模拟器正在进行实例维护')
         selectedScript(script, target, true)
-        const android = new Android(target, runtime)
         if (emulator.kind === 'mumu') {
-          await prepareMumu(emulator, android, runtime, signal, undo, options.log)
+          const instance = selectedMumuInstance(script, emulator)
+          if (instance === undefined) throw new Error('请在托管配置中选择 MuMu 实例')
+          target.adbPath = emulator.adbPath || await mumuAdbPath(mumuCommand(emulator.command))
+          target.address = await prepareMumu(emulator, instance, target.adbPath, runtime, signal, undo, options)
           return
         }
+        if (nativeManagerKind(emulator.kind)) {
+          const instance = selectedMumuInstance(script, emulator)
+          if (instance === undefined) throw new Error('请在托管配置中选择模拟器实例')
+          const manager = new NativeEmulator(emulator.kind, managerCommand(emulator.kind, emulator.command), runtime)
+          Object.assign(target, await prepareNativeEmulator(emulator, manager, instance, runtime, signal, undo, options))
+          return
+        }
+        const android = new Android(target, runtime)
         await android.connect(signal)
         const initial = await android.status(signal)
         let process: Process | undefined
@@ -456,17 +798,35 @@ export class Games {
         }, signal, runtime, process)
       })
       reachedGame = true
+      const waitStarward = await starwardWindow(script, game)
       const window = await stage('game', gameId, game?.timeoutSeconds ?? 90, async signal => {
         if (!game || game.enabled === false) throw new Error('所选游戏不存在或已停用')
+        if (game.kind === 'starward') {
+          if (runtime.platform !== 'win32' || !runtime.openStarward) throw new Error('Starward 游戏启动仅适用于 Windows')
+          const executable = game.windowExecutable || (game.installPath && starwardExecutable(game.gameBiz, game.installPath))
+          if (waitStarward && !executable) throw new Error('请在 Starward 游戏配置中选择用于识别窗口的游戏可执行文件')
+          await runtime.openStarward(starwardLaunchUri(game.gameBiz, game.installPath), signal)
+          options.log(`已请求 Starward 启动游戏 · ${game.name}`)
+          if (waitStarward && executable) return waitReady(async () => {
+            const windows = (await runtime.desktop(executable, signal)).filter(item => item.windowHandle)
+            const handle = Number(explicit(script, 'windowHandle'))
+            if (handle) return windows.find(item => item.windowHandle === handle)?.windowHandle
+            if (windows.length > 1) throw new Error('找到多个同路径的 Starward 游戏窗口，无法确定要使用的窗口')
+            return windows[0]?.windowHandle
+          }, signal, runtime)
+          return undefined
+        }
         if (game.kind === 'adb') {
+          const pkg = androidPackage(game.packageName)
+          if (!pkg && !target.address) return undefined
+          const activity = pkg ? androidActivity(game.activity) : undefined
           selectedScript(script, target, true)
           const android = new Android(target, runtime)
-          const pkg = androidPackage(game.packageName)
-          const activity = androidActivity(game.activity)
           if (!emulatorId) {
             await android.connect(signal)
             if (await android.status(signal) !== 'ready') throw new Error('游戏的 ADB 设备尚未就绪')
           }
+          if (!pkg) return undefined
           if ((await android.pids(pkg, signal)).length) {
             options.log(`正在使用现有游戏 ${game.name}`)
             return undefined
@@ -525,7 +885,7 @@ export class Games {
         await runtime.pause(300, signal)
         if (process.exited()) throw new Error('桌面游戏启动程序提前退出，请配置可跟踪的前台程序')
         return undefined
-      })
+      }, game?.kind === 'starward' && !waitStarward ? '已将启动请求交给 Starward' : scriptLaunchesAndroidGame ? '由脚本启动安卓游戏' : undefined)
       return { script: selectedScript(script, target, useAdb, window), close }
     } catch (error) {
       try { await close() } catch (cleanup) { options.log(`目标清理失败：${cleanup instanceof Error ? cleanup.message : String(cleanup)}`) }
@@ -537,9 +897,9 @@ export class Games {
 
 const makeField = (key: string, label: string, extra: Partial<Field> = {}): Field => ({ key, label, ...extra })
 const adbOnly = { visibleWhen: { key: 'kind', equals: 'adb' } } as const
-const desktopOnly = { visibleWhen: { key: 'kind', equals: 'desktop' } } as const
 const mumuOnly = { visibleWhen: { key: 'kind', equals: 'mumu' } } as const
-const genericEmulatorOnly = { visibleWhen: { key: 'kind', equals: 'adb' } } as const
+const desktopOnly = { visibleWhen: { key: 'kind', equals: 'desktop' } } as const
+const starwardOnly = { visibleWhen: { key: 'kind', equals: 'starward' } } as const
 const basics = [makeField('name', '配置名称', { required: true })]
 const connectionFields = [makeField('address', 'ADB 设备地址', {
   hint: '支持 ADB 参数的专项会继承此地址。使用上游设备配置的启动器需要选择同一设备。',
@@ -603,7 +963,12 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     try { profileId = decodeURIComponent(match[1]) } catch { return undefined }
     const current = store.get<Profile>(id, profileId)
     if (!current) return undefined
-    const initial = Object.fromEntries(fields.map(field => [field.key, field.key === 'args' ? JSON.stringify(current.args ?? []) : current[field.key] ?? field.default]))
+    const initial = Object.fromEntries(fields.filter(field => !managedEmulator(current.kind) || !['address', 'adbPath', 'command'].includes(field.key))
+      .map(field => [field.key, field.key === 'args' ? JSON.stringify(current.args ?? []) : current[field.key] ?? field.default]))
+    if (id === 'emulators' && current.kind == null) initial.kind = 'adb'
+    if (current.kind === 'mumu') initial.managerCommand = current.command
+    if (current.kind === 'ldplayer') initial.ldCommand = current.command
+    if (current.kind === 'modavd') initial.modavdCommand = current.command
     const title = `编辑${name}配置`
     return {
       id: `${id}-edit`, path, parent: `/${id}`, nav: false, title, icon: id, description: current.name,
@@ -612,14 +977,27 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
     }
   })
   ui.panel(ctx, id, components, {
-    [`${id}.list`]: () => rows().map(({ id, name, enabled, kind, address, packageName, command, instanceIndex }) =>
-      ({ id, name, enabled: enabled !== false, kind, address, packageName, command, instanceIndex, target: address || packageName || command })),
+    [`${id}.list`]: () => rows().map(({ id, name, enabled, kind, address, packageName, command, gameBiz, instanceIndex }) => {
+      const configuredAddress = managedEmulator(kind) ? undefined : address
+      return { id, name, enabled: enabled !== false, kind, address: configuredAddress, packageName, command, gameBiz, instanceIndex,
+        target: kind === 'starward' ? starwardGames.find(game => game.value === gameBiz)?.label ?? gameBiz : configuredAddress || packageName || command }
+    }),
     [`${id}.options`]: () => rows().filter(row => row.enabled !== false).map(row => ({ label: row.name, value: row.id })),
   }, {
     [`${id}.save`]: input => {
       const current = optionalText(input.id) ? chosen(input) : undefined
-      const result = store.put(id, { ...current, ...save(input, current) })
-      return { id: result.id, name: result.name }
+      const updated = { ...current, ...save(input, current) }
+      return store.transaction(() => {
+        if (id === 'emulators' && current && managedEmulator(current.kind) && current.instanceIndex !== undefined && updated.kind === current.kind
+          && updated.instanceIndex !== current.instanceIndex) {
+          for (const script of store.list<Script>('scripts').filter(script => script.emulatorId === current.id && script.emulatorInstance === undefined)) {
+            const instance = selectedMumuInstance(script, current)
+            if (instance !== undefined) store.put('scripts', { ...script, emulatorInstance: instance })
+          }
+        }
+        const result = store.put(id, updated)
+        return { id: result.id, name: result.name }
+      })
     },
     [`${id}.toggle`]: input => {
       const current = chosen(input)
@@ -631,8 +1009,20 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[], 
       if (input.confirmed !== true) throw new Error(`请确认删除${name}配置`)
       const current = chosen(input)
       const key = id === 'emulators' ? 'emulatorId' : 'gameId'
-      if (store.list<Script>('scripts').some(script => script[key] === current.id)) throw new Error('此配置仍关联到托管，请先解除关联')
-      store.remove(id, current.id)
+      const runner = ctx.get('mas.runner') as Runner | undefined
+      if (runner?.busy()) throw new Error('请在当前任务结束后删除设备配置')
+      return store.transaction(() => {
+        let detached = 0
+        for (const collection of ['scripts', 'accounts']) {
+          for (const row of store.list(collection)) {
+            if (row[key] !== current.id) continue
+            store.put(collection, { ...row, [key]: undefined, ...(key === 'emulatorId' ? { emulatorInstance: undefined } : {}) })
+            detached++
+          }
+        }
+        store.remove(id, current.id)
+        return { detached }
+      })
     },
   })
 }
@@ -642,22 +1032,46 @@ export function targetFeatures(): Feature[] {
     { id: 'emulators', name: '模拟器管理', description: '配置 ADB 模拟器、就绪检查和进程管理', required: true, component: {
       inject: ['mas.store', 'mas.ui'], provide: ['mas.emulators'], apply(ctx: Context) {
         const store = ctx.get('mas.store') as Store
-        ctx.provide('mas.emulators', new Emulators(store))
-        profilePanel(ctx, 'emulators', [...basics, makeField('kind', '管理方式', { kind: 'select', default: 'adb', options: [
-          { label: 'ADB / 前台可执行程序', value: 'adb' }, { label: 'MuMuManager 实例', value: 'mumu' },
-        ] }), { ...connectionFields[0], required: true }, connectionFields[1],
-        makeField('command', '启动程序', { kind: 'hostpath', hint: 'MuMu 实例使用 MuMuManager.exe，普通模式可选择保持运行的前台程序。' }),
-        makeField('instanceIndex', 'MuMu 实例编号', { ...mumuOnly, kind: 'number', required: true }),
-        ...programFields.slice(1).map(field => ({ ...field, ...genericEmulatorOnly })), timeout], store, (input, current) => {
-          const config = profile(input, current)
-          if (!config.address) throw new Error('请输入模拟器的唯一 ADB 地址')
+        const emulators = new Emulators(store, host, false)
+        ctx.provide('mas.emulators', emulators)
+        const ui = ctx.get('mas.ui') as UiRegistry
+        ui.scope(ctx, undefined, {
+          'emulators.instances': input => emulators.instances(optionalText(input.emulatorId)),
+          'emulators.discovery': () => emulators.discovery(),
+          'emulators.screenshot': input => emulators.screenshot(input),
+        }, {
+          'emulators.import': input => emulators.importDiscovered(input.ids),
+          'emulators.operate': input => emulators.operate(input, ctx.get('mas.runner') as Runner | undefined),
+        })
+        profilePanel(ctx, 'emulators', [...basics, makeField('kind', '管理方式', { kind: 'select', required: true, default: 'adb', options: [
+          { label: 'MuMu 多开器', value: 'mumu' }, { label: '雷电模拟器', value: 'ldplayer' },
+          { label: 'ModAVD', value: 'modavd' }, { label: 'ADB / 前台可执行程序', value: 'adb' },
+        ] }), { ...connectionFields[0], ...adbOnly, required: true }, { ...connectionFields[1], ...adbOnly },
+        makeField('managerCommand', 'MuMuManager.exe', { ...mumuOnly, kind: 'hostpath', required: true, hint: '选择 MuMu 多开器程序，具体实例在托管配置中选择。' }),
+        makeField('ldCommand', '雷电多开命令行', { visibleWhen: { key: 'kind', equals: 'ldplayer' }, kind: 'hostpath', required: true, hint: '选择安装目录的 ldconsole.exe 或 dnconsole.exe。' }),
+        makeField('modavdCommand', 'ModAVD 命令行', { visibleWhen: { key: 'kind', equals: 'modavd' }, kind: 'hostpath', required: true, hint: '选择整包 tools 目录的 modavd.exe。' }),
+        makeField('window', '以窗口模式启动', { visibleWhen: { key: 'kind', equals: 'modavd' }, kind: 'boolean', default: false }),
+        makeField('command', '启动程序', { ...adbOnly, kind: 'hostpath', hint: '可选择保持运行的前台程序。' }),
+        ...programFields.slice(1).map(field => ({ ...field, ...adbOnly })), timeout], store, (input, current) => {
           const kind = input.kind ?? current?.kind ?? 'adb'
+          const command = kind === 'ldplayer' ? input.ldCommand : kind === 'modavd' ? input.modavdCommand : input.managerCommand
+          const config = profile(managedEmulator(kind)
+            ? { name: input.name, command: command ?? input.command, timeoutSeconds: input.timeoutSeconds } : input, current)
           if (kind === 'mumu') {
             if (process.platform !== 'win32') throw new Error('MuMu 模拟器管理仅适用于 Windows')
-            if (!isTcp(config.address)) throw new Error('MuMu 需要配置实例的 ADB 主机和端口')
-            return { ...config, kind, command: mumuCommand(config.command), instanceIndex: Number(mumuIndex(input.instanceIndex ?? current?.instanceIndex)), args: [], cwd: undefined }
+            const executable = mumuCommand(config.command)
+            const previous = current?.kind === kind && current.command === executable ? current : undefined
+            return { ...config, kind, command: executable, address: previous?.address, adbPath: previous?.adbPath,
+              instanceIndex: previous?.instanceIndex }
+          }
+          if (nativeManagerKind(kind)) {
+            if (process.platform !== 'win32') throw new Error('此模拟器管理方式仅适用于 Windows')
+            if (!emulators.supports(kind)) throw new Error(`请在插件市场安装并启用 emulator-${kind}`)
+            return { ...config, kind, command: managerCommand(kind, config.command), window: kind === 'modavd' && input.window === true,
+              instanceIndex: current?.kind === kind && current.command === config.command ? current.instanceIndex : undefined }
           }
           if (kind !== 'adb') throw new Error('请选择模拟器管理方式')
+          if (!config.address) throw new Error('请输入模拟器的唯一 ADB 地址')
           return { ...config, kind, instanceIndex: undefined }
         })
       },
@@ -667,18 +1081,36 @@ export function targetFeatures(): Feature[] {
         const store = ctx.get('mas.store') as Store
         ctx.provide('mas.games', new Games(store, ctx.get('mas.emulators') as Emulators))
         profilePanel(ctx, 'games', [...basics, makeField('kind', '平台', { kind: 'select', default: 'adb', options: [
-          { label: '安卓（ADB）', value: 'adb' }, { label: '桌面（Windows / Linux）', value: 'desktop' },
+          { label: '安卓（ADB）', value: 'adb' }, { label: '桌面（Windows / Linux）', value: 'desktop' }, { label: 'Starward（米家启动器）', value: 'starward' },
         ] }), ...connectionFields.map(field => ({ ...field, ...adbOnly })),
-        makeField('packageName', '安卓应用包名', { ...adbOnly, required: true }), makeField('activity', '安卓启动活动（可选）', adbOnly),
+        makeField('packageName', '安卓应用包名', { ...adbOnly, hint: '留空时由脚本启动游戏。' }),
+        makeField('activity', '安卓启动活动（可选）', { ...adbOnly, hint: '填写应用包名后生效。' }),
         ...programFields.map(field => ({ ...field, ...desktopOnly, required: field.key === 'command' })),
-        makeField('waitForWindow', '等待 Windows 主窗口', { ...desktopOnly, kind: 'boolean' }), timeout], store, (input, current) => {
-          const config = profile(input, current)
+        makeField('waitForWindow', '等待 Windows 主窗口', { ...desktopOnly, kind: 'boolean' }),
+        makeField('gameBiz', '游戏及区服', { ...starwardOnly, kind: 'select', required: true, options: starwardGames,
+          hint: '在 Starward 的设置中启用 URL 协议。' }),
+        makeField('installPath', '游戏安装目录（可选）', { ...starwardOnly, kind: 'hostpath', directory: true,
+          hint: '选择游戏可执行文件所在的目录。留空使用 Starward 的配置。' }),
+        makeField('windowExecutable', '游戏可执行文件（可选）', { ...starwardOnly, kind: 'hostpath',
+          hint: '选择后等待此程序的主窗口。使用 Win32 控制器时也可通过安装目录识别。' }), timeout], store, (input, current) => {
+          if (input.kind === 'starward') {
+            if (process.platform !== 'win32') throw new Error('Starward 游戏启动仅适用于 Windows')
+            const config = profile({ name: input.name, timeoutSeconds: input.timeoutSeconds }, current)
+            const windowExecutable = optionalText(input.windowExecutable) || undefined
+            if (windowExecutable && (!isAbsolute(windowExecutable) || !/\.exe$/iu.test(windowExecutable))) {
+              throw new Error('请选择 Windows 游戏可执行文件的绝对路径')
+            }
+            return { ...config, kind: 'starward', ...starwardSettings(input.gameBiz, input.installPath),
+              packageName: undefined, activity: undefined, waitForWindow: undefined, windowExecutable }
+          }
+          const config = { ...profile(input, current), gameBiz: undefined, installPath: undefined, windowExecutable: undefined }
           if (input.kind === 'desktop') {
             if (!config.command) throw new Error('请选择桌面游戏的前台可执行文件')
             return { ...config, kind: 'desktop', packageName: undefined, activity: undefined, waitForWindow: input.waitForWindow === true }
           }
           if (input.kind !== 'adb') throw new Error('请选择游戏平台')
-          return { ...config, kind: 'adb', packageName: androidPackage(input.packageName), activity: androidActivity(input.activity), waitForWindow: undefined }
+          const packageName = androidPackage(input.packageName)
+          return { ...config, kind: 'adb', packageName, activity: packageName ? androidActivity(input.activity) : undefined, waitForWindow: undefined }
         })
       },
     } },

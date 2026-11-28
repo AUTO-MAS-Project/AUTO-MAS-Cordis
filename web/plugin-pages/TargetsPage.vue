@@ -5,6 +5,8 @@ import { ElDialog, ElMessage, ElSwitch } from 'element-plus'
 import 'element-plus/es/components/dialog/style/css'
 import 'element-plus/es/components/switch/style/css'
 import { act, errorMessage, type Page } from '../api'
+import EmulatorDiscovery from './EmulatorDiscovery.vue'
+import EmulatorInstances from './EmulatorInstances.vue'
 import { usePageList } from './usePageList'
 import './management.css'
 
@@ -13,8 +15,9 @@ type TargetEntry = {
   name: string
   enabled?: boolean
   target?: string
-  kind?: 'adb' | 'mumu' | 'desktop'
+  kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd' | 'desktop' | 'starward'
   address?: string
+  gameBiz?: string
   packageName?: string
   command?: string
   instanceIndex?: number
@@ -31,6 +34,7 @@ const actionError = ref('')
 const removeError = ref('')
 const busy = ref('')
 const pendingRemoval = shallowRef<TargetEntry>()
+const managing = shallowRef<TargetEntry>()
 const removalOpen = computed({
   get: () => !!pendingRemoval.value,
   set: open => { if (!open) pendingRemoval.value = undefined },
@@ -39,23 +43,29 @@ const removalOpen = computed({
 const entries = computed(() => {
   const term = keyword.value.trim().toLowerCase()
   if (!term) return rows.value
-  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.packageName, entry.target]
+  return rows.value.filter(entry => [entry.name, entry.address, entry.command, entry.gameBiz, entry.packageName, entry.target]
     .some(value => value?.toLowerCase().includes(term)))
 })
 
 function mode(entry: TargetEntry) {
   if (emulator.value) {
-    if (entry.kind === 'mumu') return Number.isInteger(entry.instanceIndex) ? `MuMu · 实例 ${entry.instanceIndex}` : 'MuMu'
+    if (entry.kind === 'mumu') return 'MuMu 多开器'
+    if (entry.kind === 'ldplayer') return '雷电模拟器'
+    if (entry.kind === 'modavd') return 'ModAVD'
     return entry.command ? '前台程序 / ADB' : 'ADB 设备'
   }
+  if (entry.kind === 'starward') return 'Starward'
   return entry.kind === 'desktop' ? '桌面' : '安卓'
 }
 
 function primaryFact(entry: TargetEntry) {
+  if (entry.kind && ['mumu', 'ldplayer', 'modavd'].includes(entry.kind)) {
+    return { label: entry.instanceIndex === undefined ? '管理程序' : `管理程序 · 默认实例 ${entry.instanceIndex}`, value: entry.command }
+  }
+  if (entry.kind === 'starward') return { label: '游戏及区服', value: entry.target }
   if (emulator.value) return { label: 'ADB 地址', value: entry.address || entry.target }
-  return entry.kind === 'desktop'
-    ? { label: '启动程序', value: entry.command || entry.target }
-    : { label: '应用包名', value: entry.packageName || entry.target }
+  if (entry.kind === 'desktop') return { label: '启动程序', value: entry.command || entry.target }
+  return entry.packageName ? { label: '应用包名', value: entry.packageName } : { label: '启动方式', value: '由脚本启动' }
 }
 
 function editHref(entry: TargetEntry) {
@@ -91,6 +101,11 @@ function requestRemoval(entry: TargetEntry) {
   removeError.value = ''
   pendingRemoval.value = entry
 }
+
+async function discovered() {
+  await load()
+  emit('changed')
+}
 </script>
 
 <template>
@@ -99,9 +114,10 @@ function requestRemoval(entry: TargetEntry) {
       <div class="management-heading-actions">
         <h2>{{ listTitle }}</h2>
         <span class="management-count">{{ entries.length }} 项</span>
+        <EmulatorDiscovery v-if="emulator" @changed="discovered" />
       </div>
       <el-input v-if="rows.length" v-model="keyword" :prefix-icon="Search" clearable :aria-label="`筛选${name}配置`"
-        :placeholder="emulator ? '搜索名称或 ADB 地址' : '搜索名称或应用包名'" />
+        :placeholder="emulator ? '搜索名称或 ADB 地址' : '搜索名称或启动目标'" />
     </header>
     <el-alert v-if="actionError || error" :title="actionError || error" type="error" :closable="false" class="management-error" />
     <ul v-if="entries.length" class="target-list">
@@ -121,15 +137,18 @@ function requestRemoval(entry: TargetEntry) {
           :disabled="!!busy" :loading="busy === entry.id && !removalOpen"
           @change="value => typeof value === 'boolean' && update(entry, { value })" />
         <div class="management-actions target-actions">
+          <el-button v-if="entry.kind === 'ldplayer' || entry.kind === 'modavd'" link @click="managing = entry">管理实例</el-button>
           <a :href="editHref(entry)" class="management-action">编辑</a>
           <el-button link type="danger" :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
         </div>
       </li>
     </ul>
     <p v-else-if="!error" class="management-empty">{{ loading ? '正在加载配置…' : keyword.trim() ? '没有符合条件的配置。' : `尚未添加${name}配置。` }}</p>
+    <EmulatorInstances v-if="emulator" :profile="managing" @close="managing = undefined" />
     <el-dialog v-model="removalOpen" :title="`删除${name}配置`" width="min(420px, calc(100% - 32px))" append-to-body
       :show-close="!busy" :close-on-click-modal="!busy" :close-on-press-escape="!busy">
       <p>确定删除「{{ pendingRemoval?.name }}」配置吗？</p>
+      <p>关联的托管与账号会解除绑定。历史记录和模拟器实例仍可使用。</p>
       <el-alert v-if="removeError" :title="removeError" type="error" :closable="false" class="target-remove-error" />
       <template #footer>
         <el-button :disabled="!!busy" @click="removalOpen = false">取消</el-button>
