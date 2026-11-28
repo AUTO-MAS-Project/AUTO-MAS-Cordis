@@ -7,7 +7,7 @@ import { Parser } from 'tar'
 import type { Feature } from './features.ts'
 import type { UiRegistry } from './ui.ts'
 
-const registry = 'https://registry.npmjs.org'
+export const publicNpmRegistry = 'https://registry.npmjs.org/'
 const keyword = 'cordis-mas-plugin'
 const compressedLimit = 16 * 1024 * 1024
 const expandedLimit = 64 * 1024 * 1024
@@ -28,25 +28,42 @@ function validName(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 214 && packageName.test(value)
 }
 
-function exactVersion(value: unknown): value is string {
+export function exactVersion(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > 128) return false
   const match = versionPattern.exec(value)
   return Boolean(match && !match[1]?.split('.').some(part => /^0\d+$/.test(part)))
+}
+
+export function validTarballIntegrity(value: unknown): value is string {
+  return typeof value === 'string' && /^sha512-[a-zA-Z0-9+/]{86}==$/.test(value)
+}
+
+export function normalizeNpmRegistry(value: string): string {
+  const url = value.length <= 2048 ? URL.parse(value) : null
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('请输入不带凭据、查询参数和片段的 HTTPS npm 注册表')
+  }
+  if (!url.pathname.endsWith('/')) url.pathname += '/'
+  return url.href
 }
 
 function marked(manifest: JsonRecord) {
   return Array.isArray(manifest.keywords) && manifest.keywords.includes(keyword)
 }
 
-async function requestBytes(url: URL, maxBytes: number, request: typeof fetch): Promise<Buffer> {
-  const response = await request(url, { redirect: 'error', signal: AbortSignal.timeout(15000) })
+async function requestBytes(url: URL, maxBytes: number, request: typeof fetch, cancel?: AbortSignal): Promise<Buffer> {
+  const timeout = AbortSignal.timeout(15000)
+  const signal = cancel ? AbortSignal.any([cancel, timeout]) : timeout
+  const response = await request(url, { redirect: 'error', signal })
   if (!response.ok || !response.body) throw new Error(`npm 注册表请求失败（HTTP ${response.status}）`)
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
   try {
     for (;;) {
+      signal.throwIfAborted()
       const { done, value } = await reader.read()
+      signal.throwIfAborted()
       if (done) break
       size += value.byteLength
       if (size > maxBytes) {
@@ -55,14 +72,17 @@ async function requestBytes(url: URL, maxBytes: number, request: typeof fetch): 
       }
       chunks.push(value)
     }
+  } catch (error) {
+    await reader.cancel().catch(() => undefined)
+    throw error
   } finally {
     reader.releaseLock()
   }
   return Buffer.concat(chunks, size)
 }
 
-async function requestJson(url: URL, limit: number, request: typeof fetch): Promise<JsonRecord> {
-  const data = await requestBytes(url, limit, request)
+async function requestJson(url: URL, limit: number, request: typeof fetch, signal?: AbortSignal): Promise<JsonRecord> {
+  const data = await requestBytes(url, limit, request, signal)
   try {
     return object(JSON.parse(data.toString('utf8')))
   } catch {
@@ -71,7 +91,7 @@ async function requestJson(url: URL, limit: number, request: typeof fetch): Prom
 }
 
 export async function searchMarket(search = '', request: typeof fetch = fetch) {
-  const endpoint = new URL('/-/v1/search', registry)
+  const endpoint = new URL('/-/v1/search', publicNpmRegistry)
   endpoint.searchParams.set('text', `keywords:${keyword}${search.trim() ? ` ${search.trim().slice(0, 120)}` : ''}`)
   endpoint.searchParams.set('size', '30')
   const found = await requestJson(endpoint, 1024 * 1024, request)
@@ -183,10 +203,11 @@ async function info(path: string) {
   })
 }
 
-async function matchesStage(root: string, archive: Archive) {
+async function matchesStage(root: string, archive: Archive, signal?: AbortSignal) {
   const seen = new Set<string>()
   async function visit(dir: string, prefix: string): Promise<boolean> {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
+      signal?.throwIfAborted()
       const path = join(dir, entry.name)
       const key = `${prefix}${entry.name}`
       const expected = archive.get(key)
@@ -203,31 +224,36 @@ async function matchesStage(root: string, archive: Archive) {
   return await visit(root, '') && seen.size === archive.size
 }
 
-export async function fetchPluginTarball(name: string, version: string, request: typeof fetch = fetch) {
+export async function fetchPluginTarball(name: string, version: string, request: typeof fetch = fetch,
+  options: { registry?: string; integrity?: string; signal?: AbortSignal } = {}) {
   if (!validName(name)) throw new Error('请输入有效的 npm 包名')
   if (!exactVersion(version)) throw new Error('请输入完整的 SemVer 版本，例如 1.2.3')
-  const metadata = await requestJson(new URL(`/${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry), 1024 * 1024, request)
+  const registry = new URL(normalizeNpmRegistry(options.registry ?? publicNpmRegistry))
+  const url = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
+  const metadata = await requestJson(url, 1024 * 1024, request, options.signal)
   if (metadata.name !== name || metadata.version !== version || !marked(metadata)) throw new Error(`该版本缺少市场关键词 ${keyword}`)
   const dist = object(metadata.dist)
   const tarball = typeof dist.tarball === 'string' ? URL.parse(dist.tarball) : null
-  if (!tarball || tarball.origin !== registry || tarball.username || tarball.password || tarball.search || tarball.hash || !tarball.pathname.endsWith('.tgz')) {
-    throw new Error('npm 插件下载地址必须在公共注册表上')
+  if (!tarball || tarball.origin !== registry.origin || !tarball.pathname.startsWith(registry.pathname) ||
+      tarball.username || tarball.password || tarball.search || tarball.hash || !tarball.pathname.endsWith('.tgz')) {
+    throw new Error('npm 插件下载地址必须属于所选注册表')
   }
-  const sri = typeof dist.integrity === 'string' ? /^sha512-([a-zA-Z0-9+/]{86}==)$/.exec(dist.integrity) : null
-  if (!sri) throw new Error('npm 插件没有可验证的 SHA-512 完整性摘要')
-  const body = await requestBytes(tarball, compressedLimit, request)
-  if (!timingSafeEqual(createHash('sha512').update(body).digest(), Buffer.from(sri[1], 'base64'))) {
+  if (!validTarballIntegrity(dist.integrity)) throw new Error('npm 插件没有可验证的 SHA-512 完整性摘要')
+  if (options.integrity && options.integrity !== dist.integrity) throw new Error('npm 插件 SHA-512 完整性摘要与清单不符')
+  const body = await requestBytes(tarball, compressedLimit, request, options.signal)
+  if (!timingSafeEqual(createHash('sha512').update(body).digest(), Buffer.from(dist.integrity.slice(7), 'base64'))) {
     throw new Error('npm 插件完整性校验失败')
   }
   return body
 }
 
 export async function stagePluginArchive(directory: string, expectedName: string | readonly string[], version: string, body: Buffer,
-  register: (directory: string, entry: string, key: string) => Promise<unknown>) {
+  register: (directory: string, entry: string, key: string) => Promise<unknown>, signal?: AbortSignal) {
   const names = typeof expectedName === 'string' ? [expectedName] : expectedName
   if (!names.length || !names.every(validName) || !exactVersion(version)) throw new Error('插件名称或完整版本号无效')
   if (body.byteLength > compressedLimit) throw new Error('npm 插件归档过大')
   const archive = await archiveContents(body)
+  signal?.throwIfAborted()
   const { entry, name } = pluginEntry(archive, names, version)
 
   await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -238,11 +264,12 @@ export async function stagePluginArchive(directory: string, expectedName: string
   let created = false
   const existing = await info(stage)
   if (existing) {
-    if (!existing.isDirectory() || !await matchesStage(stage, archive)) throw new Error('暂存插件已被更改，请先检查市场目录')
+    if (!existing.isDirectory() || !await matchesStage(stage, archive, signal)) throw new Error('暂存插件已被更改，请先检查市场目录')
   } else {
     const temporary = await mkdtemp(join(market, '.stage-'))
     try {
       for (const [path, contents] of archive) {
+        signal?.throwIfAborted()
         const target = join(temporary, ...path.split('/'))
         if (contents === undefined) await mkdir(target, { mode: 0o700 })
         else await writeFile(target, contents, { flag: 'wx', mode: 0o600 })
@@ -254,6 +281,7 @@ export async function stagePluginArchive(directory: string, expectedName: string
     }
   }
   try {
+    signal?.throwIfAborted()
     await register(stage, entry, id)
   } catch (error) {
     if (created) await rm(stage, { recursive: true, force: true })

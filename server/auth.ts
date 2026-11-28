@@ -81,7 +81,7 @@ export class WebAuth {
     if (!this.credentials) throw new Error('启用控制台认证前，请先保存用户名和密码')
   }
 
-  async configure(input: unknown) {
+  async prepareCredentials(input: unknown): Promise<Credentials> {
     const { username: draftName, password } = strings(input)
     const username = typeof draftName === 'string' ? draftName.trim() : ''
     if (!username || username.length > 128 || /[\x00-\x1f\x7f]/u.test(username)) {
@@ -94,10 +94,20 @@ export class WebAuth {
         throw new Error('密码至少需要 8 个字符，且不能超过 1024 字节')
       }
     }
-    if (!changePassword && previous?.username === username) return this.configuration()
+    if (!changePassword && previous?.username === username) return previous
     const salt = changePassword ? randomBytes(16) : Buffer.from(previous!.salt, 'hex')
     const verifier = changePassword ? (await derive(password as string, salt)).toString('hex') : previous!.verifier
-    this.credentials = this.store.put<Credentials>('auth', { id: 'credentials', username, scheme: 'scrypt-v1', salt: salt.toString('hex'), verifier })
+    return { id: 'credentials', username, scheme: 'scrypt-v1', salt: salt.toString('hex'), verifier }
+  }
+
+  writePreparedCredentials(credentials: Credentials) {
+    return this.store.put<Credentials>('auth', credentials)
+  }
+
+  async configure(input: unknown) {
+    const credentials = await this.prepareCredentials(input)
+    if (credentials === this.credentials) return this.configuration()
+    this.credentials = this.writePreparedCredentials(credentials)
     if (this.enabled) this.invalidate()
     return this.configuration()
   }

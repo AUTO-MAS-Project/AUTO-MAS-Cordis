@@ -1,0 +1,37 @@
+# AUTO-MAS 首次初始化清单
+# 已发行的清单带有固定版本和 SHA-512。自定义清单可沿用发行锁定版本。
+format: 1
+registry: https://registry.npmjs.org/
+plugins:
+  - name: "@auto-mas/emulator-ldplayer"
+    disabled: false
+  - name: "@auto-mas/emulator-modavd"
+    disabled: false
+  - name: "@auto-mas/adapter-maafw"
+    disabled: false
+  - name: "@auto-mas/maafw-projects"
+    disabled: false
+  - name: "@auto-mas/adapter-maa"
+    disabled: false
+  - name: "@auto-mas/adapter-maaend"
+    disabled: false
+  - name: "@auto-mas/adapter-src"
+    disabled: false
+  - name: "@auto-mas/adapter-hsr"
+    disabled: false
+  - name: "@auto-mas/adapter-baah"
+    disabled: false
+  - name: "@auto-mas/adapter-bettergi"
+    disabled: false
+  - name: "@auto-mas/adapter-zenless"
+    disabled: false
+  - name: "@auto-mas/adapter-okww"
+    disabled: false
+  - name: "@auto-mas/adapter-oknte"
+    disabled: false
+  - name: "@auto-mas/adapter-whimbox"
+    disabled: false
+  - name: "@auto-mas/adapter-m9a"
+    disabled: false
+  - name: "@auto-mas/adapter-mss"
+    disabled: false

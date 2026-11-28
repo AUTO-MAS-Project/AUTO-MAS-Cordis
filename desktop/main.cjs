@@ -17,6 +17,8 @@ let tray
 let quitting = false
 let stoppingBackend = false
 const appName = 'AUTO-MASC'
+const setupResultFlag = '--show-setup-result'
+let firstWindowPath = process.argv.includes(setupResultFlag) ? '/setup' : '/'
 const loginOptions = process.platform === 'win32' ? { path: process.execPath, args: [] } : {}
 const capabilities = createDesktopCapabilities({
   platform: process.platform, packaged: app.isPackaged,
@@ -172,7 +174,9 @@ function showWindow() {
     mainWindow.hide()
   })
   mainWindow.on('closed', () => { if (window === mainWindow) window = undefined })
-  mainWindow.loadURL(origin).then(() => {
+  const initialPage = new URL(firstWindowPath, origin).href
+  firstWindowPath = '/'
+  mainWindow.loadURL(initialPage).then(() => {
     if (!quitting && !mainWindow.isDestroyed()) mainWindow.show()
   }).catch(() => {
     if (quitting || mainWindow.isDestroyed()) return
@@ -251,6 +255,19 @@ function registerNativeActions() {
     if (!tray || tray.isDestroyed()) return false
     owner.hide()
     return true
+  })
+  nativeAction('restart', async () => {
+    if (!backend?.connected || !origin || !token || quitting) return false
+    try {
+      const response = await fetch(new URL('/api/ui/v1/actions', origin), {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ id: 'setup.restart' }), redirect: 'error', signal: AbortSignal.timeout(4000),
+      })
+      if (!response.ok || (await response.json()).data !== true || quitting) return false
+      app.relaunch({ args: [...process.argv.slice(1).filter(arg => arg !== setupResultFlag), setupResultFlag] })
+      setImmediate(() => app.quit())
+      return true
+    } catch { return false }
   })
 }
 

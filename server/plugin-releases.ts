@@ -1,9 +1,9 @@
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
 import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
-import { fetchPluginTarball, stagePluginArchive } from './market.ts'
+import { exactVersion, fetchPluginTarball, stagePluginArchive } from './market.ts'
 import type { Row, Store } from './storage.ts'
 
 export const releaseCollection = 'builtin-releases'
@@ -16,7 +16,7 @@ function json(path: string): Record<string, any> { return JSON.parse(readFileSyn
 export function describeRelease(root: string, id: string): PackageRelease {
   const metadata = json(join(root, 'package.json'))
   if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || metadata.autoMasc?.id !== id || metadata.autoMasc?.abi !== 1 ||
-      typeof metadata.version !== 'string' || !/^\d+\.\d+\.\d+(?:-[\w.]+)?$/u.test(metadata.version)) {
+      !exactVersion(metadata.version)) {
     throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
   }
   const entry = join(root, 'dist', 'index.js')
@@ -71,28 +71,41 @@ export function selectedRelease(dataDir: string, selection: ReleaseSelection): P
   return selected
 }
 
+export async function stageBuiltinArchive(dataDir: string, id: string, version: string, body: Buffer,
+  options: { name?: string; signal?: AbortSignal; register?: (release: PackageRelease, key: string) => void } = {}) {
+  if (options.name && builtinPluginId(options.name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
+  const root = join(dataDir, 'plugin-versions')
+  let release: PackageRelease | undefined
+  const staged = await stagePluginArchive(root, options.name ?? builtinPackageNames(id), version, body, async (folder, entry, key) => {
+    release = describeRelease(folder, id)
+    if (entry !== 'dist/index.js' || version !== release.version) throw new Error('插件版本与归档不匹配')
+    ensureDependencies(root, folder)
+    options.register?.(release, key)
+  }, options.signal)
+  if (!release) throw new Error('插件版本尚未完成验证')
+  return { key: staged.key, release }
+}
+
 export async function stageBuiltinRelease(store: Store, dataDir: string, id: string, version: string, archive?: Buffer,
   options: { name?: string; activeVersion?: string; preserveEnabled?: boolean; keepSelection?: boolean } = {}) {
   const { name = builtinPackageName(id), activeVersion, preserveEnabled } = options
   if (builtinPluginId(name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
   const body = archive ?? await fetchPluginTarball(name, version)
-  const root = join(dataDir, 'plugin-versions')
-  mkdirSync(root, { recursive: true })
-  const staged = await stagePluginArchive(root, archive ? builtinPackageNames(id) : name, version, body, async (folder, entry, key) => {
-    const release = describeRelease(folder, id)
-    if (entry !== 'dist/index.js' || version !== release.version) throw new Error('插件版本与归档不匹配')
-    ensureDependencies(root, folder)
-    const existing = store.get<ReleaseSelection>(releaseCollection, id)
-    if (existing?.key === key) return
-    const previous = activeVersion !== undefined && existing?.version === activeVersion
-      ? { key: existing.key, version: existing.version } : existing?.previous
-    store.transaction(() => {
-      store.put<ReleaseSelection>(releaseCollection, options.keepSelection && existing
-        ? { ...existing, previous: { version, key } } : { id, version, key, previous })
-      if (preserveEnabled !== undefined && !store.get('plugins', id)) store.put('plugins', { id, enabled: preserveEnabled })
-    })
+  const staged = await stageBuiltinArchive(dataDir, id, version, body, {
+    name: archive ? undefined : name,
+    register(_release, key) {
+      const existing = store.get<ReleaseSelection>(releaseCollection, id)
+      if (existing?.key === key) return
+      const previous = activeVersion !== undefined && existing?.version === activeVersion
+        ? { key: existing.key, version: existing.version } : existing?.previous
+      store.transaction(() => {
+        store.put<ReleaseSelection>(releaseCollection, options.keepSelection && existing
+          ? { ...existing, previous: { version, key } } : { id, version, key, previous })
+        if (preserveEnabled !== undefined && !store.get('plugins', id)) store.put('plugins', { id, enabled: preserveEnabled })
+      })
+    },
   })
-  return { name: staged.name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
+  return { name: staged.release.name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
 }
 
 export async function retainBundledRelease(store: Store, dataDir: string, release: PackageRelease, enabled: boolean, keepSelection = false) {

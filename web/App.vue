@@ -3,7 +3,7 @@ import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, Switc
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { shortBuiltinPackageName } from '../server/builtin-sources'
-import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
+import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
 import ThemeIcon from './ThemeIcon.vue'
@@ -60,7 +60,7 @@ function externalHttps(href: string) {
 }
 const groups = computed(() => {
   const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
-  const system = ['plugins', 'logger', 'settings']
+  const system = ['plugins', 'setup', 'logger', 'settings']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
     { title: '系统', pages: system.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
@@ -121,6 +121,7 @@ const connectionText = computed(() => {
 })
 
 let pageRequest: AbortController | undefined
+let initialRouteChecked = false
 let socket: WebSocket | undefined
 let reconnectTimer: number | undefined
 let refreshTimer: number | undefined
@@ -299,6 +300,16 @@ async function loadPages(navigation = false) {
     const { pages: loaded, appearance: snapshot } = await getPages(controller.signal)
     if (controller.signal.aborted) return
     pages.value = loaded
+    if (!initialRouteChecked) {
+      const target = location.value
+      const setupPage = loaded.find(page => page.id === 'setup')
+      if (setupPage && target.pathname === '/' && !target.search && !target.hash) {
+        const setup = await query('setup.status', undefined, controller.signal).catch(() => undefined) as { prompt?: boolean } | undefined
+        if (controller.signal.aborted || needsLogin.value) return
+        if (setup?.prompt) replaceLocation(pageHref(setupPage))
+      }
+      initialRouteChecked = true
+    }
     if (appearanceVersion === appearanceWriteVersion) updateAppearance(isAppearanceSnapshot(snapshot) ? snapshot : undefined)
     shellError.value = ''
     serviceAvailable.value = true

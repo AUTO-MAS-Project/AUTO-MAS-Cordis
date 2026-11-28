@@ -43,6 +43,25 @@ corepack yarn pack:plugins
 
 已有全插件部署可先采用兼容发行。在同一构建环境设置 `MAS_COMPAT_PLUGIN_BUNDLE=1` 后执行构建及打包命令，保留随包插件。使用精简发行前，在兼容版的市场执行「为精简发行保留随包插件」，把可选包复制到现有数据目录。托管、插件启停及配置继续使用原 ID。
 
+## 首次初始化
+
+桌面安装包和 npm 运行时都携带同一份 `auto-mas.yml`。新数据目录首次打开控制台时会显示「初始化」，可使用默认清单、上传自己的 `.yml` 或 `.yaml`，也可稍后从侧栏进入。随包清单包含官方游戏专项、MaaFramework、雷电和 ModAVD。
+
+```yaml
+format: 1
+registry: https://registry.npmjs.org/
+plugins:
+  - name: "@auto-mas/adapter-maaend"
+    disabled: false
+  - name: "@auto-mas/scheduler"
+    config:
+      startupQueues: skip
+```
+
+`plugins` 接受平铺的 Cordis 条目，也可上传以条目序列为根节点的 YAML。省略 `version` 时使用发行锁的确切版本。通过镜像安装发行锁之外的版本时，清单还需提供该归档的 `integrity`。每批使用一个 HTTPS npm 注册表，默认使用公共 npm。`disabled: false` 请求新插件在下次启动时启用。
+
+预览会列出下载、复用、启停与配置导入结果。确认后整批校验并暂存，完成后重启以应用。已有插件配置和启停状态继续沿用，版本冲突会在预览中提示。上传的 YAML 不写回数据目录，导入的凭据沿用插件加密存储或控制台认证的密码哈希。
+
 ## 插件开发工作区
 
 ```sh

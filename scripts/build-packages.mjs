@@ -5,6 +5,7 @@ import ts from 'typescript'
 import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
 import { builtinPackageName, builtinSources, defaultPluginIds } from '../server/builtin-sources.ts'
+import { writeSetupRelease } from './setup-release.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const license = join(root, 'LICENSE')
@@ -140,6 +141,7 @@ async function buildPlugin(id, source) {
     await cp(dist, join(target, 'dist'), { recursive: true })
     await cp(join(directory, 'package.json'), join(target, 'package.json'))
   }
+  return { id, name: metadata.name, version: metadata.version, directory }
 }
 
 await build({ root })
@@ -160,5 +162,7 @@ await write(serverEntry, `#!/usr/bin/env node\n${await readFile(serverEntry, 'ut
 await cp(join(runtimeDir, 'dist', 'server'), join(release, 'server'), { recursive: true })
 const workspaceIds = (await readdir(join(root, 'packages', 'plugins'), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name)
 if (Object.keys(sources).length !== workspaceIds.length || workspaceIds.some(id => !Object.hasOwn(sources, id))) throw new Error('Plugin workspaces must match the builtin catalog')
-for (const [id, source] of Object.entries(sources)) await buildPlugin(id, source)
+const plugins = []
+for (const [id, source] of Object.entries(sources)) plugins.push(await buildPlugin(id, source))
+await writeSetupRelease(root, plugins, [join(runtimeDir, 'dist'), release])
 console.log(`Built ${runtime.name} and ${workspaceIds.length} plugin packages`)

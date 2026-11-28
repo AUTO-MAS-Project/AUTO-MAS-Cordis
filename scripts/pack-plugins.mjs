@@ -1,22 +1,28 @@
-import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { create } from 'tar'
 import { builtinSources } from '../server/builtin-sources.ts'
+import { npmPackageArchive } from './npm-package-archive.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, 'release', 'npm')
-const readManifest = async path => JSON.parse(await readFile(join(path, 'package.json'), 'utf8'))
+const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
+const readManifest = path => readJson(join(path, 'package.json'))
 const manifest = []
+const mismatches = []
+const runtimeRoot = join(root, 'packages', 'runtime')
+const setupLock = new Map((await readJson(join(runtimeRoot, 'dist', 'setup-lock.json'))).map(plugin => [plugin.id, plugin]))
 
-async function pack(path, pkg) {
+async function pack(path, pkg, expected) {
   const filename = `${pkg.name.slice(1).replaceAll('/', '-')}-${pkg.version}.tgz`
   const file = join(output, filename)
-  await create({ cwd: path, file, gzip: true, prefix: 'package', portable: true, mtime: new Date(0) }, ['package.json', 'dist'])
-  const contents = await readFile(file)
-  manifest.push({ name: pkg.name, version: pkg.version, file: filename, bytes: contents.byteLength,
-    integrity: `sha512-${createHash('sha512').update(contents).digest('base64')}` })
+  const { archive, integrity, bytes } = await npmPackageArchive(path)
+  if (expected && (expected.name !== pkg.name || expected.version !== pkg.version || expected.integrity !== integrity)) {
+    mismatches.push(`${pkg.name}@${pkg.version}`)
+    return
+  }
+  await writeFile(file, archive)
+  manifest.push({ name: pkg.name, version: pkg.version, file: filename, bytes, integrity })
 }
 
 await mkdir(output, { recursive: true })
@@ -24,11 +30,13 @@ const versions = new Map()
 for (const id of [...Object.keys(builtinSources), 'hmr']) {
   const path = join(root, 'packages', 'plugins', id)
   const pkg = await readManifest(path)
-  await pack(path, pkg)
+  const expected = setupLock.get(id)
+  if (!expected) throw new Error(`Setup lock is missing ${id}; rebuild the packages`)
+  await pack(path, pkg, expected)
   versions.set(pkg.name, pkg.version)
 }
+if (mismatches.length) throw new Error(`Archive contents differ from the release lock. Bump changed published versions and rebuild:\n${mismatches.join('\n')}`)
 
-const runtimeRoot = join(root, 'packages', 'runtime')
 const runtime = await readManifest(runtimeRoot)
 if (process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
   for (const name of versions.keys()) runtime.dependencies[name] ??= 'workspace:*'

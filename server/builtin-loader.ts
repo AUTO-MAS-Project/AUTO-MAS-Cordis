@@ -87,14 +87,18 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
     return true
   }
   if (compiled) for (const id of defaultPluginIds) if (!active(id)) throw new Error(`缺少默认插件 ${builtinPackageName(id)}`)
+  async function importFactory(release: PackageRelease) {
+    const module = await import(pathToFileURL(release.entry).href)
+    const factory = release.id === 'hmr' ? module.createHmrFeature : module.default
+    if (typeof factory !== 'function') throw new Error('插件包未导出组件工厂')
+    return factory
+  }
+
   async function loadRelease(id: string) {
     const release = active(id)
     if (!release) return undefined
     try {
-      const module = await import(pathToFileURL(release.entry).href)
-      const factory = id === 'hmr' ? module.createHmrFeature : module.default
-      if (typeof factory !== 'function') throw new Error('插件包未导出组件工厂')
-      return { release, factory }
+      return { release, factory: await importFactory(release) }
     } catch (error) {
       if (!rejectStaged(id)) {
         if (defaultPluginIds.has(id)) throw error
@@ -114,6 +118,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
     optionalBundled: () => [...bundled.values()].filter(release => !defaultPluginIds.has(release.id) && release.id !== 'desktop'),
     rejectStaged,
     version(id: string) { return active(id)?.version ?? sourceVersion(id) },
+    release(id: string) { return active(id) },
     bundledVersion(id: string) { return bundled.get(id)?.version ?? sourceVersion(id) },
     webRoot: () => {
       const release = active('webui')
@@ -145,6 +150,12 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
       if (!entry) throw new Error(`未知内置插件: ${id}`)
       const module = await import(entry)
       return key ? module.feature : (module.default as Factory)(runtime, id)
+    },
+    async inspectRelease(release: PackageRelease): Promise<Feature> {
+      const factory = await importFactory(release) as Factory
+      const feature = factory(runtime, release.id)
+      if (feature?.id !== release.id || !feature.component) throw new Error('插件包的组件声明与登记 ID 不匹配')
+      return feature
     },
     dispose() { if (key) runtimes.delete(key) },
   }

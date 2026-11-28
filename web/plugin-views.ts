@@ -3,6 +3,7 @@ import { defineAsyncComponent, type Component } from 'vue'
 const targets = defineAsyncComponent(() => import('./plugin-pages/TargetsPage.vue'))
 
 export const pluginViews = new Map<string, Component>([
+  ['builtin:setup', defineAsyncComponent(() => import('./plugin-pages/SetupPage.vue'))],
   ['builtin:scheduler', defineAsyncComponent(() => import('./plugin-pages/SchedulerPage.vue'))],
   ['builtin:queue-editor', defineAsyncComponent(() => import('./plugin-pages/QueueEditorPage.vue'))],
   ['builtin:notification-qqbot', defineAsyncComponent(() => import('./plugin-pages/QqBotPage.vue'))],
