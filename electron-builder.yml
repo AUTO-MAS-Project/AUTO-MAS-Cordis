@@ -7,6 +7,8 @@ files:
   - desktop/**/*
   - '!desktop/smoke.mjs'
   - '!desktop/**/*.test.*'
+  # 官方随包插件统一来自 dist/release/packages。
+  - '!**/node_modules/@auto-mas/**'
   - dist/release/**/*
   - package.json
 npmRebuild: false
