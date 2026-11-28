@@ -1,14 +1,21 @@
 import { randomUUID } from 'node:crypto'
+import type { Context } from 'cordis'
 import type { Feature } from '../features.ts'
+import type { Notification } from '../notifications/service.ts'
+import { Schema } from '../schema.ts'
 import type { Row, Store } from '../storage.ts'
 import { cloudGenshinProvider } from './cloud-genshin.ts'
+import { ArknightsGacha } from './arknights-gacha.ts'
 import { createMiyousheQrLogin, pollMiyousheQrLogin, type MiyousheQrChallenge } from './miyoushe-qr.ts'
 import { discoverMiyousheRoles, miyousheProviders } from './miyoushe.ts'
+import { discoverKuroRoles, kuroProviders } from './kuro.ts'
 import { communityPages } from './pages.ts'
-import { ProviderError, signLabels, type CommunityMetric, type CommunityProvider, type CommunitySignResult } from './provider.ts'
+import { ProviderError, signLabels, type CommunityMetric, type CommunityProvider, type CommunitySignResult,
+  type DiscoveredCommunityRole, type ProviderContext } from './provider.ts'
 import { renderQrSvgDataUrl } from './qrcode.ts'
 import { createSklandQrLogin, pollSklandQrLogin, type SklandQrChallenge } from './skland-qr.ts'
 import { discoverSklandRoles, sklandProviders } from './skland.ts'
+import { discoverTaygedoRoles, refreshTaygedoCredential, taygedoProviders } from './taygedo.ts'
 import { CredentialVault, type EncryptedCredential } from './vault.ts'
 
 const accountTable = 'community-accounts'
@@ -17,12 +24,24 @@ const credentialTable = 'community-credentials'
 const resultTable = 'community-results'
 const activityTable = 'community-activity'
 const activityLabels = { success: '已获取', failed: '查询失败', verification: '需要验证', unavailable: '暂不可用' }
-const availableChannels = [
+type Discovery = { roles: DiscoveredCommunityRole[]; updatedCredential?: string }
+const Config = Schema.object({ arknightsGacha: Schema.boolean().default(false).description('在游戏社区启用明日方舟寻访记录') })
+type Channel = {
+  id: string
+  title: string
+  credentialHint: string
+  profiles: readonly CommunityProvider[]
+  discover?(secret: string, context: ProviderContext): Promise<Discovery>
+  refreshCredential?: NonNullable<CommunityProvider['refreshCredential']>
+}
+const availableChannels: readonly Channel[] = [
   { id: 'cloud-genshin', title: '云原神', credentialHint: cloudGenshinProvider.credentialHint, profiles: [cloudGenshinProvider] },
-  { id: 'miyoushe', title: '米游社', credentialHint: miyousheProviders[0].credentialHint, profiles: miyousheProviders },
-  { id: 'skland', title: '森空岛', credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。', profiles: sklandProviders },
-] as const
-type Channel = typeof availableChannels[number]
+  { id: 'miyoushe', title: '米游社', credentialHint: miyousheProviders[0].credentialHint, profiles: miyousheProviders, discover: discoverMiyousheRoles },
+  { id: 'skland', title: '森空岛', credentialHint: '提供已授权森空岛会话的 cred、signToken、dId（JSON）。', profiles: sklandProviders, discover: discoverSklandRoles },
+  { id: 'kuro', title: '库街区', credentialHint: kuroProviders[0].credentialHint, profiles: kuroProviders, discover: discoverKuroRoles },
+  { id: 'taygedo', title: '塔吉多', credentialHint: taygedoProviders[0].credentialHint, profiles: taygedoProviders,
+    discover: discoverTaygedoRoles, refreshCredential: refreshTaygedoCredential },
+]
 const channelsById = new Map<string, Channel>(availableChannels.map(channel => [channel.id, channel]))
 const channelsByProfile = new Map(availableChannels.flatMap(channel => channel.profiles.map(profile => [profile.id, channel] as const)))
 const availableProfiles = availableChannels.flatMap(channel => channel.profiles)
@@ -37,6 +56,7 @@ type AccountFields = { name: string; enabled: boolean; profileId?: string; roleU
 type Account = Row & AccountFields & { userId: string; credentialId: string }
 type LegacyAccount = Row & AccountFields & { userId?: string; credentialId?: string; credential?: EncryptedCredential }
 type Result = Row & CommunitySignResult & { day: string; time: string }
+type BatchRow = { id: string; name: string; game: string; platform: string; status: CommunitySignResult['status']; message: string }
 export type ActivityRecord = Row & { status: keyof typeof activityLabels; time: string; snapshotTime?: string; message?: string; metrics: CommunityMetric[] }
 type CredentialChange = { id?: string; userId?: string; channelId?: string; name: string; credential?: string }
 type AccountChange = { id?: string; name: string; userId?: string; credentialId?: string; credential?: string; enabled?: boolean;
@@ -72,6 +92,8 @@ function providerClock(now: Date) {
 }
 
 export class CommunitySignIn {
+  readonly gachaEnabled: boolean
+  private readonly gacha: ArknightsGacha
   private readonly vault: CredentialVault
   private readonly store: Store
   private readonly request: typeof fetch
@@ -81,11 +103,17 @@ export class CommunitySignIn {
   private readonly updating = new Set<string>()
   private readonly credentialUpdates = new Set<string>()
   private readonly running = new Map<string, Promise<Result>>()
+  private readonly credentialSigning = new Set<string>()
   private readonly reading = new Map<string, Promise<ActivityRecord>>()
   private readonly qrSessions = new Map<string, QrSession>()
   private sweeping?: Promise<boolean>
+  private manualBatch?: Promise<BatchRow[]>
+  private reportBatch: (notification: Notification) => void = () => {}
 
-  constructor(dataDir: string, store: Store, request: typeof fetch = fetch, clock = () => new Date(), pause?: (signal: AbortSignal) => Promise<void>) {
+  constructor(dataDir: string, store: Store, request: typeof fetch = fetch, clock = () => new Date(),
+    pause?: (signal: AbortSignal) => Promise<void>, gachaEnabled = false) {
+    this.gachaEnabled = gachaEnabled
+    this.gacha = new ArknightsGacha(store)
     this.vault = new CredentialVault(dataDir)
     this.store = store
     this.request = request
@@ -119,13 +147,13 @@ export class CommunitySignIn {
   private mutable(id: string) {
     if (this.abort.signal.aborted) throw new Error('游戏社区已停用')
     const credentialId = this.store.get<Account>(accountTable, id)?.credentialId
-    if (this.roleBusy(id) || (credentialId && this.credentialUpdates.has(credentialId))) {
+    if (this.roleBusy(id) || (credentialId && (this.credentialUpdates.has(credentialId) || this.credentialSigning.has(credentialId)))) {
       throw new Error('该游戏角色或关联凭据正在处理，请稍后重试')
     }
   }
 
   private roleBusy(id: string) {
-    return this.running.has(id) || this.updating.has(id) || this.reading.has(id)
+    return this.running.has(id) || this.updating.has(id) || this.reading.has(id) || this.gacha.busy(id)
   }
 
   private credentialRecord(id: string) {
@@ -139,7 +167,7 @@ export class CommunitySignIn {
   }
 
   private ensureCredentialAvailable(id: string) {
-    if (this.credentialUpdates.has(id)) throw new Error('该社区凭据正在处理，请稍后重试')
+    if (this.credentialUpdates.has(id) || this.credentialSigning.has(id)) throw new Error('该社区凭据正在处理，请稍后重试')
   }
 
   private mutableCredential(id: string) {
@@ -170,6 +198,7 @@ export class CommunitySignIn {
       profileId: account.profileId ?? cloudGenshinProvider.id, game: profile?.title ?? '未知游戏',
       provider: profile?.platform ?? '暂不可用', roleUid: account.roleUid, server: account.server, serverLabel, enabled: Boolean(account.enabled),
       dailyAt: account.dailyAt, status: latest && signLabels[latest.status], time: latest?.time, message: latest?.message,
+      canSign: !!profile && profile.supportsSign !== false,
       canReadActivity: !!profile?.activity, activityStatus: activity ? activityLabels[activity.status] : undefined,
       activityTime: activity?.snapshotTime, activitySummary: activity?.metrics.map(metric => `${metric.label} ${metric.value}`).join(' · '),
     }
@@ -181,6 +210,39 @@ export class CommunitySignIn {
 
   supportsQrLogin(channelId?: string): channelId is QrChannelId {
     return typeof channelId === 'string' && qrChannels.has(channelId)
+  }
+
+  supportsRoleSync(channelId: string) { return Boolean(channelsById.get(channelId)?.discover) }
+
+  onBatch(callback: (notification: Notification) => void) { this.reportBatch = callback }
+
+  gachaRoles() {
+    this.assertGacha()
+    return this.store.list<Account>(accountTable).filter(account => account.profileId === 'skland-arknights' && !!account.roleUid)
+      .map(account => ({ id: account.id, label: `${account.name} · ${account.roleUid}`, enabled: account.enabled }))
+  }
+
+  private assertGacha() {
+    if (!this.gachaEnabled) throw new Error('明日方舟寻访记录尚未启用')
+  }
+
+  private gachaRole(id: string) {
+    this.assertGacha()
+    const account = this.account(id)
+    const roleUid = account.roleUid
+    if (account.profileId !== 'skland-arknights' || !roleUid) throw new Error('请选择已绑定的明日方舟角色')
+    return { id, roleUid, server: account.server, enabled: account.enabled, account }
+  }
+
+  queryGacha(id: string, pool: string, page: number) {
+    return this.gacha.query(this.gachaRole(id), pool, page)
+  }
+
+  syncGacha(id: string) {
+    const role = this.gachaRole(id)
+    if (!role.enabled) throw new Error('该游戏角色已停用')
+    if (!this.gacha.busy(id)) this.mutable(id)
+    return this.gacha.sync(role, () => this.reveal(this.targetRecord(role.account)), this.providerContext())
   }
 
   private pruneQrSessions(nowMs = this.clock().getTime()) {
@@ -267,25 +329,25 @@ export class CommunitySignIn {
   async syncCredentialRoles(credentialId: string) {
     this.abort.signal.throwIfAborted()
     const record = this.credentialRecord(credentialId)
-    if (!this.supportsQrLogin(record.channelId)) throw new Error('该社区渠道暂不支持自动同步绑定角色')
-    this.ensureCredentialAvailable(record.id)
-    const secret = await this.vault.reveal(record.id, record.credential).catch(() => undefined)
-    this.abort.signal.throwIfAborted()
-    if (!secret) throw new Error('无法读取社区凭据，请重新配置')
-    const context = this.providerContext()
-    const { roles: discovered, updatedCredential } = record.channelId === 'miyoushe'
-      ? await discoverMiyousheRoles(secret, context)
-      : await discoverSklandRoles(secret, context)
-    this.abort.signal.throwIfAborted()
-    if (updatedCredential && updatedCredential !== secret) {
-      await this.saveCredential({ id: record.id, name: record.name, credential: updatedCredential }).catch(() => undefined)
-    }
+    const channel = channelsById.get(record.channelId)
+    if (!channel?.discover) throw new Error('该社区渠道暂不支持自动同步绑定角色')
+    this.mutableCredential(record.id)
+    this.credentialUpdates.add(record.id)
+    let discovered: DiscoveredCommunityRole[]
+    try {
+      const context = this.providerContext()
+      const discover = channel.discover
+      const { value, current, secret } = await this.withCredential(record, channel.refreshCredential, input => discover(input, context))
+      if (value.updatedCredential && value.updatedCredential !== secret) await this.replaceCredential(current, value.updatedCredential)
+      discovered = value.roles
+      this.abort.signal.throwIfAborted()
+    } finally { this.credentialUpdates.delete(record.id) }
     let added = 0
     let skipped = 0
     for (const role of discovered) {
       const duplicate = this.rolesForCredential(record.id).some(existing =>
         (existing.profileId ?? cloudGenshinProvider.id) === role.profileId
-        && existing.roleUid === role.roleUid && existing.server === role.server)
+        && (existing.roleUid ?? '') === role.roleUid && (existing.server ?? '') === role.server)
       if (duplicate) {
         skipped++
         continue
@@ -490,6 +552,7 @@ export class CommunitySignIn {
     if (time !== undefined && !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error('请输入 24 小时制时间，例如 09:15')
     this.mutable(id)
     const account = this.account(id)
+    if (time && profileFor(account.profileId).supportsSign === false) throw new Error('该游戏社区项目仅支持查询')
     return this.expose(this.store.put<Account>(accountTable, { ...account, dailyAt: time }))
   }
 
@@ -500,20 +563,50 @@ export class CommunitySignIn {
       this.store.remove(accountTable, id)
       this.store.remove(resultTable, id)
       this.store.remove(activityTable, id)
+      this.gacha.remove(id)
       this.removeUnusedImplicitCredential(account.credentialId)
     })
   }
 
-  private async target(account: Account) {
+  private targetRecord(account: Account) {
     const record = this.store.get<Credential>(credentialTable, account.credentialId)
     const profileId = account.profileId ?? cloudGenshinProvider.id
     if (!record || record.userId !== account.userId || channelsByProfile.get(profileId)?.id !== record.channelId) {
       throw new ProviderError('该游戏角色尚未关联有效的社区凭据', 'unavailable')
     }
+    return record
+  }
+
+  private async reveal(record: Credential) {
     const credential = await this.vault.reveal(record.id, record.credential).catch(() => undefined)
     this.abort.signal.throwIfAborted()
     if (!credential) throw new ProviderError('无法读取社区凭据，请重新配置', 'unavailable')
-    return { credential, roleUid: account.roleUid, server: account.server }
+    return credential
+  }
+
+  private async target(account: Account) {
+    return { credential: await this.reveal(this.targetRecord(account)), roleUid: account.roleUid, server: account.server }
+  }
+
+  private async replaceCredential(record: Credential, next: string) {
+    const sealed = await this.vault.seal(record.id, next)
+    this.abort.signal.throwIfAborted()
+    const current = this.credentialRecord(record.id)
+    if (current.credential.nonce !== record.credential.nonce || current.channelId !== record.channelId) {
+      throw new ProviderError('社区凭据已经变更，请重新操作')
+    }
+    return this.store.put<Credential>(credentialTable, { ...current, credential: sealed })
+  }
+
+  private async withCredential<T>(record: Credential, refresh: CommunityProvider['refreshCredential'], operation: (secret: string) => Promise<T>) {
+    const secret = await this.reveal(record)
+    try { return { value: await operation(secret), current: record, secret } }
+    catch (error) {
+      if (!refresh || !(error instanceof ProviderError) || error.status !== 'unavailable') throw error
+      const replacement = await refresh(secret, this.providerContext())
+      const current = await this.replaceCredential(record, replacement)
+      return { value: await operation(replacement), current, secret: replacement }
+    }
   }
 
   private providerContext() {
@@ -524,7 +617,10 @@ export class CommunitySignIn {
     let outcome: CommunitySignResult
     try {
       const profile = profileFor(account.profileId)
-      outcome = await profile.sign(await this.target(account), this.providerContext())
+      const context = this.providerContext()
+      const response = await this.withCredential(this.targetRecord(account), profile.refreshCredential,
+        credential => profile.sign({ credential, roleUid: account.roleUid, server: account.server }, context))
+      outcome = response.value
     } catch (error) {
       const known = error instanceof ProviderError
       outcome = { status: known && error.status === 'verification' ? 'verification' : 'failed',
@@ -573,37 +669,90 @@ export class CommunitySignIn {
     this.mutable(id)
     const account = this.account(id)
     if (!account.enabled) throw new Error('该社区账号已停用')
+    if (profileFor(account.profileId).supportsSign === false) throw new Error('该游戏社区项目仅支持查询')
     const { day } = providerClock(this.clock())
     const latest = this.store.get<Result>(resultTable, id)
     if (latest?.day === day && ['success', 'already'].includes(latest.status)) {
       return { ...latest, status: 'already', message: '该账号当天已完成签到' }
     }
     const action = this.sign(account, day)
+    this.credentialSigning.add(account.credentialId)
     this.running.set(id, action)
     try {
       return await action
     } finally {
       this.running.delete(id)
+      this.credentialSigning.delete(account.credentialId)
     }
+  }
+
+  private async batchRow(account: Account): Promise<BatchRow> {
+    const profile = profileFor(account.profileId)
+    const base = { id: account.id, name: account.name, game: profile.title, platform: profile.platform }
+    try {
+      const result = await this.run(account.id)
+      return { ...base, status: result.status, message: result.message }
+    } catch (error) {
+      this.abort.signal.throwIfAborted()
+      return { ...base, status: 'failed', message: error instanceof Error ? error.message : '签到未能执行' }
+    }
+  }
+
+  private finishBatch(rows: BatchRow[], source: 'manual' | 'scheduled') {
+    if (!rows.length || this.abort.signal.aborted) return
+    const title = source === 'manual' ? '游戏社区手动签到汇总' : '游戏社区每日签到汇总'
+    const successful = rows.filter(row => row.status === 'success').length
+    const already = rows.filter(row => row.status === 'already').length
+    const verification = rows.filter(row => row.status === 'verification').length
+    const failed = rows.length - successful - already - verification
+    const text = [`成功 ${successful} · 已签到 ${already} · 失败 ${failed} · 需验证 ${verification}`,
+      ...rows.map(row => `${row.platform} / ${row.game} · ${row.name}：${signLabels[row.status]} · ${row.message}`)].join('\n')
+    this.reportBatch({ id: randomUUID(), type: 'community', title, text, failed: failed + verification > 0, time: this.clock().toISOString(),
+      payload: { type: 'community.sign.finished', source, successful, already, failed, verification, rows } })
+  }
+
+  async runAll() {
+    this.abort.signal.throwIfAborted()
+    if (this.manualBatch) return this.manualBatch
+    const action = (async () => {
+      if (this.sweeping) await this.sweeping
+      const rows: BatchRow[] = []
+      for (const { id } of this.store.list<Account>(accountTable)) {
+        this.abort.signal.throwIfAborted()
+        const account = this.store.get<Account>(accountTable, id)
+        const profile = profilesById.get(account?.profileId ?? cloudGenshinProvider.id)
+        if (!account?.enabled || !profile || profile.supportsSign === false) continue
+        rows.push(await this.batchRow(account))
+      }
+      return rows
+    })()
+    this.manualBatch = action
+    try {
+      const rows = await action
+      this.finishBatch(rows, 'manual')
+      return rows
+    } finally { if (this.manualBatch === action) this.manualBatch = undefined }
   }
 
   private async scheduleDue(): Promise<boolean> {
-    let changed = false
+    const rows: BatchRow[] = []
     for (const { id } of this.store.list<Account>(accountTable)) {
       if (this.abort.signal.aborted) break
       const account = this.store.get<Account>(accountTable, id)
+      const profile = profilesById.get(account?.profileId ?? cloudGenshinProvider.id)
       const { day, time } = providerClock(this.clock())
       if (!account?.enabled || !account.dailyAt || time < account.dailyAt || account.lastScheduledDay === day
-        || this.roleBusy(id) || this.credentialUpdates.has(account.credentialId)) continue
+        || this.roleBusy(id) || this.credentialUpdates.has(account.credentialId) || this.credentialSigning.has(account.credentialId)
+        || !profile || profile.supportsSign === false) continue
       this.store.put<Account>(accountTable, { ...account, lastScheduledDay: day })
-      changed = true
-      await this.run(id)
+      rows.push(await this.batchRow(account))
     }
-    return changed
+    this.finishBatch(rows, 'scheduled')
+    return rows.length > 0
   }
 
   async tickSchedule() {
-    if (this.abort.signal.aborted) return false
+    if (this.abort.signal.aborted || this.manualBatch) return false
     if (this.sweeping) return this.sweeping
     const sweep = this.scheduleDue()
     this.sweeping = sweep
@@ -618,15 +767,18 @@ export class CommunitySignIn {
     this.abort.abort(new Error('游戏社区已停用'))
     const qrPolls = [...this.qrSessions.values()].map(session => session.polling).filter(Boolean)
     this.qrSessions.clear()
-    await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping, ...qrPolls])
+    await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping, this.manualBatch, this.gacha.settle(), ...qrPolls])
   }
 }
 
 export function createCommunityFeature(dataDir: string, publish: () => void = () => {}): Feature {
   return {
     id: 'community', name: '游戏社区', description: '多游戏签到、体力与日常进度',
-    component: { inject: ['mas.ui', 'mas.store'], apply(ctx) {
-      const community = new CommunitySignIn(dataDir, ctx.get('mas.store') as Store)
+    component: { Config, inject: ['mas.ui', 'mas.store'], apply(ctx: Context, config: ReturnType<typeof Config>) {
+      const community = new CommunitySignIn(dataDir, ctx.get('mas.store') as Store, fetch, undefined, undefined, config.arknightsGacha)
+      community.onBatch(notification => {
+        void ctx.parallel('mas/community-signed', notification).catch(() => ctx.logger.warn('无法提交游戏社区签到汇总'))
+      })
       ctx.effect(() => {
         let stopped = false
         const tick = () => void community.tickSchedule().then(changed => {

@@ -76,6 +76,7 @@ type RoleInfo = {
   activityTime?: string
   activitySummary?: string
   canSign: boolean
+  supportsSign?: boolean
   lastAttemptTime?: string
   activityNote?: string
   metrics: RoleMetric[]
@@ -96,6 +97,7 @@ type CredentialInfo = {
 }
 
 type WorkbenchData = {
+  gachaEnabled?: boolean
   channels: ChannelInfo[]
   users: UserInfo[]
   credentials: CredentialInfo[]
@@ -633,6 +635,20 @@ async function runRoleSign(role: RoleInfo) {
   }
 }
 
+async function runAllSign() {
+  const key = 'sign:all'
+  if (isBusy(key)) return
+  busyKeys.add(key)
+  try {
+    const result = await act<{ message: string; failed: number }>('community.run-all')
+    if (result.failed) ElMessage.warning(result.message)
+    else ElMessage.success(result.message)
+    emit('changed')
+    await loadWorkbench(true)
+  } catch (cause) { ElMessage.error(errorMessage(cause)) }
+  finally { busyKeys.delete(key) }
+}
+
 async function refreshRoleActivity(role: RoleInfo) {
   const key = `note:${role.id}`
   if (isBusy(key)) return
@@ -778,6 +794,9 @@ async function removeEmptyUser(user: UserInfo) {
             class="community-search"
           />
           <el-button :icon="User" @click="userDialogOpen = true">用户管理 ({{ workbench.users.length }})</el-button>
+          <a v-if="workbench.gachaEnabled" href="/community/gacha" class="management-action">寻访记录</a>
+          <el-button v-if="workbench.credentials.some(credential => credential.roles.some(role => role.canSign))"
+            :loading="isBusy('sign:all')" @click="runAllSign">一键签到</el-button>
           <el-button type="primary" :icon="Plus" @click="openCreateCredential()">添加凭据</el-button>
         </div>
       </div>
@@ -800,12 +819,14 @@ async function removeEmptyUser(user: UserInfo) {
       <div class="community-empty-icon"><Collection aria-hidden="true" /></div>
       <h2>还没有添加平台凭据</h2>
       <p>
-        先通过「扫码登录」或手动填写添加一个平台凭据（米游社 / 森空岛 / 云原神），即可一键同步名下所有游戏与区服角色，并在同一页面查看每日签到与实时便笺。
+        添加平台凭据后，即可管理每日签到和实时便笺。支持角色同步的平台可一键导入已绑定角色。
       </p>
       <div class="community-empty-actions">
         <el-button type="primary" :icon="Plus" @click="openCreateCredential('miyoushe')">添加米游社凭据</el-button>
         <el-button :icon="Plus" @click="openCreateCredential('skland')">添加森空岛凭据</el-button>
         <el-button :icon="Plus" @click="openCreateCredential('cloud-genshin')">添加云原神凭据</el-button>
+        <el-button :icon="Plus" @click="openCreateCredential('kuro')">添加库街区凭据</el-button>
+        <el-button :icon="Plus" @click="openCreateCredential('taygedo')">添加塔吉多凭据</el-button>
       </div>
     </div>
 
@@ -927,7 +948,7 @@ async function removeEmptyUser(user: UserInfo) {
               </div>
 
               <!-- Sign-in Section -->
-              <div class="role-section">
+              <div v-if="role.supportsSign !== false" class="role-section">
                 <div class="role-section-head">
                   <span class="section-label">每日签到</span>
                   <div class="section-controls">
@@ -937,7 +958,7 @@ async function removeEmptyUser(user: UserInfo) {
                     <el-button
                       size="small"
                       type="primary"
-                      :disabled="!role.canSign"
+                      :disabled="!role.canSign || isBusy('sign:all')"
                       :loading="isBusy(`sign:${role.id}`)"
                       @click="runRoleSign(role)"
                     >
@@ -1021,6 +1042,19 @@ async function removeEmptyUser(user: UserInfo) {
     <div v-else-if="!loading" class="management-panel management-empty">
       没有找到匹配的凭据或游戏角色。
     </div>
+
+    <section v-if="workbench.users.length" class="management-panel community-users" aria-labelledby="community-users-title">
+      <h2 id="community-users-title">社区用户</h2>
+      <el-table :data="workbench.users" class="data-table" :scrollbar-tabindex="0">
+        <el-table-column prop="name" label="用户" min-width="110" />
+        <el-table-column prop="credentialCount" label="凭据数量" min-width="92" />
+        <el-table-column label="操作" min-width="100">
+          <template #default="{ row }">
+            <a class="management-action" :href="`/community/users/${encodeURIComponent(row.id)}`">管理凭据</a>
+          </template>
+        </el-table-column>
+      </el-table>
+    </section>
 
     <!-- Credential Dialog (Create / Update / QR Login) -->
     <div
@@ -1276,6 +1310,17 @@ async function removeEmptyUser(user: UserInfo) {
   display: grid;
   gap: 12px;
   padding: 14px 18px;
+}
+
+.community-users {
+  display: grid;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
+.community-users h2 {
+  margin: 0;
+  font-size: 16px;
 }
 
 .community-filter-row {
@@ -1871,7 +1916,8 @@ async function removeEmptyUser(user: UserInfo) {
 }
 
 @media (max-width: 640px) {
-  .community-toolbar {
+  .community-toolbar,
+  .community-users {
     padding: 12px;
   }
   .community-search {

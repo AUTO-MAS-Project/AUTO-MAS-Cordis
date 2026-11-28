@@ -34,7 +34,7 @@ const clients = {
   plans: { plans: 'PlansPage' },
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
   logger: { logger: 'LoggerPage' },
-  community: { community: 'CommunityPage', 'community-qr': 'CommunityQrPage' },
+  community: { community: 'CommunityPage', 'community-qr': 'CommunityQrPage', 'community-gacha': 'CommunityGachaPage' },
   'notification-qqbot': { 'notification-qqbot': 'QqBotPage' },
 }
 

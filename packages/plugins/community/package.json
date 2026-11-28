@@ -1,6 +1,6 @@
 {
   "name": "@auto-masc/community",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",
@@ -21,7 +21,9 @@
     "id": "community",
     "abi": 1,
     "views": [
-      "community-qr"
+      "community",
+      "community-qr",
+      "community-gacha"
     ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",

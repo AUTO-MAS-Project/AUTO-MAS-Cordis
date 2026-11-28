@@ -38,6 +38,8 @@ const officialLogin = new Map([
   ['miyoushe', 'https://www.miyoushe.com/'],
   ['skland', 'https://www.skland.com/'],
   ['cloud-genshin', 'https://ys.mihoyo.com/cloud/'],
+  ['kuro', 'https://www.kurobbs.com/'],
+  ['taygedo', 'https://www.tajiduo.com/'],
 ])
 
 function loginLinks(channel: ChannelRow): Page['links'] {
@@ -135,7 +137,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     const known = new Set(community.profiles().map(profile => profile.id))
     return community.list().filter(row => (!id || row.id === id) && (!userId || row.userId === userId)
       && (!credentialId || row.credentialId === credentialId))
-      .map(row => ({ ...row, canSign: row.enabled && known.has(row.profileId) }))
+      .map(row => ({ ...row, canSign: row.enabled && row.canSign && known.has(row.profileId) }))
   }
   const resolveQrContext = (path: string) => {
     const updateMatch = /^\/community\/credentials\/([^/]+)\/qr$/.exec(path)
@@ -250,7 +252,8 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       const record = community.activity(row.id)
       const enriched = {
         ...row,
-        canSign: row.enabled && known.has(row.profileId),
+        canSign: row.enabled && row.canSign && known.has(row.profileId),
+        supportsSign: row.canSign,
         lastAttemptTime: record?.time,
         activityNote: record?.message,
         metrics: record?.metrics ?? [],
@@ -260,12 +263,13 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       else rolesByCredential.set(row.credentialId, [enriched])
     }
     return {
+      gachaEnabled: community.gachaEnabled,
       channels: community.channels().map(item => ({
         id: item.id,
         title: item.title,
         credentialHint: item.credentialHint,
         supportsQr: community.supportsQrLogin(item.id),
-        supportsSync: community.supportsQrLogin(item.id),
+        supportsSync: community.supportsRoleSync(item.id),
         officialLoginUrl: officialLogin.get(item.id),
         profiles: item.profiles.map(itemProfile => ({
           id: itemProfile.id,
@@ -281,7 +285,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       credentials: community.credentials().map(stored => ({
         ...stored,
         supportsQr: community.supportsQrLogin(stored.channelId),
-        supportsSync: community.supportsQrLogin(stored.channelId),
+        supportsSync: community.supportsRoleSync(stored.channelId),
         officialLoginUrl: officialLogin.get(stored.channelId),
         roles: rolesByCredential.get(stored.id) ?? [],
       })),
@@ -292,6 +296,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     id: 'community', path: root, title, icon: 'community',
     description: '按平台凭据管理名下多游戏与多区服角色，集中查看每日签到与实时便笺。',
     view: 'builtin:community',
+    links: [{ label: '添加用户', href: `${userBase}/new` }],
     components: [],
   }, {
     'community.workbench': workbench,
@@ -371,6 +376,12 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
         message: result.status === 'failed' || result.status === 'verification' ? '已记录签到结果' : result.message,
       }
     },
+    'community.run-all': async () => {
+      const rows = await community.runAll()
+      if (rows.length) publish()
+      const failed = rows.filter(row => row.status === 'failed' || row.status === 'verification').length
+      return { processed: rows.length, failed, message: rows.length ? `已处理 ${rows.length} 项签到，${failed} 项需检查` : '没有启用的社区签到项目' }
+    },
     [toggleRole.id]: input => {
       const { value } = input
       if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
@@ -384,6 +395,20 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     'community.activity.refresh': async input => {
       const result = await community.refreshActivity(idOf(input))
       return { status: result.status, time: result.time, message: result.status === 'success' ? '游戏信息已更新' : '已记录游戏信息更新结果' }
+    },
+  })
+
+  if (community.gachaEnabled) registry.scope(ctx, {
+    id: 'community-gacha', path: '/community/gacha', parent: root, title: '明日方舟寻访记录', icon: 'community', nav: false,
+    view: 'builtin:community-gacha', components: [],
+  }, {
+    'community.gacha.roles': () => community.gachaRoles(),
+    'community.gacha.records': input => community.queryGacha(idOf(input), text(input, 'pool', '寻访卡池', false), Number(input.page ?? 1)),
+  }, {
+    'community.gacha.sync': async input => {
+      const result = await community.syncGacha(idOf(input))
+      if (result.added) publish()
+      return result
     },
   })
 
@@ -428,7 +453,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
             ...(stored.roleCount ? [] : [{ label: '删除凭据', href: `${parent}/remove` }]),
           ],
           components: [
-            ...(selected && community.supportsQrLogin(selected.id) ? [{
+            ...(selected && community.supportsRoleSync(selected.id) ? [{
               type: 'form' as const, title: '同步绑定角色', action: 'community.credential.sync-roles',
               submitLabel: '一键同步绑定角色', fixed: { id: stored.id }, fields: [],
             }] : []),
@@ -560,7 +585,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
           components: [roleForm(provider, stored, entry, alternatives)],
         }
       }
-      case 'schedule': return {
+      case 'schedule': return !entry.canSign ? undefined : {
         ...descriptor, id: 'community-account-schedule', parent, title: '每日签到计划', components: [{
           type: 'form', title: '自动签到', action: 'community.schedule', submitLabel: '保存计划', successHref: parent,
           fixed: { id: entry.id }, initial: { daily: Boolean(entry.dailyAt), time: entry.dailyAt },
@@ -582,7 +607,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       default: return {
         ...descriptor, id: 'community-account', parent: root, title: entry.name, links: [
           ...(provider && stored ? [{ label: '编辑角色', href: `${parent}/edit`, primary: true }] : []),
-          { label: '每日签到计划', href: `${parent}/schedule` },
+          ...(entry.canSign ? [{ label: '每日签到计划', href: `${parent}/schedule` }] : []),
           ...(entry.canReadActivity ? [{ label: '游戏信息', href: activityHref(entry.id) }] : []),
           { label: '删除角色', href: `${parent}/remove` },
         ],

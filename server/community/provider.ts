@@ -16,7 +16,9 @@ export type CommunityProvider = {
   serverRequired?: boolean
   serverHint?: string
   serverOptions?: readonly ServerOption[]
+  supportsSign?: boolean
   validateCredential(input: string): string
+  refreshCredential?(input: string, context: ProviderContext): Promise<string>
   validateRole?(target: Pick<CommunityTarget, 'roleUid' | 'server'>): void
   sign(target: CommunityTarget, context: ProviderContext): Promise<CommunitySignResult>
   activity?(target: CommunityTarget, context: ProviderContext): Promise<CommunityMetric[]>

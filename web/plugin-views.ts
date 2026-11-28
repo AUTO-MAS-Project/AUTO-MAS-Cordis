@@ -6,6 +6,7 @@ export const pluginViews = new Map<string, Component>([
   ['builtin:scheduler', defineAsyncComponent(() => import('./plugin-pages/SchedulerPage.vue'))],
   ['builtin:queue-editor', defineAsyncComponent(() => import('./plugin-pages/QueueEditorPage.vue'))],
   ['builtin:notification-qqbot', defineAsyncComponent(() => import('./plugin-pages/QqBotPage.vue'))],
+  ['builtin:community-gacha', defineAsyncComponent(() => import('./plugin-pages/CommunityGachaPage.vue'))],
   ['builtin:workflows', defineAsyncComponent(() => import('./plugin-pages/WorkflowPage.vue'))],
   ['builtin:blockly', defineAsyncComponent(() => import('./plugin-pages/BlocklyPage.vue'))],
   ['builtin:scripts', defineAsyncComponent(() => import('./plugin-pages/ScriptsPage.vue'))],
