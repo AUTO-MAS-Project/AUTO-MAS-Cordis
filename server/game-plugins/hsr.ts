@@ -3,10 +3,13 @@ import { readFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
-import type { AdapterSpec } from '../adapters.ts'
-import { stopProcess } from '../execution.ts'
+import { textList, type AdapterSpec } from '../adapters.ts'
+import { stopProcess, type Script } from '../execution.ts'
+import type { RunOptions } from '../run-lifecycle.ts'
 import type { Input } from '../ui.ts'
 import { executableField, optionalText, prepareExecutable, requiredText, windowsOnly } from './native.ts'
+import { profileOption } from './profile-options.ts'
+import { runSra, sraLaunch } from './sra.ts'
 
 const tasks = [
   { value: 'daily', label: '每日实训与奖励' }, { value: 'main', label: '完整运行' },
@@ -14,6 +17,14 @@ const tasks = [
   { value: 'divergent', label: '差分宇宙' }, { value: 'currencywars', label: '货币战争' },
   { value: 'universe', label: '模拟宇宙' },
 ]
+const m7aModules = tasks.map(item => ({ value: `m7a:${item.value}`, label: `三月七 · ${item.label}` }))
+const sraModules = [
+  { value: 'sra:start', label: 'SRA · 启动游戏与原生切号' },
+  { value: 'sra:power', label: 'SRA · 清体力' },
+  { value: 'sra:reward', label: 'SRA · 领取奖励' },
+  { value: 'sra:full', label: 'SRA · 完整运行所选档案' },
+]
+const modules = [...m7aModules, ...sraModules]
 const runIdPattern = /^\d{8}-\d{6}-[0-9a-f]{4}$/u
 const exitMessages: Record<number, string> = {
   1: '任务失败', 2: '启动参数无效', 3: '需先在三月七图形界面确认首次使用',
@@ -159,23 +170,84 @@ export async function runM7a(invoke: M7aCommand, waitForRecord: WaitRecord, inpu
   requireSuccess(finished, id)
 }
 
+export function hsrCombinedSteps(value: unknown) {
+  const steps = textList(value)
+  if (!steps.every(key => modules.some(task => task.value === key)) || steps.length !== new Set(steps).size) {
+    throw new Error('请选择有效且不重复的星穹铁道任务')
+  }
+  if (!steps.some(step => step.startsWith('m7a:')) || !steps.some(step => step.startsWith('sra:'))) {
+    throw new Error('双引擎流程须分别选择两个引擎的任务')
+  }
+  return steps
+}
+
+function sraConfig(config: Input): Input {
+  return config.engine === 'combined' ? { ...config, command: config.sraCommand } : config
+}
+
+async function runMarch(script: Script, task: string, options: RunOptions) {
+  const config = script.adapterConfig as Input ?? {}
+  const account = script.accountConfig as Input ?? {}
+  const command = requiredText(config, 'command', '三月七公开 CLI')
+  const cwd = requiredText(config, 'installRoot', '三月七安装目录')
+  await runM7a(commandAt(command, cwd), waitRecord, { task, uid: optionalText(account, 'uid') }, options.signal, options.log, options.started)
+}
+
+async function runCombined(script: Script, config: Input, options: RunOptions) {
+  const steps = hsrCombinedSteps(config.steps)
+  const linkedSra = { ...script, adapterConfig: sraConfig(config) }
+  let started = false
+  const moduleOptions: RunOptions = { ...options, started(message) {
+    if (started) return
+    started = true
+    options.started?.(message)
+  } }
+  for (const step of steps) {
+    options.signal.throwIfAborted()
+    options.log(modules.find(item => item.value === step)!.label)
+    const [engine, module] = step.split(':')
+    if (engine === 'sra') await runSra(linkedSra, moduleOptions, module as 'start' | 'power' | 'reward' | 'full')
+    else await runMarch(script, module, moduleOptions)
+  }
+}
+
 export const hsr: AdapterSpec = {
-  id: 'hsr', title: '崩坏：星穹铁道 · 三月七 CLI', group: '游戏专项', supports: windowsOnly,
-  description: '通过三月七公开 CLI 运行日常或周常任务。需完成上游客户端配置，且启动任务无需交互式 UAC。',
-  scriptFields: [executableField('三月七安装目录的 m7a.exe'), { key: 'task', label: '三月七任务', kind: 'select', options: tasks, default: 'daily', required: true }],
-  accountFields: [{ key: 'uid', label: '三月七原生账号 UID（可选）', hint: '使用三月七中已配置的 UID。留空使用当前登录身份。' }],
+  id: 'hsr', title: '崩坏：星穹铁道 · 三月七与 SRA', group: '游戏专项', supports: windowsOnly,
+  description: '运行三月七、SRA 或按指定顺序组合两个引擎的任务。请先完成原生游戏和账号设置。',
+  scriptFields: [{ key: 'engine', label: '运行引擎', kind: 'select', default: 'm7a', options: [
+    { value: 'm7a', label: '三月七' }, { value: 'sra', label: 'SRA' }, { value: 'combined', label: '三月七与 SRA 按序执行' },
+  ] }, executableField('主程序（双引擎时请选择 m7a.exe）'), { key: 'task', label: '三月七任务', kind: 'select', options: tasks, default: 'daily', required: true,
+    visibleWhen: { key: 'engine', equals: 'm7a' } },
+  { key: 'sraCommand', label: 'SRA-cli.exe', kind: 'hostpath', visibleWhen: { key: 'engine', equals: 'combined' } },
+  { key: 'sraProfile', label: 'SRA 原生配置', kind: 'select', source: 'hsr.sra-profiles', sourceBy: 'engine', sourceInputs: ['command', 'sraCommand'] },
+  { key: 'steps', label: '双引擎任务顺序', kind: 'multiselect', options: modules, visibleWhen: { key: 'engine', equals: 'combined' } }],
+  accountFields: [{ key: 'uid', label: '三月七原生账号 UID（可选）', hint: '使用三月七引擎时生效。留空使用当前登录身份。' },
+    profileOption('sraProfile', 'SRA 原生配置覆盖（可选）', 'hsr.sra-profiles', 'scriptId')],
   prepare: async input => {
+    const engine = optionalText(input, 'engine') || 'm7a'
+    if (engine === 'sra') {
+      const launch = await sraLaunch(input, {})
+      return { command: launch.command, installRoot: launch.cwd, engine, sraProfile: launch.sraProfile }
+    }
+    if (engine !== 'm7a' && engine !== 'combined') throw new Error('请选择支持的星穹铁道执行引擎')
     const paths = await prepareExecutable(input, '三月七公开 CLI', ['m7a.exe'])
+    if (engine === 'combined') {
+      const steps = hsrCombinedSteps(input.steps)
+      const second = await sraLaunch(sraConfig({ ...input, engine }), {})
+      return { ...paths, engine, steps, sraCommand: second.command, sraInstallRoot: second.cwd, sraProfile: second.sraProfile }
+    }
     const task = optionalText(input, 'task') || 'daily'
     if (!tasks.some(item => item.value === task)) throw new Error('请选择三月七支持的任务')
-    return { ...paths, task }
+    return { ...paths, engine, task }
+  },
+  async validateRun(script) {
+    const config = script.adapterConfig as Input ?? {}
+    if (config.engine === 'sra' || config.engine === 'combined') await sraLaunch(sraConfig(config), script.accountConfig as Input ?? {})
   },
   run: async (script, options) => {
     const config = script.adapterConfig as Input ?? {}
-    const account = script.accountConfig as Input ?? {}
-    const command = requiredText(config, 'command', '三月七公开 CLI')
-    const cwd = requiredText(config, 'installRoot', '三月七安装目录')
-    const task = requiredText(config, 'task', '三月七任务')
-    await runM7a(commandAt(command, cwd), waitRecord, { task, uid: optionalText(account, 'uid') }, options.signal, options.log, options.started)
+    if (config.engine === 'sra') return runSra(script, options)
+    if (config.engine === 'combined') return runCombined(script, config, options)
+    await runMarch(script, requiredText(config, 'task', '三月七任务'), options)
   },
 }

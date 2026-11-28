@@ -237,7 +237,7 @@ export function workspace(ctx: Context) {
       links: [{ label: '添加账号', href: `${base}/accounts/new`, primary: true }, ...(spec ? [{ label: '编辑托管', href: `${base}/edit` }] : []),
         ...(runnable ? [{ label: '新建运行', href: `/queues/new-run/script/${id}` }] : []),
         ...(canReconfigure ? [{ label: '配置执行插件', href: `${base}/reconfigure` }] : [])],
-      components: [...migrationPanel(script), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
+      components: [...migrationPanel(script), ...(spec?.detailComponents?.(script) ?? []), { type: 'table', title: '账号列表', query: 'accounts.list', queryInput: { scriptId: id }, columns: accountsColumns,
         rowActions: [{ label: '编辑', href: `${base}/accounts/{id}/edit` }, { label: '切换启用', id: 'accounts.toggle' }],
       }],
     }

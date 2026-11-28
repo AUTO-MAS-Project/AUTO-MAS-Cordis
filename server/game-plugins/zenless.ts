@@ -6,6 +6,9 @@ import type { AdapterSpec } from '../adapters.ts'
 import type { Script } from '../execution.ts'
 import type { Input } from '../ui.ts'
 import { executableField, existingPath, nativeAdapter, prepareExecutable, windowsOnly } from './native.ts'
+import { profileOption } from './profile-options.ts'
+
+const zenlessProgram = (input: Input) => prepareExecutable(input, 'OneDragon-RuntimeLauncher.exe', ['onedragon-runtimelauncher.exe'])
 
 function instanceIndex(value: unknown) {
   const instance = typeof value === 'string' && /^\d+$/u.test(value) ? Number(value) : value
@@ -13,7 +16,7 @@ function instanceIndex(value: unknown) {
   return instance
 }
 
-async function checkInstance(directory: string, instance: number) {
+async function zenlessConfiguration(directory: string) {
   const path = await existingPath(join(directory, 'config', 'one_dragon.yml'), '绝区零一条龙账号配置')
   let data: { instance_list?: unknown; instance_run?: unknown }
   try {
@@ -22,20 +25,31 @@ async function checkInstance(directory: string, instance: number) {
     data = value
   } catch { throw new Error('绝区零一条龙账号配置无法读取或格式无效') }
   if (!Array.isArray(data.instance_list)) throw new Error('绝区零一条龙账号配置缺少实例列表')
-  const instances = data.instance_list.filter((item): item is { idx: number; active?: unknown } =>
-    !!item && typeof item === 'object' && Number.isSafeInteger(item.idx))
+  const instances = data.instance_list.filter((item): item is { idx: number; active?: unknown; name?: unknown } =>
+    !!item && typeof item === 'object' && Number.isSafeInteger(item.idx) && item.idx >= 1)
+  return { instances, onlyActive: 'instance_run' in data && data.instance_run !== '全部实例' }
+}
+
+export async function zenlessInstances(input: Input) {
+  const { instances, onlyActive } = await zenlessConfiguration((await zenlessProgram(input)).installRoot)
+  return instances.filter(item => (!onlyActive || item.active === true) && instances.filter(candidate => candidate.idx === item.idx).length === 1)
+    .map(item => ({ value: item.idx, label: `${item.idx} · ${typeof item.name === 'string' && item.name.trim() ? item.name : '实例'}` }))
+}
+
+async function checkInstance(directory: string, instance: number) {
+  const { instances, onlyActive } = await zenlessConfiguration(directory)
   const matches = instances.filter(item => item.idx === instance)
   if (!matches.length) throw new Error(`绝区零一条龙实例 ${instance} 不存在`)
   if (matches.length > 1) throw new Error(`绝区零一条龙实例编号 ${instance} 重复`)
   const active = instances.filter(item => item.active === true)
   if (active.length !== 1) throw new Error('请在绝区零一条龙中设置一个当前实例')
-  if ('instance_run' in data && data.instance_run !== '全部实例' && active[0].idx !== instance) {
+  if (onlyActive && active[0].idx !== instance) {
     throw new Error('绝区零一条龙设置为「仅运行当前」时，所选实例必须是当前实例')
   }
 }
 
 async function prepareZenless(input: Input, override?: unknown) {
-  const paths = await prepareExecutable(input, 'OneDragon-RuntimeLauncher.exe', ['onedragon-runtimelauncher.exe'])
+  const paths = await zenlessProgram(input)
   const instance = instanceIndex(override ?? input.instance ?? 1)
   await checkInstance(paths.installRoot, instance)
   return { ...paths, instance }
@@ -90,8 +104,8 @@ const runZenless = nativeAdapter(zenlessLaunch)
 export const zenless: AdapterSpec = {
   id: 'zenless', title: '绝区零 · 原生一条龙', group: '游戏专项', supports: windowsOnly,
   description: '使用 OneDragon 集成启动器运行指定实例，结束后由一条龙关闭游戏。',
-  scriptFields: [executableField('OneDragon-RuntimeLauncher.exe'), { key: 'instance', label: '默认一条龙实例编号', kind: 'number', default: 1 }],
-  accountFields: [{ key: 'instance', label: '一条龙实例编号覆盖（可选）', kind: 'number' }],
+  scriptFields: [executableField('OneDragon-RuntimeLauncher.exe'), { ...profileOption('instance', '默认一条龙实例', 'zenless.instances', 'command', true), default: 1 }],
+  accountFields: [profileOption('instance', '一条龙实例覆盖（可选）', 'zenless.instances', 'scriptId')],
   prepare: prepareZenless,
   validateRun: validateZenlessRun,
   async run(script, options) {

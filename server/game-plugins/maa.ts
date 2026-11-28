@@ -10,6 +10,7 @@ import { runProcess, type Script } from '../execution.ts'
 import type { RunOptions } from '../run-lifecycle.ts'
 import type { Input } from '../ui.ts'
 import { configName, existingPath, optionalText } from './native.ts'
+import { profileOption, profilesIn } from './profile-options.ts'
 
 const fileExtensions = ['.json', '.toml', '.yaml', '.yml']
 const executableNames = ['maa', 'maa.exe', 'maa-cli', 'maa-cli.exe']
@@ -61,6 +62,13 @@ async function commandPath(value: string) {
   }
   if (gui) throw new Error('当前路径是 Windows 图形版 MAA.exe，请选择独立的 maa-cli 可执行文件')
   throw new Error('找不到 maa-cli 可执行文件，请设置路径或将 maa/maa-cli 加入 PATH')
+}
+
+export async function maaProfiles(input: Input, type: 'tasks' | 'profiles') {
+  const configured = optionalText(input, 'configRoot')
+  const command = configured ? '' : await commandPath(optionalText(input, 'command') || 'maa')
+  const base = configured || (await exec(command, ['dir', 'config'], { windowsHide: true, timeout: 8000 })).stdout.trim()
+  return profilesIn(join(await existingPath(base, 'maa-cli 配置目录', true), type), fileExtensions)
 }
 
 async function findConfig(directory: string, name: string, label: string, required = true) {
@@ -120,7 +128,7 @@ async function resolveMaaRun(script: Script, signal?: AbortSignal) {
   }
   const query = async (args: string[], label: string) => {
     try {
-      const { stdout } = await exec(command, args, { cwd, env: { ...process.env, ...env }, signal, windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
+      const { stdout } = await exec(command, args, { cwd, env: { ...process.env, ...script.env, ...env }, signal, windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
       return stdout.trim()
     } catch {
       signal?.throwIfAborted()
@@ -163,7 +171,7 @@ export async function validateMaaRun(script: Script, signal?: AbortSignal) {
 async function runMaa(script: Script, options: RunOptions) {
   const { loginAccount, task, ...run } = await resolveMaaRun(script, options.signal)
   // maa-cli emits task progress at Info, above its default Warn filter.
-  const launch = { ...script, ...run, env: { ...run.env, MAA_LOG: 'info' } }
+  const launch = { ...script, ...run, env: { ...script.env, ...run.env, MAA_LOG: 'info' } }
   if (!task) return runProcess(launch, options)
   const directory = await mkdtemp(join(tmpdir(), 'masc-maa-task-'))
   const path = join(directory, 'task.json')
@@ -192,8 +200,8 @@ export const maa: AdapterSpec = {
   ],
   accountFields: [
     { key: 'loginAccount', label: '登录账号', hint: '填写已登录账号的唯一识别值或尾号。调度时会为任务文件中的 StartUp 生成临时切号设置。' },
-    { key: 'task', label: '任务文件名覆盖（可选）', hint: '需要切号时可为此账号选择对应的任务文件。' },
-    { key: 'profile', label: '设备配置名覆盖（可选）' },
+    { ...profileOption('task', '任务文件名覆盖（可选）', 'maa.tasks', 'scriptId'), hint: '需要切号时可为此账号选择对应的任务文件。' },
+    profileOption('profile', '设备配置名覆盖（可选）', 'maa.profiles', 'scriptId'),
   ],
   prepare: async input => {
     const rawCommand = optionalText(input, 'command')

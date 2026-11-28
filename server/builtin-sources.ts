@@ -20,6 +20,8 @@ export const builtinSources: Record<string, string> = {
   m9a: './builtin-plugins/adapter-m9a.ts',
   mss: './builtin-plugins/adapter-mss.ts',
   hsr: './builtin-plugins/adapter-hsr.ts',
+  maaend: './builtin-plugins/adapter-maaend.ts',
+  src: './builtin-plugins/adapter-src.ts',
   'node-module': './builtin-plugins/adapter-node-module.ts',
   'maa-updates': './builtin-plugins/maa-updates.ts',
   'maafw-projects': './builtin-plugins/maafw-projects.ts',
@@ -44,7 +46,7 @@ export const builtinSources: Record<string, string> = {
   auth: './builtin-plugins/auth.ts',
 }
 
-const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'node-module'])
+const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src', 'node-module'])
 
 export function builtinPackageName(id: string) {
   return `@auto-masc/${adapters.has(id) ? 'adapter-' : ''}${id}`

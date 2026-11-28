@@ -41,6 +41,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-masc/adapter-maaend@workspace:packages/plugins/maaend":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/adapter-maaend@workspace:packages/plugins/maaend"
+  languageName: unknown
+  linkType: soft
+
 "@auto-masc/adapter-maafw@workspace:*, @auto-masc/adapter-maafw@workspace:packages/plugins/maafw":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-maafw@workspace:packages/plugins/maafw"
@@ -68,6 +74,12 @@ __metadata:
 "@auto-masc/adapter-okww@workspace:*, @auto-masc/adapter-okww@workspace:packages/plugins/okww":
   version: 0.0.0-use.local
   resolution: "@auto-masc/adapter-okww@workspace:packages/plugins/okww"
+  languageName: unknown
+  linkType: soft
+
+"@auto-masc/adapter-src@workspace:packages/plugins/src":
+  version: 0.0.0-use.local
+  resolution: "@auto-masc/adapter-src@workspace:packages/plugins/src"
   languageName: unknown
   linkType: soft
 

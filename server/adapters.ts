@@ -5,7 +5,7 @@ import { stat } from 'node:fs/promises'
 import type { Feature } from './features.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
-import type { Field, Input, UiRegistry } from './ui.ts'
+import type { Component, Field, Input, UiRegistry } from './ui.ts'
 import type { MaaRunInput } from './maa/project.ts'
 
 export type AdapterSpec = {
@@ -13,6 +13,7 @@ export type AdapterSpec = {
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
   prepare?: (input: Input) => Record<string, unknown> | Promise<Record<string, unknown>>
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
+  detailComponents?: (script: Script) => Component[]
   supports?: () => string | undefined
 }
 

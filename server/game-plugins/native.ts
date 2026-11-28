@@ -1,13 +1,18 @@
 import { open, readdir, realpath, stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import type { Adapter } from '../execution.ts'
+import { execFile, spawn } from 'node:child_process'
+import type { Adapter, Script } from '../execution.ts'
 import { runProcess } from '../execution.ts'
+import type { RunOptions } from '../run-lifecycle.ts'
 import type { Field, Input } from '../ui.ts'
 
-type NativeLogs = {
+type LogFiles = {
   directory: string
   filenames: RegExp
+}
+
+type NativeLogs = LogFiles & {
   success: RegExp
   failure?: RegExp
   terminal?: RegExp
@@ -66,9 +71,37 @@ export async function prepareExecutable(input: Input, label: string, names: stri
   return { command, installRoot: dirname(command) }
 }
 
+export async function assertWindowsProgramIdle(command: string, signal: AbortSignal) {
+  signal.throwIfAborted()
+  const pidList = await new Promise<string>((resolve, reject) => execFile('powershell.exe', [
+    '-NoProfile', '-NonInteractive', '-Command', [
+      '$ErrorActionPreference = "Stop"',
+      '$name = [System.IO.Path]::GetFileNameWithoutExtension($env:MAS_NATIVE_PROGRAM)',
+      'Get-Process | Where-Object { $_.ProcessName -eq $name -and (!$_.Path -or $_.Path -eq $env:MAS_NATIVE_PROGRAM) } | Select-Object -ExpandProperty Id',
+    ].join('\n'),
+  ], { env: { ...process.env, MAS_NATIVE_PROGRAM: command }, windowsHide: true, signal, timeout: 8000 }, (error, stdout) => {
+    if (error) reject(new Error(`无法检查 ${basename(command)} 是否已打开`, { cause: error }))
+    else resolve(stdout)
+  }))
+  if (pidList.trim()) throw new Error(`请先关闭正在运行的 ${basename(command)}`)
+}
+
+export async function openNativeEditor(command: string, cwd: string, close?: () => void) {
+  const unavailable = windowsOnly()
+  if (unavailable) throw new Error(unavailable)
+  await assertWindowsProgramIdle(command, AbortSignal.timeout(10_000))
+  const process = spawn(command, [], { cwd, detached: true, stdio: 'ignore', shell: false })
+  if (close) process.once('close', close)
+  await new Promise<void>((resolve, reject) => {
+    process.once('spawn', resolve)
+    process.once('error', reject)
+  })
+  process.unref()
+}
+
 type LogCursor = { id: string; offset: number; decoder: StringDecoder; partial: string }
 
-async function followLogs(spec: NativeLogs, consume: (line: string) => void) {
+async function followLogs(spec: LogFiles, consume: (line: string) => void) {
   const cursors = new Map<string, LogCursor>()
 
   async function scan(baseline: boolean) {
@@ -116,56 +149,74 @@ async function followLogs(spec: NativeLogs, consume: (line: string) => void) {
   }
 }
 
+export type NativeObservation = {
+  consume(line: string, source: 'process' | 'file'): void
+  readonly complete: boolean
+  finish(processError?: unknown): void
+}
+
+export async function runObservedProcess(script: Script, options: RunOptions, files: LogFiles, observation: NativeObservation, closeOnCompletion = false) {
+  let completedAt: number | undefined
+  const completion = new AbortController()
+  const signal = closeOnCompletion ? AbortSignal.any([options.signal, completion.signal]) : options.signal
+  const consume = (line: string, source: 'process' | 'file') => {
+    options.log(line)
+    observation.consume(line, source)
+    if (observation.complete) completedAt ??= Date.now()
+  }
+  const scan = await followLogs(files, line => consume(line, 'file'))
+  let pending: Promise<void> | undefined
+  let logError: unknown
+  const interval = setInterval(() => {
+    if (pending || logError) return
+    pending = scan().then(() => {
+      if (closeOnCompletion && completedAt !== undefined && Date.now() - completedAt >= 1500) {
+        completion.abort(new Error('上游任务已结束'))
+      }
+    }).catch(error => { logError = error }).finally(() => { pending = undefined })
+  }, 500)
+  let processError: unknown
+  try {
+    await runProcess(script, { ...options, signal, log: line => consume(line, 'process') })
+  } catch (error) {
+    processError = error
+  } finally {
+    clearInterval(interval)
+    await pending
+  }
+  options.signal.throwIfAborted()
+  if (logError) throw logError
+  await scan(true)
+  observation.finish(processError === completion.signal.reason ? undefined : processError)
+}
+
 export function nativeAdapter(builder: LaunchBuilder): Adapter {
   return async (script, options) => {
     options.signal.throwIfAborted()
     const launch = await builder(script.adapterConfig as Input ?? {}, script.accountConfig as Input ?? {})
     const { logs, ...command } = launch
-    const processScript = { ...script, ...command, env: command.env }
+    const processScript = { ...script, ...command, env: { ...script.env, ...command.env } }
     if (!logs) return runProcess(processScript, options)
 
     let success = false
     let terminal = !logs.terminal
     let failure: string | undefined
-    let completedAt: number | undefined
-    const completion = new AbortController()
-    const signal = logs.closeOnCompletion ? AbortSignal.any([options.signal, completion.signal]) : options.signal
-    const consume = (line: string) => {
-      options.log(line)
-      if (logs.success.test(line)) {
-        success = true
-        if (logs.successClearsFailure) failure = undefined
-      }
-      terminal ||= Boolean(logs.terminal?.test(line))
-      if (logs.failure?.test(line)) failure = line.slice(0, 400)
-      if (success && terminal) completedAt ??= Date.now()
-    }
-    const scan = await followLogs(logs, consume)
-    let pending: Promise<void> | undefined
-    let logError: unknown
-    const interval = setInterval(() => {
-      if (pending || logError) return
-      pending = scan().then(() => {
-        // Let the upstream completion action finish before stopping our child.
-        if (logs.closeOnCompletion && completedAt !== undefined && Date.now() - completedAt >= 1500) {
-          completion.abort(new Error('上游任务已完成'))
+    return runObservedProcess(processScript, options, logs, {
+      consume(line, source) {
+        if (source !== 'file') return
+        if (logs.success.test(line)) {
+          success = true
+          if (logs.successClearsFailure) failure = undefined
         }
-      }).catch(error => { logError = error }).finally(() => { pending = undefined })
-    }, 500)
-    let processError: unknown
-    try {
-      await runProcess(processScript, { ...options, signal })
-    } catch (error) {
-      processError = error
-    } finally {
-      clearInterval(interval)
-      await pending
-    }
-    options.signal.throwIfAborted()
-    if (logError) throw logError
-    await scan(true)
-    if (failure) throw new Error(failure)
-    if (processError && processError !== completion.signal.reason) throw processError
-    if (!success || !terminal) throw new Error('上游日志未报告完成，请查看上游配置与本次运行日志')
+        terminal ||= Boolean(logs.terminal?.test(line))
+        if (logs.failure?.test(line)) failure = line.slice(0, 400)
+      },
+      get complete() { return success && terminal },
+      finish(processError) {
+        if (failure) throw new Error(failure)
+        if (processError) throw processError
+        if (!success || !terminal) throw new Error('上游日志未报告完成，请查看上游配置与本次运行日志')
+      },
+    }, logs.closeOnCompletion)
   }
 }

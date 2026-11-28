@@ -162,6 +162,25 @@ export class Runner {
 
   defaultTimeout() { return this.options.defaultTimeoutSeconds ?? 3600 }
 
+  private conflict(key: string) {
+    if (this.claimed.has(key)) return true
+    if (!key.startsWith('path:')) return false
+    const withSeparator = (path: string) => path.endsWith(sep) ? path : path + sep
+    return [...this.claimed].some(held => held.startsWith('path:') && (held.startsWith(withSeparator(key)) || key.startsWith(withSeparator(held))))
+  }
+
+  claimInstallation(path: string): () => void {
+    if (!this.accepting || this.startsPaused) throw new Error('任务执行服务当前无法接纳维护操作')
+    const key = 'path:' + canonicalPath(path)
+    if (this.conflict(key)) throw new Error('安装目录已被其他操作占用')
+    this.claimed.add(key)
+    let held = true
+    return () => {
+      if (held) this.claimed.delete(key)
+      held = false
+    }
+  }
+
   start(input: Script): { run: Run; done: Promise<Run> } {
     if (!this.accepting) throw new Error('执行服务正在退出')
     if (this.startsPaused) throw new Error('插件正在热重载，请稍后启动任务')
@@ -179,9 +198,7 @@ export class Runner {
     const handle = config?.windowHandle || script.windowHandle
     if (typeof handle === 'number' && handle > 0) keys.push(`win32:${handle}`)
     keys.push(...(this.lifecycle.resourceKeys?.(script) ?? []))
-    if (keys.some(key => this.claimed.has(key) || (key.startsWith('path:') && [...this.claimed].some(held =>
-      held.startsWith('path:') && (held.startsWith(key.endsWith(sep) ? key : key + sep) || key.startsWith(held.endsWith(sep) ? held : held + sep)),
-    )))) throw new Error('脚本、工作目录或设备已被占用')
+    if (keys.some(key => this.conflict(key))) throw new Error('脚本、工作目录或设备已被占用')
     const run: Run = { id: randomUUID(), name: script.name, scriptId: script.id, status: 'running', started: new Date().toISOString(), logs: [], stages: [],
       workflow: script.workflow && Object.freeze(script.workflow) }
     this.store.put('runs', run)
@@ -309,7 +326,7 @@ export class Runner {
     task.controller.abort(new Error('用户停止任务'))
   }
 
-  busy(): boolean { return this.active.size > 0 }
+  busy(): boolean { return this.active.size > 0 || this.claimed.size > 0 }
 
   get startsPaused(): boolean { return this.startPauses.size > 0 || this.lifecycle.startsPaused?.() === true }
 
