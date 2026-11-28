@@ -1,5 +1,6 @@
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { adbEnvironment } from '../emulator-managers.ts';
 import { readLines, terminateTree } from './process.ts';
 import type { RunOptions } from '../run-lifecycle.ts';
 import type { MaaRunInput } from './project.ts';
@@ -14,12 +15,19 @@ type WorkerMessage =
 
 const workerPath = fileURLToPath(new URL('./worker.ts', import.meta.url));
 
-export async function runMaa(input: MaaRunInput, { signal, log, started }: RunOptions): Promise<void> {
+export async function runMaa(input: MaaRunInput, options: RunOptions): Promise<void> {
+  const { signal, log, started, launchProcess } = options;
   signal.throwIfAborted();
+  const env = { ...adbEnvironment(input.adbServerPort), ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+  if (launchProcess) {
+    await launchProcess({ command: process.execPath, args: [workerPath, '--mas-stdio'], env,
+      stdin: JSON.stringify({ type: 'run', input }) }, options);
+    return;
+  }
   await new Promise<void>((resolve, reject) => {
     const worker = fork(workerPath, [], {
       detached: process.platform !== 'win32',
-      env: process.versions.electron ? { ...process.env, ELECTRON_RUN_AS_NODE: '1' } : process.env,
+      env: { ...process.env, ...env },
       execArgv: [],
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],

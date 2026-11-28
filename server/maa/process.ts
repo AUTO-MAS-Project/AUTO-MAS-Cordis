@@ -2,6 +2,14 @@ import { execFile } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 
+export function isPythonCommand(command: string) {
+  return /^python3?(?:\.exe)?$/iu.test(command);
+}
+
+export function isNodeCommand(command: string) {
+  return /^node(?:\.exe)?$/iu.test(command);
+}
+
 export function readLines(stream: Readable | null, onLine: (line: string) => void): void {
   if (stream) createInterface({ input: stream }).on('line', (line) => { if (line) onLine(line); });
 }

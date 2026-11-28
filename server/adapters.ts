@@ -1,5 +1,7 @@
 import type { Context } from 'cordis'
 import { fileURLToPath } from 'node:url'
+import { isAbsolute } from 'node:path'
+import { stat } from 'node:fs/promises'
 import type { Feature } from './features.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
@@ -89,25 +91,44 @@ const general: AdapterSpec = {
 
 export const maaFields: Field[] = [
   { key: 'projectPath', label: '项目目录', kind: 'hostpath', directory: true, required: true, hint: '包含 interface.json 的 ProjectInterface V2 项目。' },
-  { key: 'controller', label: '控制器', hint: '留空时使用项目中首个可用控制器。' },
-  { key: 'resource', label: '资源', hint: '留空时使用控制器的首个可用资源。' },
-  { key: 'tasks', label: '任务名称（每行一项）', kind: 'textarea', hint: '留空时执行项目默认勾选的任务。' },
+  { key: 'controller', label: '控制器', kind: 'select', source: 'maafw.controllers', sourceBy: 'projectPath', hint: '留空时使用项目中首个可用控制器。' },
+  { key: 'resource', label: '资源', kind: 'select', source: 'maafw.resources', sourceBy: 'projectPath', sourceInputs: ['controller'], hint: '留空时使用控制器的首个可用资源。' },
+  { key: 'preset', label: '项目预设', kind: 'select', source: 'maafw.presets', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '使用上游预设的任务顺序和任务选项。下方可自选任务队列。' },
+  { key: 'tasks', label: '任务队列', kind: 'multiselect', source: 'maafw.tasks', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '留空时执行所选预设的任务，或项目默认勾选的任务。' },
   { key: 'address', label: 'ADB 设备地址' },
   { key: 'adbPath', label: 'ADB 可执行文件', kind: 'hostpath' },
   { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number' },
-  { key: 'projectOptions', label: 'ProjectInterface 选项（JSON 对象）', kind: 'textarea' },
+  { key: 'agentPython', label: 'Agent Python（可选）', kind: 'hostpath', hint: '使用默认 Python，或在 MaaFramework 项目管理中准备独立运行环境后选择其解释器。' },
+  { key: 'agentNodeRoot', label: 'Node Agent 环境（可选）', kind: 'hostpath', directory: true, hint: '选择项目管理返回的环境目录。更新项目代码或 npm 锁文件后，请重新准备环境。' },
+  { key: 'nativePython', label: '原生运行器 Python（可选）', kind: 'hostpath', hint: '选择装有与项目库同版本 maafw 绑定的 Python。两项留空时使用随包 Node SDK。' },
+  { key: 'nativeLibraries', label: '项目原生库目录（可选）', kind: 'hostpath', directory: true, hint: '与上面的解释器一并设置。可在项目管理检查绑定与原生库版本。' },
+  { key: 'projectOptions', label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'] },
 ]
+
+export function maaFieldsFor(adapter: string) {
+  return maaFields.map(field => field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
+}
 
 export async function prepareMaa(input: Input) {
   const projectPath = optionalText(input.projectPath)
   const controller = optionalText(input.controller) || undefined
   const resource = optionalText(input.resource) || undefined
+  const preset = optionalText(input.preset) || undefined
   const tasks = textList(input.tasks)
   const raw = input.projectOptions
+  const agentPython = optionalText(input.agentPython) || undefined
+  const agentNodeRoot = optionalText(input.agentNodeRoot) || undefined
+  if (agentPython && (!isAbsolute(agentPython) || !await stat(agentPython).then(item => item.isFile(), () => false))) {
+    throw new Error('请选择可用的 Agent Python 程序绝对路径')
+  }
+  const nativePython = optionalText(input.nativePython) || undefined
+  const nativeLibraries = optionalText(input.nativeLibraries) || undefined
+  if (nativePython || nativeLibraries) await (await import('./maa/native-runtime.ts')).nativeRuntimePaths(nativePython, nativeLibraries)
   const projectOptions: MaaRunInput['options'] = typeof raw === 'string' && raw.trim() ? JSON.parse(raw) : typeof raw === 'object' && raw ? raw as MaaRunInput['options'] : undefined
   if (projectOptions && Array.isArray(projectOptions)) throw new Error('PI 选项必须为 JSON 对象')
   const { inspectProject, loadProject, planRun } = await import('./maa/project.ts')
   const schema = await inspectProject(projectPath)
+  if (agentNodeRoot) await (await import('./maa/node-agent-path.ts')).readNodeAgentEnvironment(agentNodeRoot, schema.projectPath)
   if (projectOptions) {
     for (const option of schema.options) {
       const values = projectOptions[option.name]
@@ -115,19 +136,22 @@ export async function prepareMaa(input: Input) {
       if (option.inputs.some(input => input.password && Object.hasOwn(values, input.name))) throw new Error('当前版本无法安全保存 MaaFramework 密码选项')
     }
   }
-  if (tasks.length || schema.tasks.some(task => task.defaultCheck) || projectOptions) {
-    planRun(await loadProject(projectPath), { projectPath, controller, resource, tasks: tasks.length ? tasks : undefined, options: projectOptions })
+  if (preset || tasks.length || schema.tasks.some(task => task.defaultCheck) || projectOptions) {
+    planRun(await loadProject(projectPath), { projectPath, controller, resource, preset, tasks: tasks.length ? tasks : undefined, options: projectOptions })
   }
-  return { projectPath, controller, resource, tasks, projectOptions, address: optionalText(input.address) || undefined,
+  return { projectPath, controller, resource, preset, tasks, projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries, address: optionalText(input.address) || undefined,
     adbPath: optionalText(input.adbPath) || undefined, windowHandle: input.windowHandle ? Number(input.windowHandle) : undefined }
 }
 
 const runMaaProject: Adapter = async (script, config) => {
-  const { runMaa } = await import('./maa/index.ts')
+  const { runMaaSelected } = await import('./maa/native-runtime.ts')
   const tasks = script.tasks as string[] | undefined
-  await runMaa({ projectPath: optionalText(script.projectPath), controller: optionalText(script.controller) || undefined,
-    resource: optionalText(script.resource) || undefined, tasks: tasks?.length ? tasks : undefined,
+  await runMaaSelected({ projectPath: optionalText(script.projectPath), controller: optionalText(script.controller) || undefined,
+    resource: optionalText(script.resource) || undefined, preset: optionalText(script.preset) || undefined, tasks: tasks?.length ? tasks : undefined,
     adbPath: optionalText(script.adbPath) || undefined, address: optionalText(script.address) || undefined,
+    adbServerPort: typeof script.adbServerPort === 'number' ? script.adbServerPort : undefined, agentPython: optionalText(script.agentPython) || undefined,
+    agentNodeRoot: optionalText(script.agentNodeRoot) || undefined,
+    nativePython: optionalText(script.nativePython) || undefined, nativeLibraries: optionalText(script.nativeLibraries) || undefined,
     windowHandle: script.windowHandle as number, options: script.projectOptions as MaaRunInput['options'] }, config)
 }
 

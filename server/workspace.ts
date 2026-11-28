@@ -18,7 +18,7 @@ function initial(input: Input, fields: Field[]): Record<string, EditorValue> {
   for (const field of fields) {
     const data = input[field.key]
     if (field.kind === 'password' || data == null) continue
-    if (field.kind === 'textarea' && typeof data === 'object') value[field.key] = JSON.stringify(data, null, 2)
+    if ((field.kind === 'textarea' || field.kind === 'json-object') && typeof data === 'object') value[field.key] = JSON.stringify(data, null, 2)
     else if (typeof data === 'number' || typeof data === 'boolean' || typeof data === 'string') value[field.key] = data
     else if (Array.isArray(data) && data.every(item => typeof item === 'string')) value[field.key] = data
   }

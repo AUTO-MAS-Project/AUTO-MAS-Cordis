@@ -26,7 +26,10 @@ export type RunOptions = {
   report?: ReportStage
   started?: (message?: string) => void
   output?: (value: unknown) => void
+  launchProcess?: (input: RunProcessInput, options: RunOptions) => Promise<void>
 }
+
+export type RunProcessInput = Pick<Script, 'command' | 'args' | 'cwd' | 'env'> & { stdin?: string }
 
 export type PreparedTargets = { script: Script; close: () => Promise<void> }
 export type TargetRunOptions = Pick<RunOptions, 'signal' | 'log' | 'report'> & { claimAdb?: (address: string, serverPort?: number) => void }

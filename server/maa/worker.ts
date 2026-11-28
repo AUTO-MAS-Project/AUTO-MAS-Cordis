@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { loadProject, planRun, projectPath } from './project.ts';
 import type { MaaRunInput } from './project.ts';
-import { readLines, terminateTree } from './process.ts';
+import { bindNodeAgent, readNodeAgentEnvironment } from './node-agent-path.ts';
+import { isPythonCommand, readLines, terminateTree } from './process.ts';
 
 type WorkerRequest = { type: 'run'; input: MaaRunInput } | { type: 'stop' };
 type ProjectCommand = { executable: string; args: string[] };
@@ -52,9 +54,10 @@ function startProjectCommand(
   environment: NodeJS.ProcessEnv,
   label: string,
   terminateOnAbort: boolean,
+  agentPython?: string,
 ) {
   signal.throwIfAborted();
-  const executable = resolveCommand(directory, command.executable);
+  const executable = agentPython && isPythonCommand(command.executable) ? agentPython : resolveCommand(directory, command.executable);
   const env = { ...process.env, ...environment };
   delete env.ELECTRON_RUN_AS_NODE;
   const child = spawn(executable, args, {
@@ -189,6 +192,7 @@ function cleanup(action: () => void) {
 async function execute(input: MaaRunInput): Promise<void> {
   const project = await loadProject(input.projectPath);
   const plan = planRun(project, input);
+  const nodeAgent = input.agentNodeRoot && await readNodeAgentEnvironment(input.agentNodeRoot, project.directory) || undefined;
   signal.throwIfAborted();
   const sdk = await loadSDK();
   sdk.Global.stdout_level = 'Warn';
@@ -200,9 +204,10 @@ async function execute(input: MaaRunInput): Promise<void> {
   for (const [index, pretask] of plan.pretasks.entries()) {
     const label = `Pretask ${index + 1}`;
     log(`${label} starting`);
-    const args = expandArgs(pretask.args, project.directory);
+    const command = bindNodeAgent(pretask, project.directory, nodeAgent);
+    const args = expandArgs(command.args, command.directory);
     if (pretask.optionArgument) args.push(pretask.optionArgument);
-    const { outcome } = startProjectCommand(pretask, args, project.directory, environment, label, true);
+    const { outcome } = startProjectCommand(command, args, command.directory, environment, label, true, input.agentPython);
     const completed = await outcome;
     signal.throwIfAborted();
     if (completed.code !== 0 || completed.error) throw commandFailure(label, completed);
@@ -253,8 +258,9 @@ async function execute(input: MaaRunInput): Promise<void> {
       client.register_tasker_sink(tasker);
       const label = `Agent ${index + 1}`;
       log(`${label} starting`);
-      const args = [...expandArgs(agent.args, project.directory), client.identifier];
-      const spawned = startProjectCommand(agent, args, project.directory, environment, label, false);
+      const command = bindNodeAgent(agent, project.directory, nodeAgent);
+      const args = [...expandArgs(command.args, command.directory), client.identifier];
+      const spawned = startProjectCommand(command, args, command.directory, environment, label, false, input.agentPython);
       agents.push(spawned);
       void spawned.outcome.then((outcome) => {
         if (!cleaning && !signal.aborted) {
@@ -306,17 +312,41 @@ async function finish(message: object, code: number) {
   else process.exit(code);
 }
 
-process.on('message', (request: WorkerRequest) => {
+const stdio = !process.connected && process.argv.includes('--mas-stdio');
+function handleRequest(request: WorkerRequest) {
   if (request.type === 'stop') stop();
   if (request.type === 'run' && !running) {
     running = true;
     void execute(request.input).then(
       () => finish({ type: 'done' }, 0),
-      (error: unknown) => finish({ type: 'failed', error: error instanceof Error ? error.message : String(error) }, 1),
+      (error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (stdio) log(message);
+        return finish({ type: 'failed', error: message }, 1);
+      },
     );
   }
-});
-process.once('disconnect', () => {
+}
+function disconnected() {
   stop();
   setTimeout(() => process.exit(1), 4_000).unref();
-});
+}
+if (stdio) {
+  const commands = createInterface({ input: process.stdin });
+  commands.on('line', line => {
+    try {
+      if (Buffer.byteLength(line) > 256 * 1024) throw new Error('MaaFramework worker input is too large.');
+      const message = JSON.parse(line) as WorkerRequest;
+      if (message?.type !== 'run' && message?.type !== 'stop') throw new Error('MaaFramework worker input is invalid.');
+      handleRequest(message);
+    } catch (error) {
+      log(error instanceof Error ? error.message : String(error));
+      if (running) disconnected();
+      else void finish({ type: 'failed' }, 1);
+    }
+  });
+  commands.once('close', disconnected);
+} else {
+  process.on('message', handleRequest);
+  process.once('disconnect', disconnected);
+}

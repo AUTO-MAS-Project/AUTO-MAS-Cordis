@@ -1,5 +1,5 @@
-import { maaFields, optionalText, prepareMaa, textList, type AdapterSpec } from '../adapters.ts'
-import { runMaa } from '../maa/index.ts'
+import { maaFieldsFor, optionalText, prepareMaa, textList, type AdapterSpec } from '../adapters.ts'
+import { runMaaSelected } from '../maa/native-runtime.ts'
 import { loadProject, planRun, type MaaRunInput } from '../maa/project.ts'
 import type { Input } from '../ui.ts'
 
@@ -19,17 +19,21 @@ function runInput(config: Input, plannedTasks?: unknown): MaaRunInput {
   const tasks = textList(plannedTasks ?? config.tasks)
   return {
     projectPath: optionalText(config.projectPath), controller: optionalText(config.controller) || undefined,
-    resource: optionalText(config.resource) || undefined, tasks: tasks.length ? tasks : undefined,
+    resource: optionalText(config.resource) || undefined, preset: optionalText(config.preset) || undefined, tasks: tasks.length ? tasks : undefined,
     options: config.projectOptions as MaaRunInput['options'], adbPath: optionalText(config.adbPath) || undefined,
     address: optionalText(config.address) || undefined, windowHandle: config.windowHandle as number | undefined,
+    adbServerPort: typeof config.adbServerPort === 'number' ? config.adbServerPort : undefined,
+    agentPython: optionalText(config.agentPython) || undefined,
+    agentNodeRoot: optionalText(config.agentNodeRoot) || undefined,
+    nativePython: optionalText(config.nativePython) || undefined, nativeLibraries: optionalText(config.nativeLibraries) || undefined,
   }
 }
 
-export function maaFlavorRuntime(decorate: Decorate): Pick<AdapterSpec, 'usesPlan' | 'scriptFields' | 'prepare' | 'run'> {
+export function maaFlavorRuntime(id: string, decorate: Decorate): Pick<AdapterSpec, 'usesPlan' | 'scriptFields' | 'prepare' | 'run'> {
   return {
     usesPlan: true,
-    scriptFields: maaFields.map(field => field.key === 'tasks' ? {
-      ...field, required: true, hint: '填写上游 ProjectInterface 的任务名称。账号可以通过任务计划覆盖此列表。',
+    scriptFields: maaFieldsFor(id).map(field => field.key === 'tasks' ? {
+      ...field, hint: '留空时使用项目预设或默认任务。账号可以通过任务计划覆盖此列表。',
     } : field),
     prepare: async values => {
       const config = await prepareMaa(values)
@@ -41,8 +45,8 @@ export function maaFlavorRuntime(decorate: Decorate): Pick<AdapterSpec, 'usesPla
       options.signal.throwIfAborted()
       const input = runInput({ ...script, ...script.adapterConfig as Input | undefined }, script.tasks)
       const project = await loadProject(input.projectPath)
-      const decorated = decorate(project, input, script.accountConfig as Input ?? {}, Boolean(script.gameId))
-      await runMaa(decorated, options)
+      const decorated = decorate(project, { ...input, projectPath: project.path }, script.accountConfig as Input ?? {}, Boolean(script.gameId))
+      await runMaaSelected(decorated, options)
     },
   }
 }

@@ -1,7 +1,8 @@
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { getNodeValue, parseTree, printParseErrorCode } from 'jsonc-parser';
 import type { ParseError } from 'jsonc-parser';
+import { managedRevisionPath, readManagedProject, withinProject } from './managed-project-path.ts';
 
 export type MaaOptionValue = string | boolean | string[] | Record<string, string>;
 
@@ -9,10 +10,16 @@ export type MaaRunInput = {
   projectPath: string;
   controller?: string;
   resource?: string;
+  preset?: string;
   tasks?: string[];
   options?: Record<string, MaaOptionValue>;
   adbPath?: string;
   address?: string;
+  adbServerPort?: number;
+  agentPython?: string;
+  agentNodeRoot?: string;
+  nativePython?: string;
+  nativeLibraries?: string;
   windowHandle?: number;
 };
 
@@ -24,8 +31,11 @@ type Resource = Named & Filter & { path: string[]; option?: string[] };
 type Task = Named & Filter & { entry: string; option?: string[] };
 type Option = JsonObject & Filter;
 type Agent = { executable: string; args: string[]; identifier?: string };
-type Pretask = Agent & Filter & { option?: string[] };
+type Pretask = Agent & Filter & { name?: string; option?: string[] };
+type PresetItem = { name: string; enabled: boolean; option?: JsonObject };
+type Preset = Named & Filter & { task: PresetItem[]; pretask?: PresetItem[] };
 type Selection = { controller: Controller; resource: Resource };
+type ReadOptions = { confined?: boolean };
 
 type Project = {
   path: string;
@@ -33,9 +43,11 @@ type Project = {
   name: string;
   label: string;
   version?: string;
+  github?: string;
   controllers: Controller[];
   resources: Resource[];
   tasks: Task[];
+  presets: Preset[];
   agents: Agent[];
   pretasks: Pretask[];
   options: Map<string, Option>;
@@ -98,8 +110,24 @@ export function supportsController(type: string): boolean {
   return type === 'Adb' || (type === 'Win32' && process.platform === 'win32');
 }
 
-async function readObject(path: string): Promise<JsonObject> {
-  const contents = (await readFile(path, 'utf8')).replace(/^\uFEFF/, '');
+async function readInterfaceText(path: string, root?: string): Promise<string> {
+  if (!root) return readFile(path, 'utf8');
+  if (!withinProject(root, path)) throw new Error(`ProjectInterface file is outside the project directory: ${path}.`);
+  const file = await open(path, 'r');
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > 16 * 1024 * 1024) throw new Error(`ProjectInterface file cannot be read: ${path}.`);
+    const buffer = Buffer.alloc(info.size + 1);
+    const { bytesRead } = await file.read(buffer);
+    if (bytesRead !== info.size) throw new Error(`ProjectInterface file changed while reading: ${path}.`);
+    return buffer.toString('utf8', 0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
+async function readObject(path: string, root?: string): Promise<JsonObject> {
+  const contents = (await readInterfaceText(path, root)).replace(/^\uFEFF/, '');
   const errors: ParseError[] = [];
   const parsed = parseTree(contents, errors, { allowTrailingComma: true });
   const first = errors[0];
@@ -122,6 +150,7 @@ function projectProcesses(value: unknown, field: 'pretask' | 'agent'): Pretask[]
       executable: requiredString(item[execKey], `${location}.${execKey}`),
       args: stringList(item[argsKey], `${location}.${argsKey}`) ?? [],
       identifier: isAgent ? string(item.identifier) : undefined,
+      name: isAgent ? undefined : string(item.name),
       option: isAgent ? undefined : stringList(item.option, `${location}.option`),
       ...(isAgent ? {} : filters(item, location)),
     };
@@ -132,18 +161,21 @@ export function projectPath(directory: string, path: string): string {
   return resolve(directory, path.replaceAll('{PROJECT_DIR}', directory));
 }
 
-export async function loadProject(input: string): Promise<Project> {
+export async function loadProject(input: string, options: ReadOptions = {}): Promise<Project> {
   if (!input.trim()) throw new Error('A MaaFramework project directory or interface file is required.');
   const providedPath = resolve(input);
-  const path = (await stat(providedPath)).isDirectory()
-    ? join(providedPath, 'interface.json')
+  const directoryInput = (await stat(providedPath)).isDirectory();
+  const managed = directoryInput && !options.confined ? await readManagedProject(providedPath) : undefined;
+  const path = directoryInput
+    ? join(managed ? await managedRevisionPath(providedPath, managed.current) : providedPath, 'interface.json')
     : providedPath;
   const directory = dirname(path);
-  const main = await readObject(path);
+  const mainCanonical = await realpath(path);
+  const root = options.confined ? await realpath(directory) : undefined;
+  const main = await readObject(mainCanonical, root);
   if (main.interface_version !== 2) throw new Error(`${path}: ProjectInterface version 2 is required.`);
 
   const fragments = [main];
-  const mainCanonical = await realpath(path);
   const loaded = new Set([mainCanonical]);
   const visiting = new Set([mainCanonical]);
   async function readFragments(document: JsonObject) {
@@ -153,7 +185,7 @@ export async function loadProject(input: string): Promise<Project> {
       if (visiting.has(canonical)) throw new Error(`Circular import in ProjectInterface: ${file}.`);
       if (loaded.has(canonical)) continue;
       visiting.add(canonical);
-      const fragment = await readObject(file);
+      const fragment = await readObject(canonical, root);
       fragments.push(fragment);
       await readFragments(fragment);
       visiting.delete(canonical);
@@ -168,7 +200,8 @@ export async function loadProject(input: string): Promise<Project> {
   let translations: JsonObject = {};
   if (language) {
     try {
-      translations = await readObject(projectPath(directory, String(languages[language])));
+      const file = await realpath(projectPath(directory, String(languages[language])));
+      translations = await readObject(file, root);
     } catch (error) {
       warnings.push(`Could not load the ${language} ProjectInterface translations: ${String(error)}`);
     }
@@ -198,7 +231,19 @@ export async function loadProject(input: string): Promise<Project> {
     entry: requiredString(item.entry, `task ${item.name}.entry`),
     option: stringList(item.option, `task ${item.name}.option`),
   }));
-  const options = new Map<string, Option>();
+  const presets: Preset[] = namedObjects(fragments.flatMap((fragment) => objects(fragment.preset, 'preset')), 'preset').map(item => {
+    const path = `preset ${item.name}`;
+    function entries(value: unknown, field: string): PresetItem[] {
+      return objects(value, field).map((entry, index) => {
+        const option = object(entry.option);
+        if (entry.option !== undefined && !option) throw new Error(`ProjectInterface ${field}[${index}].option must be an object.`);
+        return { name: requiredString(entry.name, `${field}[${index}].name`), enabled: entry.enabled !== false, option };
+      });
+    }
+    return { ...item, ...filters(item, path), task: entries(item.task, `${path}.task`),
+      pretask: item.pretask === undefined ? undefined : entries(item.pretask, `${path}.pretask`) };
+  });
+  const projectOptions = new Map<string, Option>();
   for (const fragment of fragments) {
     if (fragment.option === undefined) continue;
     const entries = object(fragment.option);
@@ -206,20 +251,20 @@ export async function loadProject(input: string): Promise<Project> {
     for (const [key, value] of Object.entries(entries)) {
       const option = object(value);
       if (!option) throw new Error(`ProjectInterface option ${key} must be an object.`);
-      options.set(key, { ...option, ...filters(option, `option ${key}`) });
+      projectOptions.set(key, { ...option, ...filters(option, `option ${key}`) });
     }
   }
   return {
-    path, directory, name, label: translate(main.label, name) ?? name, version: string(main.version),
-    controllers, resources, tasks, options, language, translate, warnings,
+    path, directory, name, label: translate(main.label, name) ?? name, version: string(main.version), github: string(main.github),
+    controllers, resources, tasks, presets, options: projectOptions, language, translate, warnings,
     agents: projectProcesses(main.agent, 'agent'),
     pretasks: fragments.flatMap((fragment) => projectProcesses(fragment.pretask, 'pretask')),
     globalOptions: [...new Set(fragments.flatMap((fragment) => stringList(fragment.global_option, 'global_option') ?? []))],
   };
 }
 
-export async function inspectProject(path: string) {
-  const project = await loadProject(path);
+export async function inspectProject(path: string, options?: ReadOptions) {
+  const project = await loadProject(path, options);
   const label = (item: Named) => project.translate(item.label, item.name) ?? item.name;
   return {
     interfacePath: project.path,
@@ -228,6 +273,7 @@ export async function inspectProject(path: string) {
     name: project.name,
     label: project.label,
     version: project.version,
+    github: project.github,
     controllers: project.controllers.map((item) => ({
       name: item.name, label: label(item), type: item.type, supported: supportsController(item.type), options: item.option,
     })),
@@ -237,6 +283,10 @@ export async function inspectProject(path: string) {
     tasks: project.tasks.map((item) => ({
       name: item.name, label: label(item), entry: item.entry, defaultCheck: item.default_check === true,
       controllers: item.controller, resources: item.resource, options: item.option,
+    })),
+    presets: project.presets.map((item) => ({
+      name: item.name, label: label(item), controllers: item.controller, resources: item.resource,
+      tasks: item.task.map(({ name, enabled }) => ({ name, enabled })),
     })),
     globalOptions: project.globalOptions,
     options: [...project.options].map(([name, option]) => ({
@@ -423,23 +473,48 @@ export function planRun(project: Project, input: MaaRunInput) {
   if (!resource.path.length) throw new Error(`Resource "${resource.name}" has no paths to load.`);
 
   const selection = { controller, resource };
-  const names = input.tasks ?? project.tasks.filter((task) => task.default_check === true && matches(task, selection)).map((task) => task.name);
+  const preset = input.preset === undefined ? undefined : project.presets.find(item => item.name === input.preset);
+  if (input.preset !== undefined && !preset) throw new Error(`Unknown ProjectInterface preset "${input.preset}".`);
+  if (preset && !matches(preset, selection)) {
+    throw new Error(`Preset "${preset.name}" cannot run with controller "${controller.name}" and resource "${resource.name}".`);
+  }
+  const tasksByName = new Map(project.tasks.map(task => [task.name, task]));
+  const presetTasks = preset?.task.filter(item => {
+    if (!item.enabled) return false;
+    const task = tasksByName.get(item.name);
+    return !task || matches(task, selection);
+  });
+  const names = input.tasks ?? presetTasks?.map(task => task.name)
+    ?? project.tasks.filter(task => task.default_check === true && matches(task, selection)).map(task => task.name);
   if (names.length === 0) throw new Error('No tasks are selected. Choose at least one ProjectInterface task.');
+  const presetOptions = new Map<string, (JsonObject | undefined)[]>();
+  for (const task of presetTasks ?? []) {
+    const entries = presetOptions.get(task.name) ?? [];
+    entries.push(task.option);
+    presetOptions.set(task.name, entries);
+  }
+  const withPreset = (options?: JsonObject) => options ? new Map(Object.entries(merge(options, specified))) : overrides;
+  const sharedKeys = [...project.globalOptions, ...resource.option ?? [], ...controller.option ?? []];
+  const sharedOptions = resolveOptions(project, selection, sharedKeys, overrides).override;
   const tasks = names.map((name) => {
-    const task = project.tasks.find((item) => item.name === name);
+    const task = tasksByName.get(name);
     if (!task) throw new Error(`Unknown ProjectInterface task "${name}".`);
     if (!matches(task, selection)) throw new Error(`Task "${name}" cannot run with controller "${controller.name}" and resource "${resource.name}".`);
-    const keys = [...project.globalOptions, ...resource.option ?? [], ...controller.option ?? [], ...task.option ?? []];
-    return { name: task.name, entry: task.entry, override: merge(pipeline(task.pipeline_override, `task ${name}`), resolveOptions(project, selection, keys, overrides).override) };
+    const taskOptions = resolveOptions(project, selection, task.option ?? [], withPreset(presetOptions.get(name)?.shift())).override;
+    return { name: task.name, entry: task.entry, override: merge(merge(pipeline(task.pipeline_override, `task ${name}`), sharedOptions), taskOptions) };
   });
+  const presetPretasks = preset?.pretask && new Map(preset.pretask.map(item => [item.name, item]));
   return {
     controller, resource, tasks,
     resourcePaths: resource.path.map((path) => projectPath(project.directory, path)),
     attachedPaths: (controller.attach_resource_path ?? []).map((path) => projectPath(project.directory, path)),
     agents: project.agents,
-    pretasks: project.pretasks.filter((item) => matches(item, selection)).map((item) => ({
+    pretasks: project.pretasks.filter(item => matches(item, selection)
+      && (!presetPretasks || item.name && presetPretasks.get(item.name)?.enabled)).map((item) => ({
       ...item,
-      optionArgument: item.option?.length ? JSON.stringify(resolveOptions(project, selection, item.option, overrides).selected) : undefined,
+      optionArgument: item.option?.length
+        ? JSON.stringify(resolveOptions(project, selection, item.option, withPreset(item.name ? presetPretasks?.get(item.name)?.option : undefined)).selected)
+        : undefined,
     })),
     agentEnvironment: {
       PI_INTERFACE_VERSION: 'v2.8.1',

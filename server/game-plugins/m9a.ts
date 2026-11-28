@@ -57,5 +57,5 @@ export const m9a: AdapterSpec = {
   id: 'm9a', title: '重返未来：1999 · M9A', group: '游戏专项',
   description: '运行 M9A 项目，按上游控制方式安排启动、官服切号与关闭任务。PC 端需先打开游戏。',
   accountFields: [{ key: 'officialAccount', label: '官服切换目标账号（可选）', hint: '填 M9A 原生切号任务使用的账号名。此项仅用于官服资源。' }],
-  ...maaFlavorRuntime(m9aInput),
+  ...maaFlavorRuntime('m9a', m9aInput),
 }
