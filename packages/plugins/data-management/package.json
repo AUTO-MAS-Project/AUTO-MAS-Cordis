@@ -1,6 +1,7 @@
 {
-  "name": "@auto-masc/data-management",
+  "name": "@auto-mas/data-management",
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",

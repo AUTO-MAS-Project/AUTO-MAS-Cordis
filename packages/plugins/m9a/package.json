@@ -1,6 +1,7 @@
 {
-  "name": "@auto-masc/adapter-m9a",
+  "name": "@auto-mas/adapter-m9a",
   "version": "0.2.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",

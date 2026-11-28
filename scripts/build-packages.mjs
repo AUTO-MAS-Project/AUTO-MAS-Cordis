@@ -7,6 +7,7 @@ import { build } from 'vite'
 import { builtinPackageName, builtinSources, defaultPluginIds } from '../server/builtin-sources.ts'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
+const license = join(root, 'LICENSE')
 const sourceRoot = join(root, 'server')
 const release = join(root, 'dist', 'release')
 const workspace = (id) => join(root, 'packages', 'plugins', id)
@@ -132,6 +133,7 @@ async function buildPlugin(id, source) {
   if (id === 'webui') await cp(join(root, 'dist', 'web'), join(dist, 'web'), { recursive: true })
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))
   if (id === 'blockly') await cp(join(root, 'dist', 'web', 'blockly-media'), join(dist, 'client', 'media'), { recursive: true })
+  await cp(license, join(dist, 'LICENSE'))
   if (defaultPluginIds.has(id) || id === 'desktop' || process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
     const target = join(release, 'packages', id)
     await mkdir(target, { recursive: true })
@@ -148,6 +150,7 @@ const releaseManifest = await readJson(join(root, 'package.json'))
 if (runtime.version !== releaseManifest.version) throw new Error('Runtime and distribution versions must match')
 await clearOutput(join(runtimeDir, 'dist'))
 await copyGraph([join(sourceRoot, 'main.ts')], join(runtimeDir, 'dist', 'server'))
+await cp(license, join(runtimeDir, 'dist', 'LICENSE'))
 const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.version, type: 'module',
   compatibilityPlugins: process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1' })}\n`
 await write(join(runtimeDir, 'dist', 'package.json'), hostMetadata)
@@ -158,4 +161,4 @@ await cp(join(runtimeDir, 'dist', 'server'), join(release, 'server'), { recursiv
 const workspaceIds = (await readdir(join(root, 'packages', 'plugins'), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name)
 if (Object.keys(sources).length !== workspaceIds.length || workspaceIds.some(id => !Object.hasOwn(sources, id))) throw new Error('Plugin workspaces must match the builtin catalog')
 for (const [id, source] of Object.entries(sources)) await buildPlugin(id, source)
-console.log(`Built @auto-masc/runtime and ${workspaceIds.length} plugin packages`)
+console.log(`Built ${runtime.name} and ${workspaceIds.length} plugin packages`)

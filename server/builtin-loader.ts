@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from 'cordis'
-import { builtinPackageName, builtinSources, defaultPluginIds } from './builtin-sources.ts'
+import { builtinPackageName, builtinPackageNames, builtinSources, defaultPluginIds } from './builtin-sources.ts'
 import type { Feature, FeatureRuntime } from './features.ts'
 import { describeRelease, releaseCollection, selectedRelease, type PackageRelease, type ReleaseSelection } from './plugin-releases.ts'
 import type { createHmrFeature } from './plugin-hmr.ts'
@@ -47,7 +47,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
     if (compiled) {
       const staged = join(vendorRoot, id)
       let root = existsSync(staged) ? staged : undefined
-      if (!root && (defaultPluginIds.has(id) || compatibilityBundle)) for (const name of [builtinPackageName(id), ...(id === 'notifications' ? ['@auto-masc/notifications'] : [])]) {
+      if (!root && (defaultPluginIds.has(id) || compatibilityBundle)) for (const name of builtinPackageNames(id)) {
         try { root = dirname(dirname(require.resolve(name))); break }
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error }
       }

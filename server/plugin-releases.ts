@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, s
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
-import { builtinPackageName, builtinPluginId } from './builtin-sources.ts'
+import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
 import { fetchPluginTarball, stagePluginArchive } from './market.ts'
 import type { Row, Store } from './storage.ts'
 
@@ -78,7 +78,7 @@ export async function stageBuiltinRelease(store: Store, dataDir: string, id: str
   const body = archive ?? await fetchPluginTarball(name, version)
   const root = join(dataDir, 'plugin-versions')
   mkdirSync(root, { recursive: true })
-  await stagePluginArchive(root, name, version, body, async (folder, entry, key) => {
+  const staged = await stagePluginArchive(root, archive ? builtinPackageNames(id) : name, version, body, async (folder, entry, key) => {
     const release = describeRelease(folder, id)
     if (entry !== 'dist/index.js' || version !== release.version) throw new Error('插件版本与归档不匹配')
     ensureDependencies(root, folder)
@@ -92,7 +92,7 @@ export async function stageBuiltinRelease(store: Store, dataDir: string, id: str
       if (preserveEnabled !== undefined && !store.get('plugins', id)) store.put('plugins', { id, enabled: preserveEnabled })
     })
   })
-  return { name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
+  return { name: staged.name, version, restartRequired: true, message: '已保存版本选择，重启后端后生效' }
 }
 
 export async function retainBundledRelease(store: Store, dataDir: string, release: PackageRelease, enabled: boolean, keepSelection = false) {

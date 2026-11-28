@@ -2,6 +2,7 @@
 import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, SwitchButton, TopRight, Warning } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
@@ -99,7 +100,7 @@ const appearanceScreen = computed(() => {
   if (needsLogin.value) return false
   return (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
     location.value.pathname === '/settings/appearance' ||
-    (location.value.pathname === '/plugins' && selectedPlugin.value?.replace(/^@auto-masc\//, '') === 'appearance')
+    (location.value.pathname === '/plugins' && shortBuiltinPackageName(selectedPlugin.value ?? '') === 'appearance')
 })
 const theme = computed(() => resolveTheme(appearance.value, appearanceScreen.value ? themePreview.value : undefined, systemDark.value))
 const themeIconLink = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')

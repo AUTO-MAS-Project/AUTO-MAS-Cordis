@@ -1,6 +1,7 @@
 {
-  "name": "@auto-masc/script-manager",
+  "name": "@auto-mas/script-manager",
   "version": "0.2.0",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",

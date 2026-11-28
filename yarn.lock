@@ -5,314 +5,314 @@ __metadata:
   version: 9
   cacheKey: 10c0
 
-"@auto-masc/adapter-baah@workspace:packages/plugins/baah":
+"@auto-mas/adapter-baah@workspace:packages/plugins/baah":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-baah@workspace:packages/plugins/baah"
+  resolution: "@auto-mas/adapter-baah@workspace:packages/plugins/baah"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-bettergi@workspace:packages/plugins/bettergi":
+"@auto-mas/adapter-bettergi@workspace:packages/plugins/bettergi":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-bettergi@workspace:packages/plugins/bettergi"
+  resolution: "@auto-mas/adapter-bettergi@workspace:packages/plugins/bettergi"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-general@workspace:*, @auto-masc/adapter-general@workspace:packages/plugins/general":
+"@auto-mas/adapter-general@workspace:*, @auto-mas/adapter-general@workspace:packages/plugins/general":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-general@workspace:packages/plugins/general"
+  resolution: "@auto-mas/adapter-general@workspace:packages/plugins/general"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-hsr@workspace:packages/plugins/hsr":
+"@auto-mas/adapter-hsr@workspace:packages/plugins/hsr":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-hsr@workspace:packages/plugins/hsr"
+  resolution: "@auto-mas/adapter-hsr@workspace:packages/plugins/hsr"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-m9a@workspace:packages/plugins/m9a":
+"@auto-mas/adapter-m9a@workspace:packages/plugins/m9a":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-m9a@workspace:packages/plugins/m9a"
+  resolution: "@auto-mas/adapter-m9a@workspace:packages/plugins/m9a"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-maa@workspace:packages/plugins/maa":
+"@auto-mas/adapter-maa@workspace:packages/plugins/maa":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-maa@workspace:packages/plugins/maa"
+  resolution: "@auto-mas/adapter-maa@workspace:packages/plugins/maa"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-maaend@workspace:packages/plugins/maaend":
+"@auto-mas/adapter-maaend@workspace:packages/plugins/maaend":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-maaend@workspace:packages/plugins/maaend"
+  resolution: "@auto-mas/adapter-maaend@workspace:packages/plugins/maaend"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-maafw@workspace:packages/plugins/maafw":
+"@auto-mas/adapter-maafw@workspace:packages/plugins/maafw":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-maafw@workspace:packages/plugins/maafw"
+  resolution: "@auto-mas/adapter-maafw@workspace:packages/plugins/maafw"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-mss@workspace:packages/plugins/mss":
+"@auto-mas/adapter-mss@workspace:packages/plugins/mss":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-mss@workspace:packages/plugins/mss"
+  resolution: "@auto-mas/adapter-mss@workspace:packages/plugins/mss"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-node-module@workspace:packages/plugins/node-module":
+"@auto-mas/adapter-node-module@workspace:packages/plugins/node-module":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-node-module@workspace:packages/plugins/node-module"
+  resolution: "@auto-mas/adapter-node-module@workspace:packages/plugins/node-module"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-oknte@workspace:packages/plugins/oknte":
+"@auto-mas/adapter-oknte@workspace:packages/plugins/oknte":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-oknte@workspace:packages/plugins/oknte"
+  resolution: "@auto-mas/adapter-oknte@workspace:packages/plugins/oknte"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-okww@workspace:packages/plugins/okww":
+"@auto-mas/adapter-okww@workspace:packages/plugins/okww":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-okww@workspace:packages/plugins/okww"
+  resolution: "@auto-mas/adapter-okww@workspace:packages/plugins/okww"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-src@workspace:packages/plugins/src":
+"@auto-mas/adapter-src@workspace:packages/plugins/src":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-src@workspace:packages/plugins/src"
+  resolution: "@auto-mas/adapter-src@workspace:packages/plugins/src"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-whimbox@workspace:packages/plugins/whimbox":
+"@auto-mas/adapter-whimbox@workspace:packages/plugins/whimbox":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-whimbox@workspace:packages/plugins/whimbox"
+  resolution: "@auto-mas/adapter-whimbox@workspace:packages/plugins/whimbox"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/adapter-zenless@workspace:packages/plugins/zenless":
+"@auto-mas/adapter-zenless@workspace:packages/plugins/zenless":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/adapter-zenless@workspace:packages/plugins/zenless"
+  resolution: "@auto-mas/adapter-zenless@workspace:packages/plugins/zenless"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/appearance@workspace:*, @auto-masc/appearance@workspace:packages/plugins/appearance":
+"@auto-mas/appearance@workspace:*, @auto-mas/appearance@workspace:packages/plugins/appearance":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/appearance@workspace:packages/plugins/appearance"
+  resolution: "@auto-mas/appearance@workspace:packages/plugins/appearance"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/auth@workspace:*, @auto-masc/auth@workspace:packages/plugins/auth":
+"@auto-mas/auth@workspace:*, @auto-mas/auth@workspace:packages/plugins/auth":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/auth@workspace:packages/plugins/auth"
+  resolution: "@auto-mas/auth@workspace:packages/plugins/auth"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/blockly@workspace:packages/plugins/blockly":
+"@auto-mas/blockly@workspace:packages/plugins/blockly":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/blockly@workspace:packages/plugins/blockly"
+  resolution: "@auto-mas/blockly@workspace:packages/plugins/blockly"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/community@workspace:packages/plugins/community":
+"@auto-mas/community@workspace:packages/plugins/community":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/community@workspace:packages/plugins/community"
+  resolution: "@auto-mas/community@workspace:packages/plugins/community"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/data-management@workspace:*, @auto-masc/data-management@workspace:packages/plugins/data-management":
+"@auto-mas/data-management@workspace:*, @auto-mas/data-management@workspace:packages/plugins/data-management":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/data-management@workspace:packages/plugins/data-management"
+  resolution: "@auto-mas/data-management@workspace:packages/plugins/data-management"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/desktop-session@workspace:packages/plugins/desktop-session":
+"@auto-mas/desktop-session@workspace:packages/plugins/desktop-session":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/desktop-session@workspace:packages/plugins/desktop-session"
+  resolution: "@auto-mas/desktop-session@workspace:packages/plugins/desktop-session"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/desktop@workspace:packages/plugins/desktop":
+"@auto-mas/desktop@workspace:packages/plugins/desktop":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/desktop@workspace:packages/plugins/desktop"
+  resolution: "@auto-mas/desktop@workspace:packages/plugins/desktop"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/devices@workspace:*, @auto-masc/devices@workspace:packages/plugins/devices":
+"@auto-mas/devices@workspace:*, @auto-mas/devices@workspace:packages/plugins/devices":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/devices@workspace:packages/plugins/devices"
+  resolution: "@auto-mas/devices@workspace:packages/plugins/devices"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/emulator-ldplayer@workspace:packages/plugins/emulator-ldplayer":
+"@auto-mas/emulator-ldplayer@workspace:packages/plugins/emulator-ldplayer":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/emulator-ldplayer@workspace:packages/plugins/emulator-ldplayer"
+  resolution: "@auto-mas/emulator-ldplayer@workspace:packages/plugins/emulator-ldplayer"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/emulator-modavd@workspace:packages/plugins/emulator-modavd":
+"@auto-mas/emulator-modavd@workspace:packages/plugins/emulator-modavd":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/emulator-modavd@workspace:packages/plugins/emulator-modavd"
+  resolution: "@auto-mas/emulator-modavd@workspace:packages/plugins/emulator-modavd"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/emulators@workspace:*, @auto-masc/emulators@workspace:packages/plugins/emulators":
+"@auto-mas/emulators@workspace:*, @auto-mas/emulators@workspace:packages/plugins/emulators":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/emulators@workspace:packages/plugins/emulators"
+  resolution: "@auto-mas/emulators@workspace:packages/plugins/emulators"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/execution@workspace:*, @auto-masc/execution@workspace:packages/plugins/execution":
+"@auto-mas/execution@workspace:*, @auto-mas/execution@workspace:packages/plugins/execution":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/execution@workspace:packages/plugins/execution"
+  resolution: "@auto-mas/execution@workspace:packages/plugins/execution"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/games@workspace:*, @auto-masc/games@workspace:packages/plugins/games":
+"@auto-mas/games@workspace:*, @auto-mas/games@workspace:packages/plugins/games":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/games@workspace:packages/plugins/games"
+  resolution: "@auto-mas/games@workspace:packages/plugins/games"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/history@workspace:*, @auto-masc/history@workspace:packages/plugins/history":
+"@auto-mas/history@workspace:*, @auto-mas/history@workspace:packages/plugins/history":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/history@workspace:packages/plugins/history"
+  resolution: "@auto-mas/history@workspace:packages/plugins/history"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/hmr@workspace:*, @auto-masc/hmr@workspace:packages/plugins/hmr":
+"@auto-mas/hmr@workspace:*, @auto-mas/hmr@workspace:packages/plugins/hmr":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/hmr@workspace:packages/plugins/hmr"
+  resolution: "@auto-mas/hmr@workspace:packages/plugins/hmr"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/home@workspace:*, @auto-masc/home@workspace:packages/plugins/home":
+"@auto-mas/home@workspace:*, @auto-mas/home@workspace:packages/plugins/home":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/home@workspace:packages/plugins/home"
+  resolution: "@auto-mas/home@workspace:packages/plugins/home"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/logger@workspace:*, @auto-masc/logger@workspace:packages/plugins/logger":
+"@auto-mas/logger@workspace:*, @auto-mas/logger@workspace:packages/plugins/logger":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/logger@workspace:packages/plugins/logger"
+  resolution: "@auto-mas/logger@workspace:packages/plugins/logger"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/maa-updates@workspace:packages/plugins/maa-updates":
+"@auto-mas/maa-updates@workspace:packages/plugins/maa-updates":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/maa-updates@workspace:packages/plugins/maa-updates"
+  resolution: "@auto-mas/maa-updates@workspace:packages/plugins/maa-updates"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/maafw-projects@workspace:packages/plugins/maafw-projects":
+"@auto-mas/maafw-projects@workspace:packages/plugins/maafw-projects":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/maafw-projects@workspace:packages/plugins/maafw-projects"
+  resolution: "@auto-mas/maafw-projects@workspace:packages/plugins/maafw-projects"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/market@workspace:*, @auto-masc/market@workspace:packages/plugins/market":
+"@auto-mas/market@workspace:*, @auto-mas/market@workspace:packages/plugins/market":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/market@workspace:packages/plugins/market"
+  resolution: "@auto-mas/market@workspace:packages/plugins/market"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/mcp@workspace:packages/plugins/mcp":
+"@auto-mas/mcp@workspace:packages/plugins/mcp":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/mcp@workspace:packages/plugins/mcp"
+  resolution: "@auto-mas/mcp@workspace:packages/plugins/mcp"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-center@workspace:*, @auto-masc/notification-center@workspace:packages/plugins/notification-center":
+"@auto-mas/notification-center@workspace:*, @auto-mas/notification-center@workspace:packages/plugins/notification-center":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-center@workspace:packages/plugins/notification-center"
+  resolution: "@auto-mas/notification-center@workspace:packages/plugins/notification-center"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-cmcc@workspace:packages/plugins/notification-cmcc":
+"@auto-mas/notification-cmcc@workspace:packages/plugins/notification-cmcc":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-cmcc@workspace:packages/plugins/notification-cmcc"
+  resolution: "@auto-mas/notification-cmcc@workspace:packages/plugins/notification-cmcc"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-qqbot@workspace:packages/plugins/notification-qqbot":
+"@auto-mas/notification-qqbot@workspace:packages/plugins/notification-qqbot":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-qqbot@workspace:packages/plugins/notification-qqbot"
+  resolution: "@auto-mas/notification-qqbot@workspace:packages/plugins/notification-qqbot"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-satori@workspace:packages/plugins/notification-satori":
+"@auto-mas/notification-satori@workspace:packages/plugins/notification-satori":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-satori@workspace:packages/plugins/notification-satori"
+  resolution: "@auto-mas/notification-satori@workspace:packages/plugins/notification-satori"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-serverchan@workspace:packages/plugins/notification-serverchan":
+"@auto-mas/notification-serverchan@workspace:packages/plugins/notification-serverchan":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-serverchan@workspace:packages/plugins/notification-serverchan"
+  resolution: "@auto-mas/notification-serverchan@workspace:packages/plugins/notification-serverchan"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-smtp@workspace:packages/plugins/notification-smtp":
+"@auto-mas/notification-smtp@workspace:packages/plugins/notification-smtp":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-smtp@workspace:packages/plugins/notification-smtp"
+  resolution: "@auto-mas/notification-smtp@workspace:packages/plugins/notification-smtp"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-webhook@workspace:packages/plugins/notifications":
+"@auto-mas/notification-webhook@workspace:packages/plugins/notifications":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-webhook@workspace:packages/plugins/notifications"
+  resolution: "@auto-mas/notification-webhook@workspace:packages/plugins/notifications"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/notification-windows@workspace:packages/plugins/notification-windows":
+"@auto-mas/notification-windows@workspace:packages/plugins/notification-windows":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/notification-windows@workspace:packages/plugins/notification-windows"
+  resolution: "@auto-mas/notification-windows@workspace:packages/plugins/notification-windows"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/obs-replay@workspace:packages/plugins/obs-replay":
+"@auto-mas/obs-replay@workspace:packages/plugins/obs-replay":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/obs-replay@workspace:packages/plugins/obs-replay"
+  resolution: "@auto-mas/obs-replay@workspace:packages/plugins/obs-replay"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/plans@workspace:*, @auto-masc/plans@workspace:packages/plugins/plans":
+"@auto-mas/plans@workspace:*, @auto-mas/plans@workspace:packages/plugins/plans":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/plans@workspace:packages/plugins/plans"
+  resolution: "@auto-mas/plans@workspace:packages/plugins/plans"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/plugins@workspace:*, @auto-masc/plugins@workspace:packages/plugins/plugins":
+"@auto-mas/plugins@workspace:*, @auto-mas/plugins@workspace:packages/plugins/plugins":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/plugins@workspace:packages/plugins/plugins"
+  resolution: "@auto-mas/plugins@workspace:packages/plugins/plugins"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/runtime@workspace:packages/runtime":
+"@auto-mas/runtime@workspace:packages/runtime":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/runtime@workspace:packages/runtime"
+  resolution: "@auto-mas/runtime@workspace:packages/runtime"
   dependencies:
-    "@auto-masc/adapter-general": "workspace:*"
-    "@auto-masc/appearance": "workspace:*"
-    "@auto-masc/auth": "workspace:*"
-    "@auto-masc/data-management": "workspace:*"
-    "@auto-masc/devices": "workspace:*"
-    "@auto-masc/emulators": "workspace:*"
-    "@auto-masc/execution": "workspace:*"
-    "@auto-masc/games": "workspace:*"
-    "@auto-masc/history": "workspace:*"
-    "@auto-masc/hmr": "workspace:*"
-    "@auto-masc/home": "workspace:*"
-    "@auto-masc/logger": "workspace:*"
-    "@auto-masc/market": "workspace:*"
-    "@auto-masc/notification-center": "workspace:*"
-    "@auto-masc/plans": "workspace:*"
-    "@auto-masc/plugins": "workspace:*"
-    "@auto-masc/scheduler": "workspace:*"
-    "@auto-masc/script-manager": "workspace:*"
-    "@auto-masc/scripts": "workspace:*"
-    "@auto-masc/settings": "workspace:*"
-    "@auto-masc/storage": "workspace:*"
-    "@auto-masc/webui": "workspace:*"
+    "@auto-mas/adapter-general": "workspace:*"
+    "@auto-mas/appearance": "workspace:*"
+    "@auto-mas/auth": "workspace:*"
+    "@auto-mas/data-management": "workspace:*"
+    "@auto-mas/devices": "workspace:*"
+    "@auto-mas/emulators": "workspace:*"
+    "@auto-mas/execution": "workspace:*"
+    "@auto-mas/games": "workspace:*"
+    "@auto-mas/history": "workspace:*"
+    "@auto-mas/hmr": "workspace:*"
+    "@auto-mas/home": "workspace:*"
+    "@auto-mas/logger": "workspace:*"
+    "@auto-mas/market": "workspace:*"
+    "@auto-mas/notification-center": "workspace:*"
+    "@auto-mas/plans": "workspace:*"
+    "@auto-mas/plugins": "workspace:*"
+    "@auto-mas/scheduler": "workspace:*"
+    "@auto-mas/script-manager": "workspace:*"
+    "@auto-mas/scripts": "workspace:*"
+    "@auto-mas/settings": "workspace:*"
+    "@auto-mas/storage": "workspace:*"
+    "@auto-mas/webui": "workspace:*"
     "@cordisjs/hmr": "npm:2.0.0-rc.0"
     "@cordisjs/loader": "npm:1.0.0-rc.10"
     "@cordisjs/logger-console": "npm:1.0.1"
@@ -330,61 +330,62 @@ __metadata:
     "@maaxyz/maa-node":
       optional: true
   bin:
+    auto-mas: ./dist/server/main.js
     auto-masc: ./dist/server/main.js
   languageName: unknown
   linkType: soft
 
-"@auto-masc/scheduler@workspace:*, @auto-masc/scheduler@workspace:packages/plugins/scheduler":
+"@auto-mas/scheduler@workspace:*, @auto-mas/scheduler@workspace:packages/plugins/scheduler":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/scheduler@workspace:packages/plugins/scheduler"
+  resolution: "@auto-mas/scheduler@workspace:packages/plugins/scheduler"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/script-manager@workspace:*, @auto-masc/script-manager@workspace:packages/plugins/script-manager":
+"@auto-mas/script-manager@workspace:*, @auto-mas/script-manager@workspace:packages/plugins/script-manager":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/script-manager@workspace:packages/plugins/script-manager"
+  resolution: "@auto-mas/script-manager@workspace:packages/plugins/script-manager"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/scripts@workspace:*, @auto-masc/scripts@workspace:packages/plugins/scripts":
+"@auto-mas/scripts@workspace:*, @auto-mas/scripts@workspace:packages/plugins/scripts":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/scripts@workspace:packages/plugins/scripts"
+  resolution: "@auto-mas/scripts@workspace:packages/plugins/scripts"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/settings@workspace:*, @auto-masc/settings@workspace:packages/plugins/settings":
+"@auto-mas/settings@workspace:*, @auto-mas/settings@workspace:packages/plugins/settings":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/settings@workspace:packages/plugins/settings"
+  resolution: "@auto-mas/settings@workspace:packages/plugins/settings"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/storage@workspace:*, @auto-masc/storage@workspace:packages/plugins/storage":
+"@auto-mas/storage@workspace:*, @auto-mas/storage@workspace:packages/plugins/storage":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/storage@workspace:packages/plugins/storage"
+  resolution: "@auto-mas/storage@workspace:packages/plugins/storage"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/theme-suzuran@workspace:packages/plugins/theme-suzuran":
+"@auto-mas/theme-suzuran@workspace:packages/plugins/theme-suzuran":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/theme-suzuran@workspace:packages/plugins/theme-suzuran"
+  resolution: "@auto-mas/theme-suzuran@workspace:packages/plugins/theme-suzuran"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/updates@workspace:packages/plugins/updates":
+"@auto-mas/updates@workspace:packages/plugins/updates":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/updates@workspace:packages/plugins/updates"
+  resolution: "@auto-mas/updates@workspace:packages/plugins/updates"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/virtual-display@workspace:packages/plugins/virtual-display":
+"@auto-mas/virtual-display@workspace:packages/plugins/virtual-display":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/virtual-display@workspace:packages/plugins/virtual-display"
+  resolution: "@auto-mas/virtual-display@workspace:packages/plugins/virtual-display"
   languageName: unknown
   linkType: soft
 
-"@auto-masc/webui@workspace:*, @auto-masc/webui@workspace:packages/plugins/webui":
+"@auto-mas/webui@workspace:*, @auto-mas/webui@workspace:packages/plugins/webui":
   version: 0.0.0-use.local
-  resolution: "@auto-masc/webui@workspace:packages/plugins/webui"
+  resolution: "@auto-mas/webui@workspace:packages/plugins/webui"
   languageName: unknown
   linkType: soft
 
@@ -1607,9 +1608,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"auto-masc@workspace:.":
+"auto-mas@workspace:.":
   version: 0.0.0-use.local
-  resolution: "auto-masc@workspace:."
+  resolution: "auto-mas@workspace:."
   dependencies:
     "@cordisjs/hmr": "npm:2.0.0-rc.0"
     "@cordisjs/loader": "npm:1.0.0-rc.10"

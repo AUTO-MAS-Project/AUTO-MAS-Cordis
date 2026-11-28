@@ -1,6 +1,7 @@
 {
-  "name": "@auto-masc/adapter-src",
+  "name": "@auto-mas/adapter-src",
   "version": "0.1.1",
+  "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
   "exports": "./dist/index.js",

@@ -152,7 +152,7 @@ function exportEntry(value: unknown, depth = 0): string | undefined {
   return undefined
 }
 
-function pluginEntry(contents: Archive, name: string, version: string): string {
+function pluginEntry(contents: Archive, names: readonly string[], version: string) {
   const source = contents.get('package.json')
   if (!source || source.length > 512 * 1024) throw new Error('npm 插件归档缺少有效的 package.json')
   let metadata: JsonRecord
@@ -161,7 +161,9 @@ function pluginEntry(contents: Archive, name: string, version: string): string {
   } catch {
     throw new Error('npm 插件的 package.json 无效')
   }
-  if (metadata.name !== name || metadata.version !== version || !marked(metadata)) throw new Error('npm 插件归档的名称、版本或市场关键词不符')
+  if (typeof metadata.name !== 'string' || !names.includes(metadata.name) || metadata.version !== version || !marked(metadata)) {
+    throw new Error('npm 插件归档的名称、版本或市场关键词不符')
+  }
   const optional = object(metadata.optionalDependencies)
   for (const dependency of Object.keys(object(metadata.dependencies))) {
     if (!Object.hasOwn(optional, dependency) && !contents.get(`node_modules/${dependency}/package.json`)) {
@@ -171,7 +173,7 @@ function pluginEntry(contents: Archive, name: string, version: string): string {
   const entry = (exportEntry(metadata.exports) ?? (typeof metadata.main === 'string' ? metadata.main : 'index.js')).replace(/^\.\//, '')
   archivePath(`package/${entry}`, false)
   if (!['.js', '.mjs'].includes(posix.extname(entry)) || !contents.get(entry)) throw new Error('npm 插件归档缺少 .mjs 或 .js 入口文件')
-  return entry
+  return { name: metadata.name, entry }
 }
 
 async function info(path: string) {
@@ -220,12 +222,13 @@ export async function fetchPluginTarball(name: string, version: string, request:
   return body
 }
 
-export async function stagePluginArchive(directory: string, name: string, version: string, body: Buffer,
+export async function stagePluginArchive(directory: string, expectedName: string | readonly string[], version: string, body: Buffer,
   register: (directory: string, entry: string, key: string) => Promise<unknown>) {
-  if (!validName(name) || !exactVersion(version)) throw new Error('插件名称或完整版本号无效')
+  const names = typeof expectedName === 'string' ? [expectedName] : expectedName
+  if (!names.length || !names.every(validName) || !exactVersion(version)) throw new Error('插件名称或完整版本号无效')
   if (body.byteLength > compressedLimit) throw new Error('npm 插件归档过大')
   const archive = await archiveContents(body)
-  const entry = pluginEntry(archive, name, version)
+  const { entry, name } = pluginEntry(archive, names, version)
 
   await mkdir(directory, { recursive: true, mode: 0o700 })
   if (!(await lstat(directory)).isDirectory()) throw new Error('插件暂存目录无效')
@@ -256,7 +259,7 @@ export async function stagePluginArchive(directory: string, name: string, versio
     if (created) await rm(stage, { recursive: true, force: true })
     throw error
   }
-  return { key: id, entry }
+  return { key: id, entry, name }
 }
 
 export async function installMarketPlugin(dataDir: string, name: string, version: string, register: Register, request: typeof fetch = fetch) {

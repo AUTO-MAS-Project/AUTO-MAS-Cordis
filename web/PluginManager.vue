@@ -2,6 +2,7 @@
 import { ArrowDown, ArrowLeft, ArrowRight, Box, FolderOpened, Refresh, Search } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { canonicalBuiltinPackageName, shortBuiltinPackageName } from '../server/builtin-sources'
 import { act, errorMessage, query } from './api'
 import type { PluginDetail, PluginSummary } from './api'
 import { internalHref } from './navigation'
@@ -47,12 +48,12 @@ const activeOperation = computed(() => {
   return active?.id === selectedId.value ? active.kind : undefined
 })
 
-const filterText = computed(() => search.value.trim().toLocaleLowerCase())
+const filterText = computed(() => canonicalBuiltinPackageName(search.value.trim().toLocaleLowerCase()))
 const groups = computed(() => {
   const grouped = new Map<string, PluginSummary[]>()
   for (const plugin of plugins.value) {
     const group = plugin.group === 'theme' ? '主题' : plugin.group || '其他'
-    if (filterText.value && ![packageName(plugin), displayName(plugin), plugin.name, plugin.group, group, plugin.description]
+    if (filterText.value && ![canonicalBuiltinPackageName(packageName(plugin)), displayName(plugin), plugin.name, plugin.group, group, plugin.description]
       .some(text => text?.toLocaleLowerCase().includes(filterText.value))) continue
     if (!grouped.has(group)) grouped.set(group, [])
     grouped.get(group)!.push(plugin)
@@ -72,11 +73,13 @@ function packageName(plugin: PluginSummary) {
 }
 
 function displayName(plugin: PluginSummary) {
-  return packageName(plugin).replace(/^@auto-masc\//, '')
+  return shortBuiltinPackageName(packageName(plugin))
 }
 
 function findPlugin(identifier?: string) {
-  return identifier ? plugins.value.find(plugin => plugin.id === identifier || packageName(plugin) === identifier || displayName(plugin) === identifier) : undefined
+  if (!identifier) return undefined
+  const canonical = canonicalBuiltinPackageName(identifier)
+  return plugins.value.find(plugin => plugin.id === identifier || canonicalBuiltinPackageName(packageName(plugin)) === canonical || displayName(plugin) === identifier)
 }
 
 function statusLabel(plugin: PluginSummary) {

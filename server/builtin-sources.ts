@@ -64,12 +64,33 @@ export const defaultPluginIds = new Set([
   'data-management', 'auth', 'notification-center', 'hmr',
 ])
 
+const officialScope = '@auto-mas/'
+const legacyScope = '@auto-masc/'
+const legacyWebhook = `${legacyScope}notifications`
+
+export function canonicalBuiltinPackageName(name: string) {
+  if (name === legacyWebhook) return builtinPackageName('notifications')
+  return name.startsWith(legacyScope) ? officialScope + name.slice(legacyScope.length) : name
+}
+
+export function shortBuiltinPackageName(name: string) {
+  const canonical = canonicalBuiltinPackageName(name)
+  return canonical.startsWith(officialScope) ? canonical.slice(officialScope.length) : canonical
+}
+
 export function builtinPluginId(name: string) {
-  if (name === '@auto-masc/notifications') return 'notifications'
-  return [...Object.keys(builtinSources), 'hmr'].find(id => builtinPackageName(id) === name)
+  const canonical = canonicalBuiltinPackageName(name)
+  return [...Object.keys(builtinSources), 'hmr'].find(id => builtinPackageName(id) === canonical)
 }
 
 export function builtinPackageName(id: string) {
-  if (id === 'notifications') return '@auto-masc/notification-webhook'
-  return `@auto-masc/${adapters.has(id) ? 'adapter-' : ''}${id}`
+  const slug = id === 'notifications' ? 'notification-webhook' : `${adapters.has(id) ? 'adapter-' : ''}${id}`
+  return officialScope + slug
+}
+
+export function builtinPackageNames(id: string) {
+  const name = builtinPackageName(id)
+  const names = [name, legacyScope + name.slice(officialScope.length)]
+  if (id === 'notifications') names.push(legacyWebhook)
+  return names
 }

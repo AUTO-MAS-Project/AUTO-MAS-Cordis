@@ -35,11 +35,11 @@ corepack yarn pack:plugins
 
 `package:dir` 生成可直接运行的目录，`package:desktop` 生成宿主平台产物。Windows 构建提供 NSIS 安装包和便携版。新发行版默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。桌面发行版另带桌面集成。游戏专项、MaaFramework、雷电、ModAVD、社区和通知发送渠道可从市场按需安装。
 
-`pack:plugins` 将 `@auto-masc/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。插件版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-masc/scheduler pack`，或在具有对应 npm scope 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-masc/runtime`。
+`pack:plugins` 将 `@auto-mas/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。插件版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-mas/scheduler pack`，或在具有对应 npm scope 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-mas/runtime`。
 
-发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-masc/runtime@0.5.0 -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。
+发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime@0.5.0 -- auto-mas`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-mas`。旧命令 `auto-masc` 仍可使用。
 
-在「插件配置 → market」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。
+在「插件配置 → market」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。原 `@auto-masc/*` 包仍可加载，市场查找官方新版本时使用 `@auto-mas/*`。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。
 
 已有全插件部署可先采用兼容发行。在同一构建环境设置 `MAS_COMPAT_PLUGIN_BUNDLE=1` 后执行构建及打包命令，保留随包插件。使用精简发行前，在兼容版的市场执行「为精简发行保留随包插件」，把可选包复制到现有数据目录。托管、插件启停及配置继续使用原 ID。
 
@@ -65,17 +65,17 @@ corepack yarn plugin:new hello
 
 远程访问使用 HTTPS 反向代理，保留请求的 `Host`，并转发 `/api/ui/v1/events` 的 WebSocket 升级。应用控制的是服务器上的脚本、目录和设备。
 
-账号认证插件 `@auto-masc/auth` 默认关闭。在「插件配置」保存账号和密码后启用，已打开的控制台会进入 `/login`。登录后返回原页面，可从顶栏退出。服务端仅保存加盐密码校验值。配置 `MAS_TOKEN` 且账号认证停用时，浏览器可用令牌登录。启用账号认证后，`MAS_TOKEN` 继续作为明确携带 Bearer 头的 API 客户端凭据。
+账号认证插件 `@auto-mas/auth` 默认关闭。在「插件配置」保存账号和密码后启用，已打开的控制台会进入 `/login`。登录后返回原页面，可从顶栏退出。服务端仅保存加盐密码校验值。配置 `MAS_TOKEN` 且账号认证停用时，浏览器可用令牌登录。启用账号认证后，`MAS_TOKEN` 继续作为明确携带 Bearer 头的 API 客户端凭据。
 
 ## 系统日志
 
-`@auto-masc/logger` 随 Web 控制台默认启用。在侧栏「系统日志」查看 Loader、HMR、WebUI 和插件发出的 Cordis 日志。页面支持按级别和来源或消息关键词筛选，也可以暂停刷新或关闭自动滚动。后端在内存保留最近 1,000 条，重启后从新进程的启动日志开始记录。
+`@auto-mas/logger` 随 Web 控制台默认启用。在侧栏「系统日志」查看 Loader、HMR、WebUI 和插件发出的 Cordis 日志。页面支持按级别和来源或消息关键词筛选，也可以暂停刷新或关闭自动滚动。后端在内存保留最近 1,000 条，重启后从新进程的启动日志开始记录。
 
 插件可用 `ctx.logger('example').info('加载了 %d 个配置', count)` 写入系统日志。WebUI 沿用控制台认证，并遮盖常见凭据值。结构化参数和异常详情以占位文字呈现。专项脚本输出可在调度中心和运行历史查看。
 
 ## 插件配置声明
 
-插件配置页按组展示英文包名和运行状态，详情显示组件提供的服务和依赖。本项目的包默认省略 `@auto-masc/`，搜索也接受完整包名。专项执行器使用 `adapter-<专项>`，通知渠道使用 `notification-<渠道>`，例如 `adapter-maa` 和 `notification-webhook`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
+插件配置页按组展示英文包名和运行状态，详情显示组件提供的服务和依赖。本项目的包默认省略 `@auto-mas/`，搜索也接受完整包名。专项执行器使用 `adapter-<专项>`，通知渠道使用 `notification-<渠道>`，例如 `adapter-maa` 和 `notification-webhook`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
 
 ```ts
 import Schema from 'schemastery'
