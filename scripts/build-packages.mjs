@@ -112,7 +112,7 @@ async function buildClient(id, pages, destination) {
 async function buildPlugin(id, source) {
   const directory = workspace(id)
   const metadata = await readJson(join(directory, 'package.json'))
-  if (metadata.name !== builtinPackageName(id) || metadata.autoMasc?.id !== id || metadata.autoMasc?.abi !== 1) {
+  if (metadata.name !== builtinPackageName(id) || metadata.autoMas?.id !== id || metadata.autoMas?.abi !== 1) {
     throw new Error(`Invalid workspace manifest for ${id}`)
   }
   const dist = join(directory, 'dist')

@@ -1,5 +1,5 @@
 import { parseDocument } from 'yaml'
-import { builtinPackageName, builtinSources } from './builtin-sources.ts'
+import { builtinPackageName, builtinPluginId, builtinSources } from './builtin-sources.ts'
 import { exactVersion, normalizeNpmRegistry, publicNpmRegistry, validTarballIntegrity } from './market.ts'
 
 export type SetupLockEntry = { id: string; name: string; version: string; integrity?: string }
@@ -7,7 +7,6 @@ export type SetupProfileEntry = SetupLockEntry & { enabled?: boolean; config?: u
 export type SetupProfile = { registry: string; entries: SetupProfileEntry[] }
 
 const profiles = new Set([...Object.keys(builtinSources).filter(id => id !== 'setup'), 'hmr'])
-const officialNames = new Map([...profiles].map(id => [builtinPackageName(id), id]))
 const rootOptions = new Set(['format', 'registry', 'plugins'])
 const entryOptions = new Set(['id', 'name', 'version', 'integrity', 'disabled', 'config'])
 
@@ -43,26 +42,27 @@ export function parseSetupProfile(content: string, lock: readonly SetupLockEntry
   }
   if (root.registry !== undefined && typeof root.registry !== 'string') throw new Error('npm 注册表必须是 HTTPS 地址')
   const registry = normalizeNpmRegistry(sourceOverride ?? (root.registry as string | undefined) ?? publicNpmRegistry)
-  const pins = new Map(lock.map(entry => [entry.id, entry]))
+  const pins = new Map(lock.map(entry => [entry.name, entry]))
   const seen = new Set<string>()
   const entries = root.plugins.map((item: unknown, index: number): SetupProfileEntry => {
     const data = record(item)
     const at = `插件清单第 ${index + 1} 项`
     if (!data || Object.keys(data).some(key => !entryOptions.has(key))) throw new Error(`${at}包含初始化不支持的 Cordis 字段`)
     const requested = typeof data.name === 'string' ? data.name.trim() : ''
-    const id = officialNames.get(requested) ?? (profiles.has(requested) ? requested : undefined)
-    if (!id) throw new Error(`${at}必须指定已登记的官方插件`)
-    const name = builtinPackageName(id)
-    if (seen.has(id)) throw new Error(`${at}重复指定插件 ${name}`)
+    const isId = profiles.has(requested)
+    const id = isId ? requested : builtinPluginId(requested)
+    if (!id || !profiles.has(id)) throw new Error(`${at}必须指定已登记的官方插件`)
+    const name = isId ? builtinPackageName(id) : requested
+    if (seen.has(id)) throw new Error(`${at}重复指定插件 ${builtinPackageName(id)}`)
     seen.add(id)
     if (data.id !== undefined && (typeof data.id !== 'string' || !data.id.trim() || data.id.length > 128)) {
       throw new Error(`${at}的 Cordis 条目标识无效`)
     }
-    const pin = pins.get(id)
+    const pin = pins.get(name)
     const version = data.version ?? pin?.version
     if (!exactVersion(version)) throw new Error(`${at}需要完整的 npm 版本号`)
     if (data.integrity !== undefined && !validTarballIntegrity(data.integrity)) throw new Error(`${at}的 SHA-512 摘要无效`)
-    const pinnedIntegrity = pin?.version === version && pin.name === name ? pin.integrity : undefined
+    const pinnedIntegrity = pin?.id === id && pin.version === version ? pin.integrity : undefined
     if (pinnedIntegrity && !validTarballIntegrity(pinnedIntegrity)) throw new Error(`${at}的发行版本锁无效`)
     if (pinnedIntegrity && data.integrity && pinnedIntegrity !== data.integrity) {
       throw new Error(`${at}的 SHA-512 摘要与当前发行版本锁不符`)

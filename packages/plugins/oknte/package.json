@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/adapter-oknte",
+  "name": "@auto-mas/auto-mas-plugin-adapter-oknte",
   "version": "0.2.0",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC oknte Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS oknte Cordis component",
+  "autoMas": {
     "id": "oknte",
     "abi": 1,
     "hostDependencies": {

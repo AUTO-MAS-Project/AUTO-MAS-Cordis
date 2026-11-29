@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/script-manager",
+  "name": "@auto-mas/auto-mas-plugin-script-manager",
   "version": "0.2.0",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC script-manager Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS script-manager Cordis component",
+  "autoMas": {
     "id": "script-manager",
     "abi": 1,
     "hostDependencies": {

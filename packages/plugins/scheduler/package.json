@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/scheduler",
+  "name": "@auto-mas/auto-mas-plugin-scheduler",
   "version": "0.2.0",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC scheduler Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS scheduler Cordis component",
+  "autoMas": {
     "id": "scheduler",
     "abi": 1,
     "views": [

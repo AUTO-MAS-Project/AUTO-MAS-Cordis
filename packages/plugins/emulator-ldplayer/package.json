@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/emulator-ldplayer",
+  "name": "@auto-mas/auto-mas-plugin-emulator-ldplayer",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC emulator-ldplayer Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS emulator-ldplayer Cordis component",
+  "autoMas": {
     "id": "emulator-ldplayer",
     "abi": 1,
     "hostDependencies": {

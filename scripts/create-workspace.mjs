@@ -42,7 +42,7 @@ async function launch() {
 launch().catch(error => { console.error(error.message); process.exitCode = 1 })
 `
 
-const readme = `# AUTO-MASC 插件工作区
+const readme = `# AUTO-MAS 插件工作区
 
 需要 Node.js 24、Git、Corepack 和一份已安装依赖的 AUTO-MASC 源码。生成器在本机配置中记录源码路径。换机器或移动仓库后，用环境变量 \`MASC_HOST_DIR\` 指向新的源码目录。它会覆盖本机配置。
 
@@ -84,7 +84,7 @@ async function main() {
   const { GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR, ...gitEnv } = process.env
   const files = {
     'package.json': localConfig({
-      name: 'masc-plugin-workspace', version: '0.1.0', private: true, type: 'module', engines: { node: '>=24' }, packageManager: `yarn@${workspaceYarnVersion}`,
+      name: 'auto-mas-plugin-workspace', version: '0.1.0', private: true, type: 'module', engines: { node: '>=24' }, packageManager: `yarn@${workspaceYarnVersion}`,
       scripts: { dev: 'node scripts/run.mjs dev', start: 'node --expose-internals --disable-warning=ExperimentalWarning scripts/run.mjs start',
         'plugin:new': 'node scripts/create-plugin.mjs' },
       workspaces: ['.mas-data/plugins/dev/*'],
@@ -102,7 +102,7 @@ dist/
 .mas-data/plugins/*
 !.mas-data/plugins/dev/
 `,
-    '.masc-workspace.json': localConfig({ format: 'auto-masc-workspace', version: 1 }),
+    '.masc-workspace.json': localConfig({ format: 'auto-mas-workspace', version: 1 }),
     '.masc-host.json': localConfig({ host }),
     'scripts/create-plugin.mjs': await readFile(new URL('./create-plugin.mjs', import.meta.url), 'utf8'),
     'scripts/run.mjs': launcher,
@@ -114,7 +114,7 @@ dist/
       throw new Error(`无法初始化工作区 Git 仓库：${error.stderr?.toString().trim() || error.message}`)
     }
   })
-  console.log(`已初始化 AUTO-MASC 开发工作区（${workdir}）`)
+  console.log(`已初始化 AUTO-MAS 插件开发工作区（${workdir}）`)
   if (!await linkYarnWorkspace(workdir)) console.log('在工作区运行 corepack yarn install 初始化链接。')
   console.log('在工作区运行 corepack yarn dev 和 corepack yarn plugin:new <名称>。')
 }

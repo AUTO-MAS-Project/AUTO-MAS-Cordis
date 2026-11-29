@@ -9,19 +9,20 @@ import type { Row, Store } from './storage.ts'
 export const releaseCollection = 'builtin-releases'
 
 export type ReleaseSelection = Row & { version: string; key: string; previous?: { version: string; key: string } }
-export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[] }
+export type PackageRelease = { id: string; name: string; version: string; root: string; entry: string; views: string[]; key?: string }
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
 
 export function describeRelease(root: string, id: string): PackageRelease {
   const metadata = json(join(root, 'package.json'))
-  if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || metadata.autoMasc?.id !== id || metadata.autoMasc?.abi !== 1 ||
+  const manifest = metadata.autoMas ?? metadata.autoMasc
+  if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || manifest?.id !== id || manifest?.abi !== 1 ||
       !exactVersion(metadata.version)) {
     throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
   }
   const entry = join(root, 'dist', 'index.js')
   if (!lstatSync(entry).isFile()) throw new Error('插件包缺少可执行入口')
-  const views: string[] = metadata.autoMasc.views ?? []
+  const views: string[] = manifest.views ?? []
   if (!Array.isArray(views) || views.some(view => typeof view !== 'string' || !/^[\w-]+$/u.test(view))) throw new Error('插件包页面声明无效')
   if (views.length && !lstatSync(join(root, 'dist', 'client', 'index.js')).isFile()) throw new Error('插件包缺少页面入口')
   if (id === 'webui' && !lstatSync(join(root, 'dist', 'web', 'index.html')).isFile()) throw new Error('WebUI 包缺少浏览器资源')
@@ -42,10 +43,11 @@ function dependencyRoot() {
 function ensureDependencies(root: string, packageRoot: string) {
   const dependencies = dependencyRoot()
   const metadata = json(join(packageRoot, 'package.json'))
-  for (const [name, version] of Object.entries(metadata.autoMasc?.hostDependencies ?? {})) {
+  const manifest = metadata.autoMas ?? metadata.autoMasc
+  for (const [name, version] of Object.entries(manifest?.hostDependencies ?? {})) {
     if (!/^(?:@[a-z\d-]+\/)?[a-z\d][a-z\d.-]*$/u.test(name)) throw new Error('插件依赖名称无效')
     const path = join(dependencies, name, 'package.json')
-    if (!existsSync(path) && metadata.autoMasc?.optionalHostDependencies?.includes(name)) continue
+    if (!existsSync(path) && manifest?.optionalHostDependencies?.includes(name)) continue
     if (!existsSync(path) || json(path).version !== version) throw new Error(`插件需要不同的运行时依赖 ${name}@${String(version)}`)
   }
   const link = join(root, 'node_modules')
@@ -68,7 +70,7 @@ export function selectedRelease(dataDir: string, selection: ReleaseSelection): P
   const selected = describeRelease(packageRoot, selection.id)
   if (selected.version !== selection.version) throw new Error('插件版本与选择记录不匹配')
   ensureDependencies(root, packageRoot)
-  return selected
+  return { ...selected, key: selection.key }
 }
 
 export async function stageBuiltinArchive(dataDir: string, id: string, version: string, body: Buffer,
@@ -87,8 +89,8 @@ export async function stageBuiltinArchive(dataDir: string, id: string, version: 
 }
 
 export async function stageBuiltinRelease(store: Store, dataDir: string, id: string, version: string, archive?: Buffer,
-  options: { name?: string; activeVersion?: string; preserveEnabled?: boolean; keepSelection?: boolean } = {}) {
-  const { name = builtinPackageName(id), activeVersion, preserveEnabled } = options
+  options: { name?: string; activeKey?: string; preserveEnabled?: boolean; keepSelection?: boolean } = {}) {
+  const { name = builtinPackageName(id), activeKey, preserveEnabled } = options
   if (builtinPluginId(name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
   const body = archive ?? await fetchPluginTarball(name, version)
   const staged = await stageBuiltinArchive(dataDir, id, version, body, {
@@ -96,7 +98,7 @@ export async function stageBuiltinRelease(store: Store, dataDir: string, id: str
     register(_release, key) {
       const existing = store.get<ReleaseSelection>(releaseCollection, id)
       if (existing?.key === key) return
-      const previous = activeVersion !== undefined && existing?.version === activeVersion
+      const previous = existing && existing.key === activeKey
         ? { key: existing.key, version: existing.version } : existing?.previous
       store.transaction(() => {
         store.put<ReleaseSelection>(releaseCollection, options.keepSelection && existing
@@ -119,5 +121,5 @@ export async function retainBundledRelease(store: Store, dataDir: string, releas
     chunks.push(buffer)
   }
   return stageBuiltinRelease(store, dataDir, release.id, release.version, Buffer.concat(chunks),
-    { name: release.name, activeVersion: release.version, preserveEnabled: enabled, keepSelection })
+    { name: release.name, activeKey: release.key, preserveEnabled: enabled, keepSelection })
 }

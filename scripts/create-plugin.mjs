@@ -6,7 +6,8 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 
 const projectRoot = fileURLToPath(new URL('../', import.meta.url))
-const prefix = 'cordis-mas-plugin-'
+const keyword = 'auto-mas-plugin'
+const prefix = `${keyword}-`
 const usage = 'yarn plugin:new <名称> [--data-dir <目录>] [--register <本机 WebUI URL>]'
 export const workspaceYarnVersion = '4.14.1'
 
@@ -91,7 +92,7 @@ function pluginFiles({ packageName, id, title }) {
   return {
     'package.json': json({
       name: packageName, version: '0.1.0', type: 'module', main: './index.mjs', exports: './index.mjs',
-      files: ['index.mjs', 'client'], keywords: ['cordis-mas-plugin'], engines: { node: '>=24' },
+      files: ['index.mjs', 'client'], keywords: [keyword], engines: { node: '>=24' },
     }, null, 2) + '\n',
     'index.mjs': `import { fileURLToPath } from 'node:url'
 
@@ -187,7 +188,7 @@ export default {
 
 - 保存后端模块时由 Cordis HMR 重新应用插件。编辑客户端模块或 CSS 后，当前业务页面会重新挂载。
 - 普通配置通过 Schemastery 的 \`Config\` 导出声明。这个示例不需要安装依赖。业务页面需要额外浏览器依赖时，先构建为可以直接加载的 ES 模块。
-- 准备上传 npm 前运行 \`npm pack --dry-run\` 检查发布文件。保留 \`cordis-mas-plugin\` 关键词和有效的 JavaScript 入口。运行时依赖需要随市场包一起交付。
+- 准备上传 npm 前运行 \`npm pack --dry-run\` 检查发布文件。市场按 \`${prefix}<名称>\` 包名前缀发现插件，可使用 npm 作用域，同时建议保留 \`${keyword}\` 关键词。发布包需要有效的 JavaScript 入口及所需的运行时依赖。
 `,
   }
 }

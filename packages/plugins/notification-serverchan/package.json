@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/notification-serverchan",
+  "name": "@auto-mas/auto-mas-plugin-notification-serverchan",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC notification-serverchan Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS notification-serverchan Cordis component",
+  "autoMas": {
     "id": "notification-serverchan",
     "abi": 1,
     "hostDependencies": {

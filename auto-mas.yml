@@ -3,37 +3,37 @@
 format: 1
 registry: https://registry.npmjs.org/
 plugins:
-  - name: "@auto-mas/emulator-ldplayer"
+  - name: "@auto-mas/auto-mas-plugin-emulator-ldplayer"
     disabled: false
-  - name: "@auto-mas/emulator-modavd"
+  - name: "@auto-mas/auto-mas-plugin-emulator-modavd"
     disabled: false
-  - name: "@auto-mas/adapter-maafw"
+  - name: "@auto-mas/auto-mas-plugin-adapter-maafw"
     disabled: false
-  - name: "@auto-mas/maafw-projects"
+  - name: "@auto-mas/auto-mas-plugin-maafw-projects"
     disabled: false
-  - name: "@auto-mas/adapter-maa"
+  - name: "@auto-mas/auto-mas-plugin-adapter-maa"
     disabled: false
-  - name: "@auto-mas/adapter-maaend"
+  - name: "@auto-mas/auto-mas-plugin-adapter-maaend"
     disabled: false
-  - name: "@auto-mas/adapter-src"
+  - name: "@auto-mas/auto-mas-plugin-adapter-src"
     disabled: false
-  - name: "@auto-mas/adapter-hsr"
+  - name: "@auto-mas/auto-mas-plugin-adapter-hsr"
     disabled: false
-  - name: "@auto-mas/adapter-baah"
+  - name: "@auto-mas/auto-mas-plugin-adapter-baah"
     disabled: false
-  - name: "@auto-mas/adapter-bettergi"
+  - name: "@auto-mas/auto-mas-plugin-adapter-bettergi"
     disabled: false
-  - name: "@auto-mas/adapter-zenless"
+  - name: "@auto-mas/auto-mas-plugin-adapter-zenless"
     disabled: false
-  - name: "@auto-mas/adapter-okww"
+  - name: "@auto-mas/auto-mas-plugin-adapter-okww"
     disabled: false
-  - name: "@auto-mas/adapter-oknte"
+  - name: "@auto-mas/auto-mas-plugin-adapter-oknte"
     disabled: false
-  - name: "@auto-mas/adapter-whimbox"
+  - name: "@auto-mas/auto-mas-plugin-adapter-whimbox"
     disabled: false
-  - name: "@auto-mas/adapter-m9a"
+  - name: "@auto-mas/auto-mas-plugin-adapter-m9a"
     disabled: false
-  - name: "@auto-mas/adapter-mss"
+  - name: "@auto-mas/auto-mas-plugin-adapter-mss"
     disabled: false
-  - name: "@auto-mas/theme-suzuran"
+  - name: "@auto-mas/auto-mas-plugin-theme-suzuran"
     disabled: false

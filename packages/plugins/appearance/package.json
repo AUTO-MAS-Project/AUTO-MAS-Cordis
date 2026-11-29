@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/appearance",
+  "name": "@auto-mas/auto-mas-plugin-appearance",
   "version": "0.1.0",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC appearance Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS appearance Cordis component",
+  "autoMas": {
     "id": "appearance",
     "abi": 1,
     "hostDependencies": {

@@ -4,11 +4,14 @@ import { join, posix } from 'node:path'
 import { promisify } from 'node:util'
 import { gunzip } from 'node:zlib'
 import { Parser } from 'tar'
+import { pluginPackagePrefix } from './builtin-sources.ts'
 import type { Feature } from './features.ts'
 import type { UiRegistry } from './ui.ts'
 
 export const publicNpmRegistry = 'https://registry.npmjs.org/'
-const keyword = 'cordis-mas-plugin'
+const searchTerm = pluginPackagePrefix.slice(0, -1)
+const legacyKeyword = 'cordis-mas-plugin'
+const searchLimit = 30
 const compressedLimit = 16 * 1024 * 1024
 const expandedLimit = 64 * 1024 * 1024
 const inflate = promisify(gunzip)
@@ -47,8 +50,15 @@ export function normalizeNpmRegistry(value: string): string {
   return url.href
 }
 
-function marked(manifest: JsonRecord) {
-  return Array.isArray(manifest.keywords) && manifest.keywords.includes(keyword)
+function discoverableName(value: unknown): value is string {
+  if (!validName(value)) return false
+  const basename = value.slice(value.lastIndexOf('/') + 1)
+  return basename.startsWith(pluginPackagePrefix) && basename.length > pluginPackagePrefix.length
+}
+
+function validMarketPackage(manifest: JsonRecord) {
+  // Packages published with the old keyword remain addressable for exact installs and updates.
+  return discoverableName(manifest.name) || (Array.isArray(manifest.keywords) && manifest.keywords.includes(legacyKeyword))
 }
 
 async function requestBytes(url: URL, maxBytes: number, request: typeof fetch, cancel?: AbortSignal): Promise<Buffer> {
@@ -90,15 +100,15 @@ async function requestJson(url: URL, limit: number, request: typeof fetch, signa
   }
 }
 
-export async function searchMarket(search = '', request: typeof fetch = fetch) {
+async function marketSearchPage(text: string, request: typeof fetch) {
   const endpoint = new URL('/-/v1/search', publicNpmRegistry)
-  endpoint.searchParams.set('text', `keywords:${keyword}${search.trim() ? ` ${search.trim().slice(0, 120)}` : ''}`)
-  endpoint.searchParams.set('size', '30')
+  endpoint.searchParams.set('text', text)
+  endpoint.searchParams.set('size', String(searchLimit))
   const found = await requestJson(endpoint, 1024 * 1024, request)
   if (!Array.isArray(found.objects)) throw new Error('npm 注册表没有返回有效的搜索结果')
-  return found.objects.slice(0, 30).flatMap(item => {
+  return found.objects.slice(0, searchLimit).flatMap(item => {
     const pkg = object(object(item).package)
-    if (!marked(pkg) || !validName(pkg.name) || !exactVersion(pkg.version)) return []
+    if (!discoverableName(pkg.name) || !exactVersion(pkg.version)) return []
     return [{
       name: pkg.name, version: pkg.version,
       description: typeof pkg.description === 'string' ? pkg.description.slice(0, 350) : '',
@@ -106,6 +116,22 @@ export async function searchMarket(search = '', request: typeof fetch = fetch) {
       updated: typeof pkg.date === 'string' ? pkg.date.slice(0, 10) : '',
     }]
   })
+}
+
+export async function searchMarket(search = '', request: typeof fetch = fetch) {
+  const term = search.trim().slice(0, 120)
+  const query = (prefix: string) => term ? `${prefix} ${term}` : prefix
+  // npm's full-text search can rank unrelated packages highly. Start with the
+  // plugin keyword and use full-text results to catch valid names without it.
+  const indexed = await marketSearchPage(query(`keywords:${searchTerm}`), request)
+  if (indexed.length === searchLimit) return indexed
+  const supplemental = await marketSearchPage(query(searchTerm), request).catch(error => {
+    if (!indexed.length) throw error
+    return []
+  })
+  const additional = new Map(supplemental.map(item => [item.name, item]))
+  for (const item of indexed) additional.delete(item.name)
+  return [...indexed, ...additional.values()].slice(0, searchLimit)
 }
 
 function archivePath(path: string, directory: boolean): string[] {
@@ -181,8 +207,8 @@ function pluginEntry(contents: Archive, names: readonly string[], version: strin
   } catch {
     throw new Error('npm 插件的 package.json 无效')
   }
-  if (typeof metadata.name !== 'string' || !names.includes(metadata.name) || metadata.version !== version || !marked(metadata)) {
-    throw new Error('npm 插件归档的名称、版本或市场关键词不符')
+  if (typeof metadata.name !== 'string' || !names.includes(metadata.name) || metadata.version !== version || !validMarketPackage(metadata)) {
+    throw new Error('npm 插件归档的名称、版本或命名规范不符')
   }
   const optional = object(metadata.optionalDependencies)
   for (const dependency of Object.keys(object(metadata.dependencies))) {
@@ -231,7 +257,8 @@ export async function fetchPluginTarball(name: string, version: string, request:
   const registry = new URL(normalizeNpmRegistry(options.registry ?? publicNpmRegistry))
   const url = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
   const metadata = await requestJson(url, 1024 * 1024, request, options.signal)
-  if (metadata.name !== name || metadata.version !== version || !marked(metadata)) throw new Error(`该版本缺少市场关键词 ${keyword}`)
+  if (metadata.name !== name || metadata.version !== version) throw new Error('npm 注册表返回的包名或版本不符')
+  if (!validMarketPackage(metadata)) throw new Error(`市场插件包名应为 ${pluginPackagePrefix}<名称>`)
   const dist = object(metadata.dist)
   const tarball = typeof dist.tarball === 'string' ? URL.parse(dist.tarball) : null
   if (!tarball || tarball.origin !== registry.origin || !tarball.pathname.startsWith(registry.pathname) ||
@@ -324,7 +351,8 @@ export function createMarketFeature(dataDir: string): Feature {
         { type: 'form', title: '搜索插件', action: 'market.search', result: true, fields: [{ key: 'search', label: '搜索词' }] },
         { type: 'text', title: '审核第三方插件', text: '安装后可在插件配置页审核。启用插件会以 AUTO-MASC 后端的账户权限执行第三方代码。' },
         { type: 'form', title: '安装指定版本', action: 'market.install', result: true, fields: [
-          { key: 'name', label: 'npm 包名', required: true }, { key: 'version', label: '完整版本号（例如 1.2.3）', required: true },
+          { key: 'name', label: 'npm 包名', required: true, hint: `例如 @auto-mas/${pluginPackagePrefix}adapter-maaend` },
+          { key: 'version', label: '完整版本号（例如 1.2.3）', required: true },
           { key: 'confirmed', label: '确认下载并登记此版本', kind: 'boolean' },
         ] },
         { type: 'form', title: '从文件更换内置插件', action: 'market.install-local', result: true, fields: [

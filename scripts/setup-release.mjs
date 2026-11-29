@@ -4,8 +4,8 @@ import { parseDocument } from 'yaml'
 import { npmPackageArchive } from './npm-package-archive.mjs'
 import published from './published-plugin-integrity.json' with { type: 'json' }
 
-// These exact versions were published with the 0.5.0 runtime. Keep the digest
-// from npm even if a local build produces different bytes for a published name.
+// A published digest pins one exact npm name and version. Renamed packages
+// have different archive contents and need their own digest.
 export async function writeSetupRelease(root, plugins, destinations) {
   const immutable = new Map(published.map(plugin => [`${plugin.name}@${plugin.version}`, plugin.integrity]))
   const lock = await Promise.all(plugins.map(async ({ id, name, version, directory }) => ({

@@ -9,7 +9,7 @@ import { Loader } from '@cordisjs/loader'
 import { WebSocket, WebSocketServer } from 'ws'
 import appRelease from '../package.json' with { type: 'json' }
 import { createBuiltinLoader } from './builtin-loader.ts'
-import { builtinPackageName, builtinPluginId } from './builtin-sources.ts'
+import { builtinPackageName, builtinPluginId, pluginPackagePrefix } from './builtin-sources.ts'
 import type { DesktopHost } from './desktop-host.ts'
 import type { Feature } from './features.ts'
 import type { Runner } from './execution.ts'
@@ -270,6 +270,12 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   }
   catalog.set('hmr', hmrCapable ? await builtins.hmrFeature(createHmrFeature, sourceRoot, pluginRoot, reloadHooks)
     : createHmrFeature(sourceRoot, pluginRoot, reloadHooks))
+  function pendingBuiltinVersion(id: string) {
+    const selection = database.get<ReleaseSelection>(releaseCollection, id)
+    const active = builtins.release(id)
+    if (selection) return active?.key === selection.key ? undefined : selection.version
+    return active?.key ? builtins.bundledVersion(id) : undefined
+  }
   const describe = (feature: Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required' | 'adapter'>): Row => {
     const entryId = ids.get(feature.id)
     const entry = entryId ? loader.resolve(entryId) : undefined
@@ -282,14 +288,14 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const packageName = plugin ? (plugin.source.replaceAll('\\', '/').startsWith('market/') ? plugin.name.replace(/@[^@]+$/, '') : basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
       : feature.packageName ?? builtinPackageName(feature.id)
     const shortName = packageName.slice(packageName.lastIndexOf('/') + 1)
-    const group = shortName.startsWith('theme-') || shortName.startsWith('masc-plugin-theme-') ? 'theme'
+    const group = shortName.startsWith(`${pluginPackagePrefix}theme-`) || shortName.startsWith('theme-') ||
+        shortName.startsWith('masc-plugin-theme-') || shortName.startsWith('cordis-mas-plugin-theme-') ? 'theme'
       : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
       : ['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'].includes(feature.id) ? 'workspace' : 'integration'
     const version = plugin ? /@([^@]+)$/u.exec(plugin.name)?.[1] : builtins.version(feature.id)
-    const selected = !plugin && database.get<ReleaseSelection>(releaseCollection, feature.id)
-    const pendingVersion = plugin?.pending ? /@([^@]+)$/u.exec(plugin.pending.name)?.[1] : selected
-      ? selected.version !== version && selected.version || undefined
-      : !plugin && builtins.bundledVersion(feature.id) !== version ? builtins.bundledVersion(feature.id) : undefined
+    const pendingVersion = plugin
+      ? plugin.pending?.name.match(/@([^@]+)$/u)?.[1]
+      : pendingBuiltinVersion(feature.id)
     return { id: feature.id, name: feature.name, packageName, version, pendingVersion, group, description: feature.description, enabled: !entry?.disabled,
       required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
   }
@@ -318,13 +324,15 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       readFile(new URL('../auto-mas.yml', import.meta.url), 'utf8'),
       readFile(new URL('../scripts/published-plugin-integrity.json', import.meta.url), 'utf8'),
     ])
-    const published = new Map((JSON.parse(index) as SetupLockEntry[]).map(entry => [`${entry.name}@${entry.version}`, entry.integrity]))
+    const published = JSON.parse(index) as SetupLockEntry[]
+    const publishedDigests = new Map(published.map(entry => [`${entry.name}@${entry.version}`, entry.integrity]))
     const lock = [...builtins.ids, 'hmr'].flatMap(id => {
       const name = builtinPackageName(id)
       const version = builtins.bundledVersion(id)
-      return version ? [{ id, name, version, integrity: published.get(`${name}@${version}`) }] : []
+      return version ? [{ id, name, version, integrity: publishedDigests.get(`${name}@${version}`) }] : []
     })
-    return { yaml, lock }
+    const currentNames = new Set(lock.map(entry => entry.name))
+    return { yaml, lock: [...lock, ...published.filter(entry => !currentNames.has(entry.name))] }
   }
   const setupAssets = options.headless || database.get('plugins', 'setup')?.enabled === false ? undefined
     : options.setupAssets ?? await loadSetupAssets().catch(() => {
@@ -435,8 +443,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       for (const release of builtins.optionalBundled()) {
         if (!catalog.has(release.id) || adding.has(release.id)) continue
         const selection = database.get<ReleaseSelection>(releaseCollection, release.id)
-        const activeVersion = builtins.version(release.id)
-        if (selection && (selection.version === activeVersion || selection.previous?.version === activeVersion)) continue
+        const activeKey = builtins.release(release.id)?.key
+        if (activeKey && (selection?.key === activeKey || selection?.previous?.key === activeKey)) continue
         adding.add(release.id)
         try {
           const entry = ids.get(release.id)
@@ -458,7 +466,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       adding.add(id)
       try {
         return await stageBuiltinRelease(database, options.dataDir, id, version,
-          archive ? Buffer.from(archive, 'base64') : undefined, { name, activeVersion: builtins.version(id) })
+          archive ? Buffer.from(archive, 'base64') : undefined, { name, activeKey: builtins.release(id)?.key })
       }
       finally { adding.delete(id); publish() }
     },
@@ -466,12 +474,12 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       preventSetupReconfiguration()
       if (builtinPluginId(builtinPackageName(id)) !== id || adding.has(id)) throw new Error('插件不存在或正在更新')
       const release = database.get<ReleaseSelection>(releaseCollection, id)
-      const active = builtins.version(id)
-      if (release && release.version !== active) {
-        if (release.previous && release.previous.version === active) database.put<ReleaseSelection>(releaseCollection, { id, ...release.previous })
+      const activeKey = builtins.release(id)?.key
+      if (release && release.key !== activeKey) {
+        if (release.previous && release.previous.key === activeKey) database.put<ReleaseSelection>(releaseCollection, { id, ...release.previous })
         else database.remove(releaseCollection, id)
         publish()
-        return { id, version: active, restartRequired: false }
+        return { id, version: builtins.version(id), restartRequired: false }
       }
       if (release?.previous) {
         const { key, version } = release

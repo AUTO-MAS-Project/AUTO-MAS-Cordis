@@ -67,31 +67,37 @@ export const defaultPluginIds = new Set([
 
 const officialScope = '@auto-mas/'
 const legacyScope = '@auto-masc/'
-const legacyWebhook = `${legacyScope}notifications`
+export const pluginPackagePrefix = 'auto-mas-plugin-'
 
-export function canonicalBuiltinPackageName(name: string) {
-  if (name === legacyWebhook) return builtinPackageName('notifications')
-  return name.startsWith(legacyScope) ? officialScope + name.slice(legacyScope.length) : name
-}
-
-export function shortBuiltinPackageName(name: string) {
-  const canonical = canonicalBuiltinPackageName(name)
-  return canonical.startsWith(officialScope) ? canonical.slice(officialScope.length) : canonical
-}
-
-export function builtinPluginId(name: string) {
-  const canonical = canonicalBuiltinPackageName(name)
-  return [...Object.keys(builtinSources), 'hmr'].find(id => builtinPackageName(id) === canonical)
+function builtinPackageSlug(id: string) {
+  if (id === 'notifications') return 'notification-webhook'
+  return adapters.has(id) ? `adapter-${id}` : id
 }
 
 export function builtinPackageName(id: string) {
-  const slug = id === 'notifications' ? 'notification-webhook' : `${adapters.has(id) ? 'adapter-' : ''}${id}`
-  return officialScope + slug
+  return officialScope + pluginPackagePrefix + builtinPackageSlug(id)
 }
 
 export function builtinPackageNames(id: string) {
-  const name = builtinPackageName(id)
-  const names = [name, legacyScope + name.slice(officialScope.length)]
-  if (id === 'notifications') names.push(legacyWebhook)
+  const slug = builtinPackageSlug(id)
+  const names = [builtinPackageName(id), officialScope + slug, legacyScope + slug]
+  if (id === 'notifications') names.push(`${legacyScope}notifications`)
   return names
+}
+
+const builtinIdsByPackageName = new Map([...Object.keys(builtinSources), 'hmr'].flatMap(id =>
+  builtinPackageNames(id).map(name => [name, id] as const)))
+
+export function canonicalBuiltinPackageName(name: string) {
+  const id = builtinPluginId(name)
+  return id ? builtinPackageName(id) : name
+}
+
+export function shortBuiltinPackageName(name: string) {
+  const id = builtinPluginId(name)
+  return id ? builtinPackageSlug(id) : name.startsWith(officialScope) ? name.slice(officialScope.length) : name
+}
+
+export function builtinPluginId(name: string) {
+  return builtinIdsByPackageName.get(name)
 }

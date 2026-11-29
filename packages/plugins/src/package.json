@@ -1,5 +1,5 @@
 {
-  "name": "@auto-mas/adapter-src",
+  "name": "@auto-mas/auto-mas-plugin-adapter-src",
   "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -12,13 +12,13 @@
     "node": ">=24"
   },
   "keywords": [
-    "cordis-mas-plugin"
+    "auto-mas-plugin"
   ],
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MASC src Cordis component",
-  "autoMasc": {
+  "description": "AUTO-MAS src Cordis component",
+  "autoMas": {
     "id": "src",
     "abi": 1,
     "hostDependencies": {
