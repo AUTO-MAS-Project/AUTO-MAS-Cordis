@@ -36,7 +36,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [vue(), blocklyMedia()],
-    build: { outDir: 'dist/web' },
+    build: { outDir: 'dist/web', license: { fileName: 'THIRD-PARTY-LICENSES.md' } },
     server: {
       proxy: {
         '/api': { target: env.CORDIS_MAS_WEB_BACKEND || 'http://127.0.0.1:5141', ws: true },

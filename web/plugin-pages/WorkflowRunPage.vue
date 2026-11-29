@@ -2,6 +2,7 @@
 import { VideoPause } from '@element-plus/icons-vue'
 import { computed, ref, watch } from 'vue'
 import { act, errorMessage, query } from '../api'
+import LogViewer from '../LogViewer.vue'
 import { formatRunDate } from './historyPresentation'
 import { usePageList } from './usePageList'
 import { workflowHref, workflowStates, type WorkflowRun } from './workflow-model'
@@ -115,7 +116,7 @@ async function stopRun() {
             <div class="workflow-result-section">
               <h3>节点日志</h3>
               <el-alert v-if="logs.error.value" :title="logs.error.value" type="error" :closable="false" />
-              <pre v-else-if="logs.rows.value.length" class="management-log" tabindex="0" aria-label="节点日志"><code>{{ logs.rows.value.join('\n') }}</code></pre>
+              <LogViewer v-else-if="logs.rows.value.length" class="workflow-node-log" :lines="logs.rows.value" label="节点日志" />
               <p v-else class="management-empty">{{ logs.loading.value ? '正在读取日志…' : '暂无节点日志。' }}</p>
             </div>
           </template>
@@ -146,6 +147,7 @@ async function stopRun() {
 .workflow-result-section { padding: 0 14px 14px; }
 .workflow-result-section h3 { margin: 0 0 7px; font-size: 13px; }
 .workflow-result-section .management-log { max-height: 350px; border-radius: 7px; }
+.workflow-node-log { border-radius: 7px; }
 .workflow-result-section .management-empty { border: 1px solid var(--mas-border); border-radius: 7px; }
 @media (max-width: 850px) { .workflow-node-results { grid-template-columns: minmax(0, 1fr); } }
 </style>

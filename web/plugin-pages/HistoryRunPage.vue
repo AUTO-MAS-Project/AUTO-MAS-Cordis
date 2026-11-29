@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { RunStageStatus } from '../../server/run-lifecycle'
 import type { Page } from '../api'
+import LogViewer from '../LogViewer.vue'
 import { formatRunDate, runStatuses, type RunSummary } from './historyPresentation'
 import { usePageList } from './usePageList'
 import './management.css'
@@ -76,7 +77,7 @@ const run = computed(() => runs.value[0])
         <section class="management-panel" aria-label="任务日志" :aria-busy="logsLoading && !lines.length">
           <header class="management-heading"><h2>任务日志</h2></header>
           <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" class="management-error" />
-          <pre v-else-if="lines.length" class="management-log" tabindex="0" aria-label="日志内容"><code>{{ lines.join('\n') }}</code></pre>
+          <LogViewer v-else-if="lines.length" :lines="lines" label="日志内容" />
           <p v-else class="management-empty">{{ logsLoading ? '正在加载日志…' : '暂无日志。' }}</p>
         </section>
         <section v-if="output.length || outputError" class="management-panel" aria-label="节点输出">

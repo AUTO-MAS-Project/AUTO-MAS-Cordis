@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ArrowDown, ArrowRight, Clock, Collection, VideoPause, VideoPlay, List, Operation, Tickets } from '@element-plus/icons-vue'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import LogViewer from '../LogViewer.vue'
 import { act, errorMessage, query, type Page } from '../api'
 import {
   accountsInScope, emptyScope, emptyState, engineKey, itemsInScope, resultGroups, scopeSize, selectionInput, stageLabel, statusLabel, targetKey, triggerLabel,
@@ -60,7 +61,6 @@ const outputError = ref('')
 const outputLoading = ref(false)
 const followLogs = ref(true)
 const outputMode = ref<'logs' | 'timeline'>('logs')
-const consoleBody = ref<HTMLElement>()
 const finished = computed(() => state.value.rows.filter(row => row.status !== 'pending' && row.status !== 'running').length)
 const runLabel = computed(() => {
   if (state.value.connecting) return '等待桌面分身登录'
@@ -151,21 +151,12 @@ watch([currentRunId, outputMode, () => props.refresh, stateVersion], async ([id,
     if (mode === 'logs') logs.value = result as string[]
     else timeline.value = result as TimelineRow[]
     outputError.value = ''
-    scrollConsole()
   } catch (error) {
     if (!request.signal.aborted) outputError.value = errorMessage(error)
   } finally {
     if (!request.signal.aborted) outputLoading.value = false
   }
 })
-
-watch(followLogs, scrollConsole)
-
-function scrollConsole() {
-  if (followLogs.value && outputMode.value === 'logs') void nextTick(() => {
-    if (consoleBody.value) consoleBody.value.scrollTop = consoleBody.value.scrollHeight
-  })
-}
 
 function toggleGroup(id: string) {
   if (closedGroups.value.has(id)) closedGroups.value.delete(id)
@@ -382,13 +373,11 @@ function dateLabel(value: string, timeOnly = false) {
             <span>{{ runName(currentRun) }}</span>
             <span class="console-run-state" :class="`console-${currentRun.status}`">{{ statusLabel[currentRun.status] }}</span>
           </div>
-          <div ref="consoleBody" class="console-body" tabindex="0" :aria-label="outputMode === 'logs' ? '任务日志' : '执行阶段'">
+          <div class="console-body" :tabindex="outputMode === 'timeline' ? 0 : undefined" :aria-label="outputMode === 'logs' ? '任务日志' : '执行阶段'">
             <p v-if="outputError" class="console-empty console-error" role="alert">{{ outputError }}</p>
             <p v-else-if="outputLoading" class="console-empty">正在读取运行输出…</p>
             <p v-else-if="!currentRunId" class="console-empty">执行任务后，输出将在这里显示。</p>
-            <ol v-else-if="outputMode === 'logs' && logs.length" class="log-lines">
-              <li v-for="(line, index) in logs" :key="index"><code>{{ line }}</code></li>
-            </ol>
+            <LogViewer v-else-if="outputMode === 'logs' && logs.length" :lines="logs" :auto-scroll="followLogs" line-numbers label="任务日志内容" />
             <ol v-else-if="outputMode === 'timeline' && timeline.length" class="stage-lines">
               <li v-for="event in timeline" :key="event.sequence">
                 <time :datetime="event.at"><Clock aria-hidden="true" />{{ dateLabel(event.at, true) }}</time>

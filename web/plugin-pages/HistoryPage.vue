@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import type { Page } from '../api'
+import LogViewer from '../LogViewer.vue'
 import { formatRunDate, runStatuses, type RunStatus, type RunSummary } from './historyPresentation'
 import { usePageList } from './usePageList'
 import './management.css'
@@ -66,7 +67,7 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
         <p v-if="selected.error" class="history-run-error">{{ selected.error }}</p>
       </div>
       <el-alert v-if="logsError" :title="logsError" type="error" :closable="false" class="management-error" />
-      <pre v-else-if="lines.length" class="management-log" tabindex="0" aria-label="日志内容"><code>{{ lines.join('\n') }}</code></pre>
+      <LogViewer v-else-if="lines.length" :lines="lines" label="日志内容" />
       <p v-else class="management-empty">{{ logsLoading ? '正在加载日志…' : '暂无日志。' }}</p>
     </section>
   </div>

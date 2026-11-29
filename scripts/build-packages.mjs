@@ -97,9 +97,10 @@ async function buildClient(id, pages, destination) {
           app.mount(element);
           return { update: () => { revision.value = context.refresh }, dispose: () => { app.unmount(); link.remove() } };
         }`)
-  await build({ root, configFile: false, logLevel: 'error', publicDir: false, plugins: [vue()],
+  await build({ root, base: './', configFile: false, logLevel: 'error', publicDir: false, plugins: [vue()],
     define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-    build: { emptyOutDir: true, outDir: destination, lib: { entry, formats: ['es'], fileName: () => 'index.js', cssFileName: 'style' } } })
+    build: { emptyOutDir: true, outDir: destination, license: { fileName: 'THIRD-PARTY-LICENSES.md' },
+      lib: { entry, formats: ['es'], fileName: () => 'index.js', cssFileName: 'style' } } })
   const css = join(destination, 'style.css')
   try { await readFile(css) } catch (error) {
     if (error.code !== 'ENOENT') throw error

@@ -43,6 +43,7 @@
     "cordis": "4.0.0-rc.13",
     "element-plus": "2.14.8",
     "jsonc-parser": "3.3.1",
+    "monaco-editor": "0.58.0",
     "nodemailer": "10.6.1",
     "schemastery": "3.18.0",
     "tar": "7.5.23",

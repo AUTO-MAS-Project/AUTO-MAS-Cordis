@@ -472,7 +472,7 @@ h1, h2, p { margin: 0; }
 .widget-text { padding: 0 20px 20px; color: var(--mas-secondary-text); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .download-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 9px; color: var(--mas-primary); text-decoration: underline; }
 .action-result { max-height: 300px; overflow: auto; margin: 0 20px 17px; padding: 12px; background: var(--mas-subtle); border: 1px solid var(--line); border-radius: 8px; color: var(--mas-secondary-text); font-size: 13px; }
-.log-view { max-height: 350px; overflow: auto; margin: 0 18px 18px; padding: 14px; color: var(--mas-console-text); background: var(--mas-console); border-radius: 9px; font-size: 12px; line-height: 1.6; }
+.log-view { margin: 0 18px 18px; border-radius: 9px; }
 .widget-alert { display: flex; align-items: center; gap: 9px; padding: 0 20px 15px; }
 .widget-metrics .widget-alert { padding-inline: 0; }
 .widget-action-error { width: auto; margin: 0 20px 15px; }

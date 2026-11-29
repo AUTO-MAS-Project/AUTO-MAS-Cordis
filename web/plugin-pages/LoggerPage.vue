@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { nextTick, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import { Search, VideoPause, VideoPlay } from '@element-plus/icons-vue'
+import LogViewer from '../LogViewer.vue'
 import { errorMessage, query, type Page } from '../api'
 
 const labels = { debug: '调试', info: '信息', warn: '警告', error: '错误' } as const
 type Level = keyof typeof labels
-type Entry = { id: number; time: string; level: Level; source: string; text: string }
+const levelColors: Record<Level, number> = { debug: 90, info: 94, warn: 93, error: 91 }
+type Entry = { id: number; time: string; level: Level; source: string; text: string; ansiText?: string }
 type LogBatch = { entries: Entry[]; cursor: number; reset?: boolean }
 
 const props = defineProps<{ page: Page; refresh: number }>()
@@ -17,7 +19,6 @@ const error = ref('')
 const loading = ref(false)
 const paused = ref(false)
 const follow = ref(true)
-const logContent = ref<HTMLElement>()
 const maxVisibleEntries = 1000
 let cursor: number | undefined
 let pending: AbortController | undefined
@@ -32,6 +33,10 @@ function formatTime(value: string) {
   const time = Date.parse(value)
   return Number.isFinite(time) ? timestamp.format(time) : value
 }
+
+const lines = computed(() => entries.value.map(entry =>
+  `\x1b[90m${formatTime(entry.time)}\x1b[0m  \x1b[${levelColors[entry.level]}m${labels[entry.level]}\x1b[0m  \x1b[90m${entry.source}\x1b[0m  ${entry.ansiText ?? entry.text}\x1b[0m`,
+))
 
 function stopRequest() {
   pending?.abort()
@@ -94,10 +99,6 @@ watch([level, appliedSearch], () => {
 }, { immediate: true })
 
 watch(() => props.refresh, () => { if (!paused.value) void readEntries() })
-watch([entries, follow], async () => {
-  await nextTick()
-  if (follow.value && logContent.value) logContent.value.scrollTop = logContent.value.scrollHeight
-})
 onScopeDispose(stopRequest)
 </script>
 
@@ -132,15 +133,8 @@ onScopeDispose(stopRequest)
         </div>
       </header>
 
-      <div ref="logContent" class="logger-output" role="region" tabindex="0" aria-label="日志内容" :aria-busy="loading && !entries.length">
-        <ol v-if="entries.length" class="logger-entries">
-          <li v-for="entry in entries" :key="entry.id" class="logger-line">
-            <time :datetime="entry.time" :title="entry.time">{{ formatTime(entry.time) }}</time>
-            <span class="logger-level" :data-level="entry.level">{{ labels[entry.level] }}</span>
-            <span class="logger-source">{{ entry.source }}</span>
-            <span class="logger-message">{{ entry.text }}</span>
-          </li>
-        </ol>
+      <div class="logger-output" role="region" aria-label="日志内容" :aria-busy="loading && !entries.length">
+        <LogViewer v-if="lines.length" :lines="lines" :auto-scroll="follow" label="系统日志内容" />
         <p v-else-if="loading" class="logger-empty">正在读取日志…</p>
         <p v-else-if="!error" class="logger-empty">{{ level || appliedSearch ? '没有符合筛选条件的日志。' : '暂无日志。' }}</p>
       </div>
@@ -191,42 +185,11 @@ onScopeDispose(stopRequest)
 .logger-live::before { width: 7px; height: 7px; border-radius: 50%; background: var(--mas-console-success); content: ''; }
 .logger-paused::before { background: var(--mas-console-muted); }
 .logger-follow input { margin: 0; accent-color: var(--mas-primary); }
-.logger-output { min-height: 260px; max-height: clamp(300px, calc(100dvh - 304px), 680px); overflow-y: auto; }
-.logger-output:focus-visible { outline: 2px solid var(--mas-console-accent); outline-offset: -2px; }
-.logger-entries { margin: 0; padding: 4px 0; list-style: none; font: 12px/1.6 'Cascadia Mono', Consolas, 'SFMono-Regular', monospace; }
-.logger-line {
-  display: grid;
-  grid-template-columns: 19ch 5ch minmax(10ch, 19ch) minmax(0, 1fr);
-  align-items: start;
-  gap: 5px 12px;
-  padding: 7px 16px;
-  overflow-wrap: anywhere;
-}
-.logger-line + .logger-line { border-top: 1px solid color-mix(in srgb, var(--mas-console-border) 66%, var(--mas-console)); }
-.logger-line time, .logger-source { color: var(--mas-console-muted); }
-.logger-line time { font-variant-numeric: tabular-nums; }
-.logger-level {
-  justify-self: start;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: color-mix(in srgb, currentColor 13%, transparent);
-  color: var(--mas-console-muted);
-  font-weight: 600;
-  white-space: nowrap;
-}
-.logger-level[data-level='info'] { color: var(--mas-console-accent); }
-.logger-level[data-level='warn'] { color: color-mix(in srgb, var(--mas-warning) 45%, var(--mas-console-text)); }
-.logger-level[data-level='error'] { color: var(--mas-console-danger); }
-.logger-message { min-width: 0; white-space: pre-wrap; }
+.logger-output { min-height: 260px; --log-view-height: clamp(260px, calc(100dvh - 304px), 680px); }
 .logger-empty { padding: 23px 16px; color: var(--mas-console-muted); font-size: 13px; }
 
-@media (max-width: 780px) {
-  .logger-line { grid-template-columns: 19ch auto minmax(0, 1fr); }
-  .logger-message { grid-column: 1 / -1; }
-}
 @media (max-width: 480px) {
   .logger-toolbar .el-input { flex-basis: 100%; max-width: none; }
-  .logger-console-header, .logger-line { padding-inline: 12px; }
-  .logger-line { column-gap: 8px; }
+  .logger-console-header { padding-inline: 12px; }
 }
 </style>

@@ -10,6 +10,7 @@ import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
 import PathPicker from './PathPicker.vue'
+import LogViewer from './LogViewer.vue'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 
@@ -603,7 +604,7 @@ onUnmounted(() => {
     </template>
 
     <template v-else-if="widget.type === 'logs'">
-      <pre v-if="logs.length" class="log-view"><code>{{ logs.join('\n') }}</code></pre>
+      <LogViewer v-if="logs.length" class="log-view" :lines="logs" :label="widget.title" />
       <p v-else-if="!error" class="widget-empty compact">暂无日志</p>
     </template>
 

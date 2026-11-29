@@ -33,7 +33,7 @@ const api = '/api/ui/v1'
 const mime: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.ico': 'image/x-icon', '.json': 'application/json',
-  '.woff2': 'font/woff2', '.cur': 'image/x-icon', '.gif': 'image/gif',
+  '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.cur': 'image/x-icon', '.gif': 'image/gif',
 }
 
 function json(response: ServerResponse, status: number, value: unknown) {
@@ -845,7 +845,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     if (!info?.isFile()) return json(response, 404, { error: 'WebUI 尚未构建，请运行 npm run build' })
     response.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream', 'content-length': info.size,
       'cache-control': extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600', 'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" })
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" })
     if (method === 'HEAD') return response.end()
     createReadStream(file).on('error', error => response.destroy(error)).pipe(response)
   }
