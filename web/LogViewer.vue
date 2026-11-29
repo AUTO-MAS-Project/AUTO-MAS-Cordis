@@ -33,6 +33,8 @@ function render() {
     model.setValue(log.text)
     if (!props.autoScroll) view.setScrollTop(previousScrollTop)
   }
+  // ANSI offsets use LF even when Monaco defaults to CRLF on Windows.
+  model.setEOL(monaco.editor.EndOfLineSequence.LF)
   const document = model
   styleSheet.textContent = log.css
   decorations.set(log.spans.map(({ start, end, className }) => {
