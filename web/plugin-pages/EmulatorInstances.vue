@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElMessageBox } from 'element-plus'
+import { ElCheckbox, ElDialog, ElMessageBox } from 'element-plus'
+import 'element-plus/es/components/checkbox/style/css'
+import 'element-plus/es/components/dialog/style/css'
+import 'element-plus/es/components/message-box/style/css'
 import { act, errorMessage, query } from '../api'
 
 const props = defineProps<{ profile?: { id: string; name: string; kind?: string; instanceIndex?: number } }>()
@@ -72,7 +75,7 @@ watch(() => props.profile?.id, id => {
 </script>
 
 <template>
-  <el-dialog v-model="open" :title="profile?.name ? `管理实例 · ${profile.name}` : '管理实例'"
+  <ElDialog v-model="open" :title="profile?.name ? `管理实例 · ${profile.name}` : '管理实例'"
     width="min(680px, calc(100% - 32px))" append-to-body :close-on-click-modal="!busy" :show-close="!busy" :close-on-press-escape="!busy">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <div class="instance-actions">
@@ -86,7 +89,7 @@ watch(() => props.profile?.id, id => {
       <el-button :disabled="busy || !selected" @click="operate('screenshot')">测试截图</el-button>
     </div>
     <template v-if="profile?.kind === 'modavd'">
-      <el-checkbox v-model="windowMode">以窗口模式启动</el-checkbox>
+      <ElCheckbox v-model="windowMode">以窗口模式启动</ElCheckbox>
       <div class="instance-actions">
         <el-button :disabled="busy" @click="operate('check')">检查主机</el-button>
         <el-button :disabled="busy" @click="operate('components')">组件状态</el-button>
@@ -119,7 +122,7 @@ watch(() => props.profile?.id, id => {
       <el-button :disabled="busy || !selected || !apk.trim()" @click="operate('install')">安装 APK</el-button></div>
     <img v-if="preview" class="instance-preview" :src="preview" alt="所选模拟器的当前画面" />
     <pre v-if="result" class="instance-result">{{ result }}</pre>
-  </el-dialog>
+  </ElDialog>
 </template>
 
 <style scoped>

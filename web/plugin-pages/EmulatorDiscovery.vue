@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElCheckbox, ElCheckboxGroup, ElDialog, ElMessage } from 'element-plus'
+import 'element-plus/es/components/checkbox/style/css'
+import 'element-plus/es/components/checkbox-group/style/css'
+import 'element-plus/es/components/dialog/style/css'
 import { act, errorMessage, query } from '../api'
 
 type Discovery = { id: string; name: string; kind: 'adb' | 'mumu' | 'ldplayer' | 'modavd'; command?: string; address?: string;
@@ -44,18 +47,18 @@ async function add() {
 
 <template>
   <el-button :loading="busy && !open" @click="scan">自动发现</el-button>
-  <el-dialog v-model="open" title="发现模拟器" width="min(720px, calc(100% - 32px))" append-to-body :close-on-click-modal="!busy">
+  <ElDialog v-model="open" title="发现模拟器" width="min(720px, calc(100% - 32px))" append-to-body :close-on-click-modal="!busy">
     <el-alert v-if="error" :title="error" type="error" :closable="false" />
     <p v-if="busy && !rows.length">正在检查已安装的模拟器和 ADB 设备…</p>
     <p v-else-if="!rows.length && !error">没有发现模拟器。可以手动选择模拟器管理程序。</p>
-    <el-checkbox-group v-model="picked" class="discovery-list" aria-label="要导入的模拟器">
-      <el-checkbox v-for="row in rows" :key="row.id" :value="row.id" :disabled="row.imported || row.available === false || busy">
+    <ElCheckboxGroup v-model="picked" class="discovery-list" aria-label="要导入的模拟器">
+      <ElCheckbox v-for="row in rows" :key="row.id" :value="row.id" :disabled="row.imported || row.available === false || busy">
         <strong>{{ row.name }}</strong>
         <span>{{ labels[row.kind] }} · {{ row.status }} · {{ row.source }}{{ row.version ? ` · ${row.version}` : '' }}{{ row.imported ? ' · 已导入' : '' }}</span>
         <small>{{ row.command || row.address }}{{ row.instanceIndex === undefined ? '' : ` · 实例 ${row.instanceIndex}` }}</small>
         <small v-if="row.available === false">请在插件市场安装并启用 emulator-{{ row.kind }}</small>
-      </el-checkbox>
-    </el-checkbox-group>
+      </ElCheckbox>
+    </ElCheckboxGroup>
     <details v-if="warnings.length" class="discovery-warnings">
       <summary>发现提示</summary>
       <ul><li v-for="warning in warnings" :key="warning">{{ warning }}</li></ul>
@@ -64,7 +67,7 @@ async function add() {
       <el-button :disabled="busy" @click="scan">重新扫描</el-button>
       <el-button type="primary" :disabled="!picked.length" :loading="busy" @click="add">导入选中</el-button>
     </template>
-  </el-dialog>
+  </ElDialog>
 </template>
 
 <style scoped>
