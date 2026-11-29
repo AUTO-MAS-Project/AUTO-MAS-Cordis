@@ -45,6 +45,10 @@ export function isBuiltinDevelopmentModule(path: string): boolean {
   return isDevelopmentModule(path) && !path.split(/[/\\]/u).slice(0, -1).some(part => generatedDirectories.has(part.toLowerCase()))
 }
 
+function isWorkspaceDevelopmentModule(path: string): boolean {
+  return isDevelopmentModule(path) && !path.split(/[/\\]/u).some(part => part.toLowerCase() === 'node_modules')
+}
+
 function inside(root: string, path: string): boolean {
   const tail = relative(root, path)
   return tail !== '..' && !tail.startsWith(`..${sep}`) && !isAbsolute(tail)
@@ -69,6 +73,10 @@ export function createHmrFeature(sourceRoot: string, pluginRoot: string, hooks: 
       })
     },
   } }
+}
+
+export function watchWorkspacePluginModules(root: string, hmr: Hmr, hooks: ReloadHooks, logger: Logger) {
+  return watchPluginModules([{ path: root, accepts: isWorkspaceDevelopmentModule }], hmr, hooks, logger)
 }
 
 function watchPluginModules(roots: WatchRoot[], hmr: Hmr, options: ReloadHooks, logger: Logger) {

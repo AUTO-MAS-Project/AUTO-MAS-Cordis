@@ -24,7 +24,8 @@ import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import { describeSchema, isSchema, mergeConfig, parseConfig, publicConfig, type SchemaNode, type Schema } from './schema.ts'
 import { WebAuth } from './auth.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
-import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl } from './plugin-hmr.ts'
+import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
+import { listWorkspacePlugins, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource } from './plugin-workspace.ts'
 import { releaseCollection, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
 import { SetupCoordinator, type SetupInstalled, type SetupLockEntry } from './setup.ts'
 import type { SetupHost } from './setup-flow.ts'
@@ -64,7 +65,7 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
 }
 
 type SetupAssets = { yaml: string; lock: SetupLockEntry[]; agreement?: string }
-type AppOptions = { dataDir: string; webDir?: string; token?: string; remote?: boolean; headless?: boolean;
+type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; token?: string; remote?: boolean; headless?: boolean;
   hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost;
   setupAssets?: SetupAssets; sourceSetup?: boolean }
 
@@ -148,6 +149,9 @@ async function assembleApp(context: Context, database: Store, options: AppOption
 
   const pluginRoot = resolve(options.dataDir, 'plugins')
   await mkdir(pluginRoot, { recursive: true })
+  const workspacePath = options.workspaceRoot && resolve(options.workspaceRoot)
+  if (workspacePath) await mkdir(workspacePath, { recursive: true })
+  const workspaceRoot = workspacePath ? await realpath(workspacePath) : undefined
   const sourceRoot = fileURLToPath(new URL('./', import.meta.url))
   let hotReloading = false
   let pluginsReady = false
@@ -188,16 +192,19 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     }
   }
   async function pluginModule(source: string) {
-    const root = await realpath(pluginRoot)
-    const path = await realpath(resolve(root, source))
-    const delta = relative(root, path)
-    if (!delta || delta === '..' || delta.startsWith(`..${sep}`) || isAbsolute(delta) || !isPluginModuleEntry(path)) {
+    const folder = workspaceFolder(source)
+    const workspace = folder !== undefined && workspaceRoot ? await readWorkspacePlugin(workspaceRoot, folder) : undefined
+    if (folder !== undefined && !workspace) throw new Error('工作区插件不可用，请检查目录、清单和入口')
+    const root = workspace?.directory ?? await realpath(pluginRoot)
+    const path = workspace?.entry ?? await realpath(resolve(root, source))
+    const delta = pathInWorkspace(root, path)
+    if (!delta || !isPluginModuleEntry(path)) {
       throw new Error('插件入口必须是插件目录内的 JavaScript 或 TypeScript 模块')
     }
     const info = await stat(path)
     if (!info.isFile()) throw new Error('插件入口必须是文件')
     const url = pathToFileURL(path).href
-    return { path, url: hmrCapable && isDevelopmentModule(source) && isDevelopmentModule(delta)
+    return { workspace, url: hmrCapable && (workspace || isDevelopmentModule(source)) && isDevelopmentModule(delta)
       ? reloadablePluginUrl(url) : `${url}?v=${info.mtimeMs}` }
   }
 
@@ -252,7 +259,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       const execution = context.get('mas.runner') as Runner | undefined
       const scheduling = context.get('mas.scheduler') as Scheduler | undefined
       const workflow = context.get('mas.workflow') as WorkflowEngine | undefined
-      if (!pluginsReady || !publishing || adding.size || setup?.busy || restartLease || execution?.busy() || scheduling?.busy() || workflow?.busy()) return
+      if (hotReloading || !pluginsReady || !publishing || adding.size || setup?.busy || restartLease || execution?.busy() || scheduling?.busy() || workflow?.busy()) return
       hotReloading = true
       return () => { hotReloading = false }
     },
@@ -270,6 +277,11 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   }
   catalog.set('hmr', hmrCapable ? await builtins.hmrFeature(createHmrFeature, sourceRoot, pluginRoot, reloadHooks)
     : createHmrFeature(sourceRoot, pluginRoot, reloadHooks))
+  if (hmrCapable && workspaceRoot && workspaceRoot !== await realpath(pluginRoot)) {
+    context.inject(['hmr'], scope => {
+      scope.effect(() => watchWorkspacePluginModules(workspaceRoot, scope.hmr, reloadHooks, scope.logger('hmr')))
+    })
+  }
   function pendingBuiltinVersion(id: string) {
     const selection = database.get<ReleaseSelection>(releaseCollection, id)
     const active = builtins.release(id)
@@ -285,23 +297,29 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     else if (entryId && pluginFailed(feature.id, entryId)) status = '启动失败'
     if (unreadableConfigs.has(feature.id)) status = '配置不可读'
     const plugin = external.get(feature.id)
-    const packageName = plugin ? (plugin.source.replaceAll('\\', '/').startsWith('market/') ? plugin.name.replace(/@[^@]+$/, '') : basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
+    const fromWorkspace = plugin && workspaceFolder(plugin.source) !== undefined
+    const packageName = plugin ? (fromWorkspace ? plugin.name : marketplaceName(plugin) ?? basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
       : feature.packageName ?? builtinPackageName(feature.id)
     const shortName = packageName.slice(packageName.lastIndexOf('/') + 1)
     const group = shortName.startsWith(`${pluginPackagePrefix}theme-`) || shortName.startsWith('theme-') ||
         shortName.startsWith('masc-plugin-theme-') || shortName.startsWith('cordis-mas-plugin-theme-') ? 'theme'
       : plugin ? 'external' : feature.adapter ? 'adapter' : ['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'].includes(feature.id) ? 'core'
       : ['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'].includes(feature.id) ? 'workspace' : 'integration'
-    const version = plugin ? /@([^@]+)$/u.exec(plugin.name)?.[1] : builtins.version(feature.id)
+    const version = plugin ? fromWorkspace ? undefined : /@([^@]+)$/u.exec(plugin.name)?.[1] : builtins.version(feature.id)
     const pendingVersion = plugin
       ? plugin.pending?.name.match(/@([^@]+)$/u)?.[1]
       : pendingBuiltinVersion(feature.id)
     return { id: feature.id, name: feature.name, packageName, version, pendingVersion, group, description: feature.description, enabled: !entry?.disabled,
       required: feature.required === true, status, configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
   }
+  function externalFeature(plugin: External) {
+    const folder = workspaceFolder(plugin.source)
+    const description = folder === undefined ? `本地模块 · ${plugin.source}` : `工作区 · external/${folder}`
+    return { id: plugin.id, name: plugin.name, description, required: false }
+  }
   function installedFeature(id: string): Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required' | 'adapter'> | undefined {
     const plugin = external.get(id)
-    return catalog.get(id) ?? (plugin && { id, name: plugin.name, description: `本地模块 · ${plugin.source}`, required: false })
+    return catalog.get(id) ?? (plugin && externalFeature(plugin))
   }
   const marketplaceName = (plugin: ExternalVersion) => plugin.source.replaceAll('\\', '/').startsWith('market/')
     ? plugin.name.replace(/@[^@]+$/u, '') : undefined
@@ -501,7 +519,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       publish()
       return { id: next.id, version: (next.pending?.name ?? next.name).match(/@([^@]+)$/u)?.[1], restartRequired: !!next.pending }
     },
-    list: () => [...[...catalog.values(), ...[...external.values()].map(plugin => ({ ...plugin, description: `本地模块 · ${plugin.source}` }))].map(describe),
+    list: () => [...[...catalog.values(), ...[...external.values()].map(externalFeature)].map(describe),
       ...database.list<ReleaseSelection>(releaseCollection).filter(release => !catalog.has(release.id)).map(release => ({
         id: release.id, name: builtinPackageName(release.id), packageName: builtinPackageName(release.id), group: 'integration',
         status: '待重启或加载失败', enabled: false, pendingVersion: release.version,
@@ -583,12 +601,26 @@ async function assembleApp(context: Context, database: Store, options: AppOption
         return publicConfig(wire, next)
       } finally { adding.delete(id); publish() }
     },
+    workspaceOptions: workspaceRoot ? async () => (await listWorkspacePlugins(workspaceRoot))
+      .filter(plugin => !external.has(workspacePluginId(workspaceRoot, plugin.folder)))
+      .map(plugin => ({ value: plugin.folder, label: `${plugin.name} · ${plugin.folder}` })) : undefined,
+    async installWorkspace(folder: string) {
+      return this.install('', workspaceSource(folder))
+    },
     async install(name: string, source: string) {
       if (hotReloading) throw new Error('插件正在热重载，请稍后安装')
       if (isAbsolute(source)) {
-        const selected = await realpath(source)
-        const delta = relative(await realpath(pluginRoot), selected)
-        if (!delta.startsWith(`..${sep}`) && delta !== '..' && !isAbsolute(delta)) source = delta
+        const requested = resolve(source)
+        const selected = await realpath(requested)
+        const delta = pathInWorkspace(await realpath(pluginRoot), selected)
+        const workspaceEntry = workspaceRoot && workspacePath && (pathInWorkspace(workspacePath, requested)
+          ?? pathInWorkspace(workspaceRoot, requested) ?? pathInWorkspace(workspaceRoot, selected))
+        if (workspaceRoot && workspaceEntry) {
+          const folder = workspaceEntry.split(sep)[0]
+          const workspace = await readWorkspacePlugin(workspaceRoot, folder)
+          if (workspace?.entry !== selected) throw new Error('请选择工作区插件清单中的入口，或使用工作区登记')
+          source = workspaceSource(workspace.folder)
+        } else if (delta) source = delta
         else {
           if (!isPluginModuleEntry(selected) || !(await stat(selected)).isFile()) throw new Error('请选择独立的 JavaScript 或 TypeScript 模块')
           const folder = `import-${randomUUID()}`
@@ -597,10 +629,15 @@ async function assembleApp(context: Context, database: Store, options: AppOption
           await copyFile(selected, resolve(pluginRoot, source))
         }
       }
-      await pluginModule(source)
+      const { workspace } = await pluginModule(source)
+      if (workspace) {
+        name = workspace.name
+        source = workspaceSource(workspace.folder)
+      }
       const marketName = marketplaceName({ name, source })
       const previous = marketName && currentMarketPlugin(marketName) || undefined
-      const id = previous?.id ?? (marketName ? `npm:${marketName}` : `local:${source.replaceAll('\\', '/')}`)
+      const id = workspace && workspaceRoot ? workspacePluginId(workspaceRoot, workspace.folder)
+        : previous?.id ?? (marketName ? `npm:${marketName}` : `local:${source.replaceAll('\\', '/')}`)
       if (hotReloading) throw new Error('插件正在热重载，请稍后安装')
       if (adding.has(id)) throw new Error('插件正在更新')
       if (previous) {
@@ -708,6 +745,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     ids.set(feature.id, entry)
   }
   for (const plugin of getStore().list<External>('external-plugins')) {
+    const folder = workspaceFolder(plugin.source)
+    if (folder !== undefined && (!workspaceRoot || plugin.id !== workspacePluginId(workspaceRoot, folder))) continue
     const pending = process.env.MAS_IGNORE_PLUGIN_RELEASES === '1' ? undefined : plugin.pending
     let selected = pending ? { ...plugin, ...pending, pending: undefined, previous: { name: plugin.name, source: plugin.source } } : plugin
     if (pending) try { await pluginModule(pending.source) }

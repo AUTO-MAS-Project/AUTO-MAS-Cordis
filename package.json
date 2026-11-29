@@ -15,10 +15,10 @@
     "node": ">=24"
   },
   "scripts": {
-    "start": "node --expose-internals --disable-warning=ExperimentalWarning server/main.ts",
-    "dev": "node scripts/dev.mjs",
+    "start": "node --expose-internals --disable-warning=ExperimentalWarning server/main.ts --plugin-workspace",
+    "dev": "node scripts/dev.mjs --plugin-workspace",
     "dev:web": "vite --host 127.0.0.1",
-    "dev:server": "node --expose-internals --disable-warning=ExperimentalWarning server/main.ts --hmr",
+    "dev:server": "node --expose-internals --disable-warning=ExperimentalWarning server/main.ts --hmr --plugin-workspace",
     "build": "vite build",
     "build:packages": "node scripts/build-packages.mjs",
     "pack:plugins": "node scripts/pack-plugins.mjs",

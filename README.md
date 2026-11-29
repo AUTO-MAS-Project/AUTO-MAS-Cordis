@@ -68,14 +68,29 @@ plugins:
 
 ## 插件开发工作区
 
+在 AUTO-MAS 源码根目录运行 `npm run plugin:new`，按提示输入插件名和可选的中文简介。也可以传入名称和简介直接生成，再启动开发实例。
+
 ```sh
-corepack yarn workspace:new ../masc-plugins
-cd ../masc-plugins
-corepack yarn dev
-corepack yarn plugin:new hello
+npm run plugin:new -- "@team/hello" --description "示例插件"
+npm run dev
 ```
 
-生成的工作区自带 Git、Yarn 配置和隔离的数据目录。`plugin:new` 创建 Cordis 入口、浏览器页面和 npm 清单。可加 `--register <开发 WebUI 地址>` 将包登记到当前开发实例，再从插件配置启用。编辑后端或客户端文件即可热重载。宿主仓库移动后用 `MASC_HOST_DIR` 指向新位置。
+脚本在 `external/` 下生成可直接运行的 Cordis 插件和示例页面，并为每个插件初始化独立的 Git 仓库。示例路径为 `external/plugin-team--hello`。可加 `--no-git` 跳过初始化。宿主 Git 忽略整个 `external/`，有额外依赖的插件在自己的目录里安装并维护锁文件。已有仓库可用 `git clone <仓库地址> external/hello` 加入工作区。
+
+在开发版 WebUI 打开「插件配置 → 本地插件管理 → 登记工作区插件」，选择插件目录并确认信任，再启用插件。候选插件是 `external/` 下的直接子目录，需包含有包名和可运行入口的 `package.json`。运行中的开发实例也支持 `npm run plugin:new -- hello --register <开发 WebUI 地址>`。登记后可在 WebUI 启用。令牌模式可通过 `MAS_TOKEN` 传递凭据。后端和示例页面源码修改可热重载。登记和配置归属当前源码检出目录。切换到另一份检出目录或移动源码后，需要重新登记。
+
+需要单独的宿主数据和一个集中管理多个插件的 Git 仓库时，可以创建独立工作区。
+
+```sh
+npm run workspace:new -- ../masc-plugins
+cd ../masc-plugins
+npm run dev
+npm run plugin:new -- hello
+```
+
+独立工作区通过 `.mas-data/plugins/dev/` 管理插件，在 WebUI 用「登记本地插件」选择入口。宿主仓库移动后用 `MASC_HOST_DIR` 指向新位置。也可以用 `npm run plugin:new -- hello --data-dir <数据目录>` 直接在指定数据目录下生成插件，并通过该实例登记。
+
+发布插件时，可在包清单中填写类别、发布状态和多语言简介。参见 [插件发布元数据](docs/plugin-market-plan.md#插件发布元数据)。
 
 | 环境变量 | 作用 |
 | --- | --- |

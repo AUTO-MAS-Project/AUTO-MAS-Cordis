@@ -26,7 +26,9 @@ const selectedPlugin = computed(() => location.value.searchParams.get('plugin') 
 const navigationPages = computed(() => pages.value.filter(page => page.nav !== false))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
 const homePage = computed(() => navigationPages.value.find(page => page.id === 'dashboard') ?? navigationPages.value[0])
-const localPluginControls = computed(() => currentPage.value?.components.filter(widget => widget.action === 'plugins.install' || widget.action === 'plugins.uninstall') ?? [])
+const localPluginActions = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
+const localPluginControls = computed(() => currentPage.value?.components.filter(widget => widget.action && localPluginActions.has(widget.action)) ?? [])
+const localPluginRefresh = ref(0)
 const parentPage = computed(() => {
   const parent = currentPage.value?.parent
   return parent && (pages.value.find(page => matchesPage(page, parent)) ?? parentRoute.value)
@@ -194,6 +196,10 @@ function openLocalPluginControls() {
   controls.open = true
   controls.focus({ preventScroll: true })
   controls.scrollIntoView({ block: 'start' })
+}
+
+function refreshLocalPluginControls(event: Event) {
+  if ((event.currentTarget as HTMLDetailsElement).open) localPluginRefresh.value++
 }
 
 function legacyPage(url: URL, entries: Page[]) {
@@ -756,11 +762,12 @@ watch([currentPage, needsLogin], ([page, locked]) => {
                   :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
                   @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth"
                   @theme-preview="previewTheme" @theme-saved="saveTheme" />
-                <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls" data-mas-surface="inset" tabindex="-1">
+                <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls"
+                  data-mas-surface="inset" tabindex="-1" @toggle="refreshLocalPluginControls">
                   <summary>本地插件管理</summary>
                   <div class="widget-list plugin-local-forms">
                     <WidgetSection v-for="localWidget in localPluginControls" :key="localWidget.action"
-                      :widget="localWidget" :refresh="refreshVersion" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
+                      :widget="localWidget" :refresh="refreshVersion + localPluginRefresh" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
                   </div>
                 </details>
                 <WidgetSection v-else-if="!localPluginControls.includes(widget)"

@@ -1,5 +1,6 @@
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createApp } from './app.ts'
 import { processDesktopHost } from './desktop-host.ts'
 
@@ -10,12 +11,15 @@ const token = process.env.MAS_TOKEN
 delete process.env.MAS_TOKEN
 delete process.env.ELECTRON_RUN_AS_NODE
 const hmr = !process.versions.electron && process.argv.includes('--hmr')
+const sourceSetup = import.meta.url.endsWith('.ts')
 const app = await createApp({
   dataDir: resolve(process.env.MAS_DATA_DIR || resolve(homedir(), '.cordis-mas')),
   webDir: process.env.MAS_WEB_DIR,
   token,
   desktopHost: processDesktopHost(),
-  sourceSetup: import.meta.url.endsWith('.ts'),
+  sourceSetup,
+  workspaceRoot: sourceSetup && process.argv.includes('--plugin-workspace')
+    ? fileURLToPath(new URL('../external/', import.meta.url)) : undefined,
   hmr,
   hmrCapable: !process.versions.electron && process.execArgv.includes('--expose-internals'),
   loaderLogs: !process.versions.electron,
