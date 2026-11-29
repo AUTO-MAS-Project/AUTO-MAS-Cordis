@@ -17,7 +17,7 @@ export interface ThemeDescription {
 
 export interface AppearanceSnapshot {
   revision: string
-  preference: ThemePreference
+  preference: ThemePreference & { railCollapsed?: boolean }
   themes: ThemeDescription[]
 }
 

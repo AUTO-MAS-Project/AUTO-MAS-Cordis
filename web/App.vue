@@ -3,7 +3,7 @@ import { ArrowRight, Close, Connection, Expand, Fold, Lock, Menu, Refresh, Switc
 import { ElMessage } from 'element-plus'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { shortBuiltinPackageName } from '../server/builtin-sources'
-import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, query, signOut } from './api'
+import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
 import ThemeIcon from './ThemeIcon.vue'
@@ -15,7 +15,9 @@ import { applyTheme, isAppearanceSnapshot, resolveTheme, themeAsset, type Appear
 
 const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
 const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
+const SetupWizard = pluginViews.get('builtin:setup')
 const pages = ref<Page[]>([])
+const setupPage = computed(() => pages.value.find(page => page.id === 'setup' && page.view === 'builtin:setup'))
 const currentPage = ref<Page>()
 const pageView = computed(() => currentPage.value?.view ? pluginViews.get(currentPage.value.view) : undefined)
 const parentRoute = ref<Page>()
@@ -60,7 +62,7 @@ function externalHttps(href: string) {
 }
 const groups = computed(() => {
   const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
-  const system = ['plugins', 'setup', 'logger', 'settings']
+  const system = ['plugins', 'logger', 'settings']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
     { title: '系统', pages: system.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
@@ -76,10 +78,11 @@ const tableLayout = window.matchMedia('(max-width: 800px)')
 const compactTables = ref(tableLayout.matches)
 const needsLogin = ref(false)
 const authReady = ref(false)
+const catalogReady = ref(false)
 const authRequired = ref(false)
 const passwordMode = ref(false)
 const mobileNav = ref(false)
-const railCollapsed = ref(savedRailState())
+const railOverride = ref(savedRailState())
 const shellError = ref('')
 const token = ref('')
 const username = ref('')
@@ -93,12 +96,13 @@ const loggerVersion = ref(0)
 const connected = ref(false)
 const serviceAvailable = ref(false)
 const appearance = shallowRef<AppearanceSnapshot>()
+const railCollapsed = computed(() => railOverride.value ?? appearance.value?.preference.railCollapsed ?? false)
 const themePreview = ref<ThemePreview>()
 const systemColor = window.matchMedia('(prefers-color-scheme: dark)')
 const systemDark = ref(systemColor.matches)
 const appearanceScreen = computed(() => {
   if (needsLogin.value) return false
-  return (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
+  return !!setupPage.value || (currentPage.value?.id === 'settings' && currentPage.value.activeTab === 'appearance') ||
     location.value.pathname === '/settings/appearance' ||
     (location.value.pathname === '/plugins' && shortBuiltinPackageName(selectedPlugin.value ?? '') === 'appearance')
 })
@@ -121,7 +125,6 @@ const connectionText = computed(() => {
 })
 
 let pageRequest: AbortController | undefined
-let initialRouteChecked = false
 let socket: WebSocket | undefined
 let reconnectTimer: number | undefined
 let refreshTimer: number | undefined
@@ -148,7 +151,7 @@ function updateAppearance(snapshot?: AppearanceSnapshot) {
   if (!snapshot || (selected && selected !== 'default' && !snapshot.themes.some(theme => theme.id === selected))) themePreview.value = undefined
   const previous = appearance.value
   if (snapshot && previous?.revision === snapshot.revision && previous.preference.themeId === snapshot.preference.themeId &&
-      previous.preference.mode === snapshot.preference.mode) return
+      previous.preference.mode === snapshot.preference.mode && previous.preference.railCollapsed === snapshot.preference.railCollapsed) return
   appearance.value = snapshot
 }
 
@@ -165,19 +168,24 @@ function saveTheme(snapshot: AppearanceSnapshot) {
 
 function savedRailState() {
   try {
-    return window.localStorage.getItem('masc.rail-collapsed') === 'true'
+    const saved = window.localStorage.getItem('masc.rail-collapsed')
+    if (saved === 'true' || saved === 'false') return saved === 'true'
   } catch {
-    return false
+    // Browsers can disable storage for a session.
+  }
+}
+
+function setRailCollapsed(collapsed: boolean) {
+  railOverride.value = collapsed
+  try {
+    window.localStorage.setItem('masc.rail-collapsed', String(collapsed))
+  } catch {
+    // Browsers can disable storage for a session.
   }
 }
 
 function toggleRail() {
-  railCollapsed.value = !railCollapsed.value
-  try {
-    window.localStorage.setItem('masc.rail-collapsed', String(railCollapsed.value))
-  } catch {
-    // Browsers can disable storage for a session.
-  }
+  setRailCollapsed(!railCollapsed.value)
 }
 
 function openLocalPluginControls() {
@@ -300,19 +308,21 @@ async function loadPages(navigation = false) {
     const { pages: loaded, appearance: snapshot } = await getPages(controller.signal)
     if (controller.signal.aborted) return
     pages.value = loaded
-    if (!initialRouteChecked) {
-      const target = location.value
-      const setupPage = loaded.find(page => page.id === 'setup')
-      if (setupPage && target.pathname === '/' && !target.search && !target.hash) {
-        const setup = await query('setup.status', undefined, controller.signal).catch(() => undefined) as { prompt?: boolean } | undefined
-        if (controller.signal.aborted || needsLogin.value) return
-        if (setup?.prompt) replaceLocation(pageHref(setupPage))
-      }
-      initialRouteChecked = true
-    }
+    catalogReady.value = true
     if (appearanceVersion === appearanceWriteVersion) updateAppearance(isAppearanceSnapshot(snapshot) ? snapshot : undefined)
     shellError.value = ''
     serviceAvailable.value = true
+    const wizard = setupPage.value
+    if (wizard) {
+      const path = pageHref(wizard)
+      if (`${location.value.pathname}${location.value.search}${location.value.hash}` !== path) replaceLocation(path)
+      currentPage.value = wizard
+      parentRoute.value = undefined
+      notFound.value = false
+      refreshVersion.value++
+      return
+    }
+    if (location.value.pathname === '/setup') replaceLocation('/')
     const requested = location.value
     const legacy = legacyPage(requested, loaded)
     let path = legacy ? pageHref(legacy) : requested.pathname
@@ -355,6 +365,12 @@ async function loadPages(navigation = false) {
       if (navigation && currentPage.value) void nextTick(() => pageTitle.value?.focus({ preventScroll: true }))
     }
   }
+}
+
+function finishSetup() {
+  themePreview.value = undefined
+  replaceLocation('/')
+  void loadPages(true)
 }
 
 function refreshSoon() {
@@ -438,6 +454,7 @@ function lockConsole() {
   pageRequest?.abort()
   updateAppearance()
   pages.value = []
+  catalogReady.value = false
   currentPage.value = undefined
   parentRoute.value = undefined
   serviceAvailable.value = false
@@ -600,6 +617,17 @@ watch([currentPage, needsLogin], ([page, locked]) => {
   <div v-else-if="!authReady" class="auth-shell">
     <div class="load-state" role="status" aria-busy="true"><span class="loading-spinner" />正在连接服务…</div>
   </div>
+
+  <div v-else-if="!catalogReady" class="auth-shell">
+    <div v-if="refreshing" class="load-state" role="status" aria-busy="true"><span class="loading-spinner" />正在读取控制台…</div>
+    <div v-else class="auth-panel">
+      <el-alert v-if="shellError" :title="shellError" type="error" :closable="false" show-icon />
+      <el-button type="primary" @click="initialize">重新连接</el-button>
+    </div>
+  </div>
+
+  <component :is="SetupWizard" v-else-if="setupPage" :refresh="refreshVersion" :appearance="appearance"
+    :rail-collapsed="railCollapsed" @theme-preview="previewTheme" @layout="setRailCollapsed" @finished="finishSetup" />
 
   <div v-else class="app-shell" :class="{ 'app-rail-collapsed': railCollapsed }" @click="followLink">
     <button v-if="mobileNav" class="nav-scrim" type="button" aria-label="关闭导航" @click="mobileNav = false" />

@@ -15,6 +15,7 @@ const app = await createApp({
   webDir: process.env.MAS_WEB_DIR,
   token,
   desktopHost: processDesktopHost(),
+  sourceSetup: import.meta.url.endsWith('.ts'),
   hmr,
   hmrCapable: !process.versions.electron && process.execArgv.includes('--expose-internals'),
   loaderLogs: !process.versions.electron,

@@ -6,7 +6,7 @@ export type SetupLockEntry = { id: string; name: string; version: string; integr
 export type SetupProfileEntry = SetupLockEntry & { enabled?: boolean; config?: unknown }
 export type SetupProfile = { registry: string; entries: SetupProfileEntry[] }
 
-const profiles = new Set([...Object.keys(builtinSources), 'hmr'])
+const profiles = new Set([...Object.keys(builtinSources).filter(id => id !== 'setup'), 'hmr'])
 const officialNames = new Map([...profiles].map(id => [builtinPackageName(id), id]))
 const rootOptions = new Set(['format', 'registry', 'plugins'])
 const entryOptions = new Set(['id', 'name', 'version', 'integrity', 'disabled', 'config'])
@@ -38,7 +38,7 @@ export function parseSetupProfile(content: string, lock: readonly SetupLockEntry
   }
   const root: Record<string, unknown> | undefined = Array.isArray(document) ? { plugins: document } : record(document)
   if (!root || Object.keys(root).some(key => !rootOptions.has(key)) ||
-      (root.format !== undefined && root.format !== 1) || !Array.isArray(root.plugins) || root.plugins.length > profiles.size) {
+      (root.format !== undefined && root.format !== 1) || !Array.isArray(root.plugins) || !root.plugins.length || root.plugins.length > profiles.size) {
     throw new Error('初始化清单需要一个平铺的 plugins 列表，支持格式版本 1')
   }
   if (root.registry !== undefined && typeof root.registry !== 'string') throw new Error('npm 注册表必须是 HTTPS 地址')

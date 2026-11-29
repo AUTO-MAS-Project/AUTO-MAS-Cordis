@@ -35,3 +35,5 @@ plugins:
     disabled: false
   - name: "@auto-mas/adapter-mss"
     disabled: false
+  - name: "@auto-mas/theme-suzuran"
+    disabled: false

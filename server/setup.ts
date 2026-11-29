@@ -117,15 +117,6 @@ export class SetupCoordinator {
     return this.status()
   }
 
-  skip(): SetupStatus {
-    if (this.closed || this.busy) throw new Error('请等待初始化结束或先取消安装')
-    this.clearPreview()
-    const { phase } = this.current
-    this.saveStatus({ ...this.current, prompt: false, phase: phase === 'idle' ? 'skipped' : phase })
-    this.options.publish()
-    return this.status()
-  }
-
   reconcile() {
     if (this.current.phase !== 'pending-restart') return
     this.saveStatus(this.actualStatus())

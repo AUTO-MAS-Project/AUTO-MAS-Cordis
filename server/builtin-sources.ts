@@ -1,6 +1,7 @@
 export const builtinSources: Record<string, string> = {
   storage: './builtin-plugins/storage.ts',
   webui: './builtin-plugins/webui.ts',
+  setup: './builtin-plugins/setup.ts',
   logger: './builtin-plugins/logger.ts',
   'script-manager': './builtin-plugins/script-manager.ts',
   emulators: './builtin-plugins/targets.ts',
@@ -59,7 +60,7 @@ export const builtinSources: Record<string, string> = {
 const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src', 'node-module'])
 
 export const defaultPluginIds = new Set([
-  'storage', 'webui', 'logger', 'script-manager', 'emulators', 'games', 'execution', 'general', 'devices',
+  'storage', 'webui', 'setup', 'logger', 'script-manager', 'emulators', 'games', 'execution', 'general', 'devices',
   'settings', 'appearance', 'home', 'scripts', 'plans', 'scheduler', 'history', 'plugins', 'market',
   'data-management', 'auth', 'notification-center', 'hmr',
 ])

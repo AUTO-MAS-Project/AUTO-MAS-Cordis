@@ -341,7 +341,8 @@ onUnmounted(() => {
             <a v-if="relatedPage" :href="relatedPage" class="page-link plugin-feature-link">打开功能页<ArrowRight aria-hidden="true" /></a>
             <el-button v-if="detail.canInspect" :loading="activeOperation === 'inspect'" :disabled="Boolean(operation)"
               @click="changePlugin('inspect')">读取配置声明</el-button>
-            <el-button v-if="!detail.required" :loading="activeOperation === 'toggle'"
+            <el-tag v-if="detail.id === 'setup'" type="info">由初始化向导管理</el-tag>
+            <el-button v-else-if="!detail.required" :loading="activeOperation === 'toggle'"
               :disabled="Boolean(operation) || !detail.enabled && detail.credentialConfigured === false"
               @click="changePlugin('toggle')">{{ detail.enabled ? '停用插件' : '启用插件' }}</el-button>
             <el-button v-if="detail.configurable && detail.schema && detail.editable !== false" type="primary" :loading="activeOperation === 'save'"

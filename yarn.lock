@@ -311,6 +311,7 @@ __metadata:
     "@auto-mas/script-manager": "workspace:*"
     "@auto-mas/scripts": "workspace:*"
     "@auto-mas/settings": "workspace:*"
+    "@auto-mas/setup": "workspace:*"
     "@auto-mas/storage": "workspace:*"
     "@auto-mas/webui": "workspace:*"
     "@cordisjs/hmr": "npm:2.0.0-rc.0"
@@ -356,6 +357,12 @@ __metadata:
 "@auto-mas/settings@workspace:*, @auto-mas/settings@workspace:packages/plugins/settings":
   version: 0.0.0-use.local
   resolution: "@auto-mas/settings@workspace:packages/plugins/settings"
+  languageName: unknown
+  linkType: soft
+
+"@auto-mas/setup@workspace:*, @auto-mas/setup@workspace:packages/plugins/setup":
+  version: 0.0.0-use.local
+  resolution: "@auto-mas/setup@workspace:packages/plugins/setup"
   languageName: unknown
   linkType: soft
 

@@ -157,6 +157,7 @@ const hostMetadata = `${JSON.stringify({ name: runtime.name, version: runtime.ve
   compatibilityPlugins: process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1' })}\n`
 await write(join(runtimeDir, 'dist', 'package.json'), hostMetadata)
 await write(join(release, 'package.json'), hostMetadata)
+await cp(license, join(release, 'LICENSE'))
 const serverEntry = join(runtimeDir, 'dist', 'server', 'main.js')
 await write(serverEntry, `#!/usr/bin/env node\n${await readFile(serverEntry, 'utf8')}`)
 await cp(join(runtimeDir, 'dist', 'server'), join(release, 'server'), { recursive: true })

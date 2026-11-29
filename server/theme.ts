@@ -28,7 +28,7 @@ export type ThemeManifest = {
 
 export type ThemeSnapshot = {
   revision: string
-  preference: { themeId: string; mode: ThemeMode }
+  preference: { themeId: string; mode: ThemeMode; railCollapsed?: boolean }
   themes: Manifest[]
 }
 
@@ -166,6 +166,7 @@ export class ThemeService {
     const saved = this.store.get('webui', preferenceId)
     const themeId = isId(saved?.themeId) && this.themes.has(saved.themeId) ? saved.themeId : defaultTheme.id
     const mode = isMode(saved?.mode) ? saved.mode : 'light'
+    const railCollapsed = typeof saved?.railCollapsed === 'boolean' ? saved.railCollapsed : undefined
     const themes: ThemeSnapshot['themes'] = [{ ...defaultTheme, palettes: {}, assets: {} }]
     for (const [id, theme] of this.themes) {
       const { label, palettes, assets, surfaces } = theme.manifest
@@ -174,16 +175,18 @@ export class ThemeService {
         assets: Object.fromEntries(Object.entries(assets).map(([key, path]) => [key, `${prefix}${path}`])),
         ...(surfaces === undefined ? {} : { surfaces: structuredClone(surfaces) }) })
     }
-    return { revision: this.revision, preference: { themeId, mode }, themes }
+    return { revision: this.revision, preference: { themeId, mode, ...(railCollapsed === undefined ? {} : { railCollapsed }) }, themes }
   }
 
   select(input: Input) {
-    const { themeId, mode } = input
+    const { themeId, mode, railCollapsed } = input
     if (!isId(themeId) || (themeId !== defaultTheme.id && !this.themes.has(themeId))) throw new Error('所选主题已停用或不存在')
     if (!isMode(mode)) throw new Error('请选择浅色、深色或跟随系统')
+    if (railCollapsed !== undefined && typeof railCollapsed !== 'boolean') throw new Error('请选择有效的侧栏布局')
     const saved = this.store.get('webui', preferenceId)
-    if (saved?.themeId !== themeId || saved.mode !== mode) {
-      this.store.put('webui', { id: preferenceId, themeId, mode })
+    const layout = railCollapsed ?? (typeof saved?.railCollapsed === 'boolean' ? saved.railCollapsed : undefined)
+    if (saved?.themeId !== themeId || saved.mode !== mode || saved.railCollapsed !== layout) {
+      this.store.put('webui', { id: preferenceId, themeId, mode, ...(layout === undefined ? {} : { railCollapsed: layout }) })
       this.changed()
     }
     return this.snapshot()

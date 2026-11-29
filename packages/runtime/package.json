@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/runtime",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "license": "AGPL-3.0-only",
   "description": "AUTO-MASC Web runtime and bundled component catalog",
   "type": "module",
@@ -38,6 +38,7 @@
     "@auto-mas/script-manager": "workspace:*",
     "@auto-mas/scripts": "workspace:*",
     "@auto-mas/settings": "workspace:*",
+    "@auto-mas/setup": "workspace:*",
     "@auto-mas/storage": "workspace:*",
     "@auto-mas/webui": "workspace:*",
     "@cordisjs/hmr": "2.0.0-rc.0",
