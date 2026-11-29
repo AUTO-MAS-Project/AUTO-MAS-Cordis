@@ -12,6 +12,8 @@ export const publicNpmRegistry = 'https://registry.npmjs.org/'
 const searchTerm = pluginPackagePrefix.slice(0, -1)
 const legacyKeyword = 'cordis-mas-plugin'
 const searchLimit = 30
+const manifestConcurrency = 6
+const descriptionLimit = 350
 const compressedLimit = 16 * 1024 * 1024
 const expandedLimit = 64 * 1024 * 1024
 const inflate = promisify(gunzip)
@@ -19,9 +21,20 @@ const packageName = /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/
 const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 const reservedPath = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$)(?:\.|$)/i
 
+const statusLabels = new Map([
+  ['stable', '正式版'], ['beta', '测试版'], ['testing-welcome', '欢迎测试'],
+  ['developing', '开发中'], ['discouraged', '不推荐'],
+])
+const categoryLabels = new Map([
+  ['adapter', '专项适配'], ['theme', '主题'], ['notification', '通知'],
+  ['game-management', '游戏管理'], ['information', '信息拓展'], ['core', '基础功能'], ['utility', '实用工具'],
+])
+
 type JsonRecord = Record<string, unknown>
 type Archive = Map<string, Buffer | undefined>
 type Register = (name: string, source: string) => Promise<unknown>
+type SearchCandidate = { name: string; version: string; description: string; publisher: string; updated: string }
+type MarketItem = SearchCandidate & { status?: string; category?: string }
 
 function object(value: unknown): JsonRecord {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as JsonRecord : {}
@@ -100,38 +113,94 @@ async function requestJson(url: URL, limit: number, request: typeof fetch, signa
   }
 }
 
-async function marketSearchPage(text: string, request: typeof fetch) {
+async function npmVersionManifest(registry: string | URL, name: string, version: string, request: typeof fetch, signal?: AbortSignal) {
+  const url = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
+  const metadata = await requestJson(url, 1024 * 1024, request, signal)
+  if (metadata.name !== name || metadata.version !== version) throw new Error('npm 注册表返回的包名或版本不符')
+  return metadata
+}
+
+async function marketSearchPage(text: string, request: typeof fetch, signal: AbortSignal, from = 0) {
   const endpoint = new URL('/-/v1/search', publicNpmRegistry)
   endpoint.searchParams.set('text', text)
   endpoint.searchParams.set('size', String(searchLimit))
-  const found = await requestJson(endpoint, 1024 * 1024, request)
+  if (from) endpoint.searchParams.set('from', String(from))
+  const found = await requestJson(endpoint, 1024 * 1024, request, signal)
   if (!Array.isArray(found.objects)) throw new Error('npm 注册表没有返回有效的搜索结果')
-  return found.objects.slice(0, searchLimit).flatMap(item => {
+  const candidates = found.objects.slice(0, searchLimit).flatMap(item => {
     const pkg = object(object(item).package)
     if (!discoverableName(pkg.name) || !exactVersion(pkg.version)) return []
+    const publisher = object(pkg.publisher).username
     return [{
       name: pkg.name, version: pkg.version,
-      description: typeof pkg.description === 'string' ? pkg.description.slice(0, 350) : '',
-      publisher: typeof object(pkg.publisher).username === 'string' ? object(pkg.publisher).username : '',
+      description: typeof pkg.description === 'string' ? pkg.description.slice(0, descriptionLimit) : '',
+      publisher: typeof publisher === 'string' ? publisher : '',
       updated: typeof pkg.date === 'string' ? pkg.date.slice(0, 10) : '',
     }]
   })
+  return { candidates, hasMore: typeof found.total === 'number' && found.total > from + searchLimit }
 }
 
-export async function searchMarket(search = '', request: typeof fetch = fetch) {
+function descriptionText(value: unknown) {
+  return typeof value === 'string' && value.trim() ? value.trim().slice(0, descriptionLimit) : undefined
+}
+
+async function readMarketItem(candidate: SearchCandidate, request: typeof fetch, signal: AbortSignal): Promise<MarketItem | undefined> {
+  const manifest = await npmVersionManifest(publicNpmRegistry, candidate.name, candidate.version, request, signal)
+  const metadata = object(manifest.mas)
+  if (metadata.hidden === true) return undefined
+
+  const descriptions = object(metadata.description)
+  const description = ['zh-CN', 'zh', 'cn', 'en'].map(locale => descriptionText(descriptions[locale])).find(Boolean)
+    ?? descriptionText(manifest.description) ?? Object.values(descriptions).map(descriptionText).find(Boolean)
+    ?? descriptionText(candidate.description) ?? ''
+  const item: MarketItem = { ...candidate, description }
+  if (typeof metadata.status === 'string') item.status = statusLabels.get(metadata.status) ?? '其他'
+  if (typeof metadata.category === 'string') item.category = categoryLabels.get(metadata.category) ?? '其他'
+  return item
+}
+
+export async function searchMarket(search = '', request: typeof fetch = fetch): Promise<MarketItem[]> {
   const term = search.trim().slice(0, 120)
   const query = (prefix: string) => term ? `${prefix} ${term}` : prefix
+  const signal = AbortSignal.timeout(15000)
+  const rows: MarketItem[] = []
+  const seen = new Set<string>()
+  let verified = 0
+
+  async function append(candidates: SearchCandidate[]) {
+    const pending = candidates.filter(({ name }) => {
+      if (seen.has(name)) return false
+      seen.add(name)
+      return true
+    })
+    for (let offset = 0; offset < pending.length && rows.length < searchLimit && !signal.aborted; offset += manifestConcurrency) {
+      const batch = pending.slice(offset, offset + manifestConcurrency)
+      const results = await Promise.allSettled(batch.map(candidate => readMarketItem(candidate, request, signal)))
+      for (const result of results) {
+        if (result.status !== 'fulfilled') continue
+        ++verified
+        if (result.value) rows.push(result.value)
+      }
+    }
+  }
+
+  async function appendPage(text: string, from = 0) {
+    const page = await marketSearchPage(text, request, signal, from).catch(error => {
+      if (!seen.size) throw error
+    })
+    if (page) await append(page.candidates)
+  }
+
   // npm's full-text search can rank unrelated packages highly. Start with the
-  // plugin keyword and use full-text results to catch valid names without it.
-  const indexed = await marketSearchPage(query(`keywords:${searchTerm}`), request)
-  if (indexed.length === searchLimit) return indexed
-  const supplemental = await marketSearchPage(query(searchTerm), request).catch(error => {
-    if (!indexed.length) throw error
-    return []
-  })
-  const additional = new Map(supplemental.map(item => [item.name, item]))
-  for (const item of indexed) additional.delete(item.name)
-  return [...indexed, ...additional.values()].slice(0, searchLimit)
+  // plugin keyword and use one full-text page to catch valid names without it.
+  const indexedQuery = query(`keywords:${searchTerm}`)
+  const indexed = await marketSearchPage(indexedQuery, request, signal)
+  await append(indexed.candidates)
+  if (rows.length < searchLimit && indexed.hasMore && !signal.aborted) await appendPage(indexedQuery, searchLimit)
+  if (rows.length < searchLimit && !signal.aborted) await appendPage(query(searchTerm))
+  if (seen.size && !verified) throw new Error('npm 注册表没有返回可验证的插件版本信息')
+  return rows.slice(0, searchLimit)
 }
 
 function archivePath(path: string, directory: boolean): string[] {
@@ -255,9 +324,7 @@ export async function fetchPluginTarball(name: string, version: string, request:
   if (!validName(name)) throw new Error('请输入有效的 npm 包名')
   if (!exactVersion(version)) throw new Error('请输入完整的 SemVer 版本，例如 1.2.3')
   const registry = new URL(normalizeNpmRegistry(options.registry ?? publicNpmRegistry))
-  const url = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
-  const metadata = await requestJson(url, 1024 * 1024, request, options.signal)
-  if (metadata.name !== name || metadata.version !== version) throw new Error('npm 注册表返回的包名或版本不符')
+  const metadata = await npmVersionManifest(registry, name, version, request, options.signal)
   if (!validMarketPackage(metadata)) throw new Error(`市场插件包名应为 ${pluginPackagePrefix}<名称>`)
   const dist = object(metadata.dist)
   const tarball = typeof dist.tarball === 'string' ? URL.parse(dist.tarball) : null
@@ -342,13 +409,30 @@ export function createMarketFeature(dataDir: string): Feature {
         return id
       }
       const installing = new Set<string>()
-      let browse: { until: number; pages: ReturnType<typeof searchMarket> } | undefined
+      const searches = new Map<string, { until: number; items: ReturnType<typeof searchMarket> }>()
+      const browseMarket = (input: Record<string, unknown>) => {
+        const term = typeof input.search === 'string' ? input.search.trim().slice(0, 120) : ''
+        const now = Date.now()
+        const cached = searches.get(term)
+        if (cached && cached.until > now) return cached.items
+        searches.delete(term)
+        if (searches.size >= 20) {
+          const oldest = searches.keys().next().value
+          if (oldest !== undefined) searches.delete(oldest)
+        }
+        const items: ReturnType<typeof searchMarket> = searchMarket(term).catch(error => {
+          if (searches.get(term)?.items === items) searches.delete(term)
+          throw error
+        })
+        searches.set(term, { until: now + 30000, items })
+        return items
+      }
       ui.panel(ctx, 'market', [
-        { type: 'table', title: '探索插件', query: 'market.browse', columns: [
-          { key: 'name', label: '包名' }, { key: 'version', label: '版本' }, { key: 'description', label: '说明' },
+        { type: 'table', title: '探索插件', query: 'market.search', submitLabel: '搜索', fields: [{ key: 'search', label: '搜索词' }], columns: [
+          { key: 'name', label: '包名' }, { key: 'version', label: '版本' }, { key: 'category', label: '分类' },
+          { key: 'status', label: '发布状态' }, { key: 'description', label: '说明' },
           { key: 'publisher', label: '发布者' }, { key: 'updated', label: '更新日期' },
         ] },
-        { type: 'form', title: '搜索插件', action: 'market.search', result: true, fields: [{ key: 'search', label: '搜索词' }] },
         { type: 'text', title: '审核第三方插件', text: '安装后可在插件配置页审核。启用插件会以 AUTO-MASC 后端的账户权限执行第三方代码。' },
         { type: 'form', title: '安装指定版本', action: 'market.install', result: true, fields: [
           { key: 'name', label: 'npm 包名', required: true, hint: `例如 @auto-mas/${pluginPackagePrefix}adapter-maaend` },
@@ -367,14 +451,10 @@ export function createMarketFeature(dataDir: string): Feature {
         { type: 'form', title: '为精简发行保留随包插件', action: 'market.retain-bundle', result: true,
           fields: [{ key: 'confirmed', label: '将兼容发行附带的可选插件复制到当前数据目录', kind: 'boolean' }] },
       ], {
-        'market.browse': () => {
-          if (!browse || browse.until < Date.now()) {
-            browse = { until: Date.now() + 30000, pages: searchMarket().catch(error => { browse = undefined; throw error }) }
-          }
-          return browse.pages
-        },
+        'market.browse': browseMarket,
+        'market.search': browseMarket,
       }, {
-        'market.search': input => searchMarket(typeof input.search === 'string' ? input.search : ''),
+        'market.search': browseMarket,
         'market.retain-bundle': input => {
           if (input.confirmed !== true) throw new Error('请确认保留随包插件')
           return manager.retainOptionalBundle()

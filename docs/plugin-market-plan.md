@@ -4,9 +4,38 @@
 
 ## Koishi 的可借鉴做法
 
-- **发布即登记。** Koishi 以 npm 作为包分发渠道，通过包名、语义化版本、宿主版本声明和 `package.json` 中的 `koishi` 字段识别插件。作者可以填写多语言描述、服务依赖、服务提供情况和预览状态。AUTO-MAS 可以在现有 `autoMas` 字段上建立自己的发布规范。[Koishi 发布插件指南](https://koishi.chat/zh-CN/guide/develop/publish)
+- **发布即登记。** Koishi 以 npm 作为包分发渠道，通过包名、语义化版本、宿主版本声明和 `package.json` 中的 `koishi` 字段识别插件。AUTO-MAS 使用 `mas` 声明市场元数据，使用 `autoMas` 声明官方包的运行时兼容信息。[Koishi 发布插件指南](https://koishi.chat/zh-CN/guide/develop/publish#koishi-%E5%AD%97%E6%AE%B5)
 - **目录与下载源独立配置。** Koishi 可从独立目录读取插件信息，也可以扫描 npm。目录提供分类、官方认证和开发中等筛选。AUTO-MAS 的目录可由官方发布流程生成，用户可在初始化或市场设置中选择 npm 下载源。[Koishi 市场实现](https://github.com/koishijs/webui/blob/master/plugins/market/src/node/market.ts) · [Koishi 搜索与分类](https://koishi.chat/zh-CN/manual/recipe/search)
 - **安装、启用和更新各自有明确入口。** Koishi 允许用户选版本，安装后再配置和启用，更新可在依赖管理页批量确认。AUTO-MAS 可沿用自己的市场页和插件配置页，补上兼容版本选择、配置跳转和更新预览。[Koishi 安装和配置插件](https://koishi.chat/zh-CN/manual/usage/market)
+
+## 插件发布元数据
+
+在插件自身的 `package.json` 中填写 `mas`。该对象与其中各字段均可省略。插件市场根据公共 npm 搜索返回的包名和精确版本读取相应的版本清单。
+
+```json
+{
+  "name": "auto-mas-plugin-stamina",
+  "version": "0.1.0",
+  "mas": {
+    "hidden": false,
+    "status": "developing",
+    "category": "information",
+    "description": {
+      "zh": "查看游戏内体力状态",
+      "en": "Show in-game stamina"
+    },
+    "locales": ["en", "zh"]
+  }
+}
+```
+
+- `hidden` 使用布尔值。`true` 会从市场浏览和搜索结果中移除该版本，并适用于未来的目录服务。已知完整包名和精确版本时仍可通过市场安装，已装插件可照常管理。
+- `status` 接受任意字符串。预设值为 `stable`（正式版）、`beta`（测试版）、`testing-welcome`（欢迎测试）、`developing`（开发中）、`discouraged`（不推荐）。其余字符串显示为「其他」，缺省时省略状态。未来的官方目录可以使用可信的官方状态覆盖作者声明。
+- `category` 接受任意字符串。预设值为 `adapter`（专项适配）、`theme`（主题）、`notification`（通知）、`game-management`（游戏管理）、`information`（信息拓展）、`core`（基础功能）、`utility`（实用工具）。其余字符串显示为「其他」，缺省时省略分类。
+- `description` 使用由语言标签到一句话简介的字符串映射。中文市场依次采用 `zh-CN`、`zh`、`cn`、`en`、标准 `description` 和首个有效的其他语言简介。
+- `locales` 使用语言标签字符串数组，供后续国际化功能读取。
+
+修改发布元数据后，递增插件版本并重新发布，市场才会读取新版本的描述。
 
 ## 当前基础
 
