@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-webhook",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notifications Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "通过 HTTP Webhook 推送任务与社区事件",
+      "en": "Send task and community events to an HTTP webhook"
+    }
+  },
   "autoMas": {
     "id": "notifications",
     "abi": 1,

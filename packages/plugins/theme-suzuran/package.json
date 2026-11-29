@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-theme-suzuran",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS theme-suzuran Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "theme",
+    "description": {
+      "zh": "为 Web 控制台提供铃兰黄配色、背景和工作区图标",
+      "en": "Add Suzuran Yellow colors, backgrounds, and workspace icons to the Web console"
+    }
+  },
   "autoMas": {
     "id": "theme-suzuran",
     "abi": 1,

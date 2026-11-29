@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-oknte",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS oknte Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "通过 OK-NTE 运行异环自动化任务",
+      "en": "Run Neverness to Everness automation tasks with OK-NTE"
+    }
+  },
   "autoMas": {
     "id": "oknte",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-maa",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS maa Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "通过 maa-cli 运行明日方舟自动化任务",
+      "en": "Run Arknights automation tasks with maa-cli"
+    }
+  },
   "autoMas": {
     "id": "maa",
     "abi": 1,

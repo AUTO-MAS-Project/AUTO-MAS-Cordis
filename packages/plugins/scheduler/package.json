@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-scheduler",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS scheduler Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "按计划运行单次任务、队列和工作流",
+      "en": "Schedule one-off tasks, queues, and workflows"
+    }
+  },
   "autoMas": {
     "id": "scheduler",
     "abi": 1,

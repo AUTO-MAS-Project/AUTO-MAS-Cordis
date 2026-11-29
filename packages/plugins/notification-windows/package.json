@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-windows",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notification-windows Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "在运行 Cordis 的 Windows 桌面显示系统通知",
+      "en": "Show system notifications on the Windows desktop running Cordis"
+    }
+  },
   "autoMas": {
     "id": "notification-windows",
     "abi": 1,

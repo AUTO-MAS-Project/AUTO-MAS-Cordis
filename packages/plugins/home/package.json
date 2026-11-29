@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-home",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS home Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "在工作台汇总托管、队列和当前运行状态",
+      "en": "Summarize managed tasks, queues, and current runs on the dashboard"
+    }
+  },
   "autoMas": {
     "id": "home",
     "abi": 1,

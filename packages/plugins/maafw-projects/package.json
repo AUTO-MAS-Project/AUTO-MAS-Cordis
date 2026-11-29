@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-maafw-projects",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS maafw-projects Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "导入和更新 MaaFramework 项目并切换历史版本",
+      "en": "Import and update MaaFramework projects and switch between versions"
+    }
+  },
   "autoMas": {
     "id": "maafw-projects",
     "abi": 1,

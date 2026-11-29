@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-serverchan",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notification-serverchan Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "通过 Server 酱 Turbo 或 Server 酱³ 推送通知",
+      "en": "Push notifications through ServerChan Turbo or ServerChan³"
+    }
+  },
   "autoMas": {
     "id": "notification-serverchan",
     "abi": 1,

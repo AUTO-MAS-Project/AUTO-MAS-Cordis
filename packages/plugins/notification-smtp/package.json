@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-smtp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notification-smtp Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "通过 SMTP 服务器发送电子邮件通知",
+      "en": "Send email notifications through an SMTP server"
+    }
+  },
   "autoMas": {
     "id": "notification-smtp",
     "abi": 1,

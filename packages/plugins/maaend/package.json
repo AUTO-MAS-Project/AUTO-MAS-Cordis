@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-maaend",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS maaend Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "通过 MaaEnd 运行明日方舟终末地自动化任务",
+      "en": "Run Arknights: Endfield automation tasks with MaaEnd"
+    }
+  },
   "autoMas": {
     "id": "maaend",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-community",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS community Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "information",
+    "description": {
+      "zh": "集中管理游戏社区账号、角色信息和签到",
+      "en": "Manage game community accounts, character information, and check-ins"
+    }
+  },
   "autoMas": {
     "id": "community",
     "abi": 1,

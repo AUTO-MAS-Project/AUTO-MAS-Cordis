@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-general",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS general Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "将通用程序和命令行脚本接入自动化托管",
+      "en": "Run general programs and command-line scripts as managed tasks"
+    }
+  },
   "autoMas": {
     "id": "general",
     "abi": 1,

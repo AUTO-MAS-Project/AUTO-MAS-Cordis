@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-games",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS games Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "配置托管任务使用的游戏与启动目标",
+      "en": "Configure games and launch targets for managed tasks"
+    }
+  },
   "autoMas": {
     "id": "games",
     "abi": 1,

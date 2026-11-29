@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-script-manager",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS script-manager Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "管理托管使用的外部脚本安装和版本",
+      "en": "Manage external script installations and versions used by managed tasks"
+    }
+  },
   "autoMas": {
     "id": "script-manager",
     "abi": 1,

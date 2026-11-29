@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-plans",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS plans Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "保存可由托管账号复用的任务列表和执行顺序",
+      "en": "Save reusable task lists and execution orders for managed accounts"
+    }
+  },
   "autoMas": {
     "id": "plans",
     "abi": 1,

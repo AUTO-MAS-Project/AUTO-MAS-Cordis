@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-obs-replay",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS OBS failure replay capture",
+  "mas": {
+    "hidden": false,
+    "category": "utility",
+    "description": {
+      "zh": "保存任务失败时的 OBS 回放并附到运行历史",
+      "en": "Save an OBS replay when a task fails and attach it to the run history"
+    }
+  },
   "autoMas": {
     "id": "obs-replay",
     "abi": 1,

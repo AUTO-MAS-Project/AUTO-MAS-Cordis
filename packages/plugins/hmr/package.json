@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-hmr",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS hmr Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "在开发期间监听插件修改并热重载组件",
+      "en": "Watch plugin changes and hot-reload components during development"
+    }
+  },
   "autoMas": {
     "id": "hmr",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-execution",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS execution Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "调度执行器并协调自动化任务对设备和资源的占用",
+      "en": "Run automation tasks and coordinate exclusive access to devices and resources"
+    }
+  },
   "autoMas": {
     "id": "execution",
     "abi": 1,

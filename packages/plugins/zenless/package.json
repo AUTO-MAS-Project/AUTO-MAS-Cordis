@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-zenless",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS zenless Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "通过绝区零一条龙运行绝区零自动化任务",
+      "en": "Run Zenless Zone Zero automation tasks with the one-dragon assistant"
+    }
+  },
   "autoMas": {
     "id": "zenless",
     "abi": 1,

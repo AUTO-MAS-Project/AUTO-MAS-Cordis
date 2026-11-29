@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-emulator-modavd",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS emulator-modavd Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "通过 ModAVD 管理程序接入和控制模拟器实例",
+      "en": "Connect to and control emulator instances through ModAVD"
+    }
+  },
   "autoMas": {
     "id": "emulator-modavd",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-virtual-display",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS Windows Parsec virtual display integration",
+  "mas": {
+    "hidden": false,
+    "category": "utility",
+    "description": {
+      "zh": "连接和释放 Parsec 虚拟显示器",
+      "en": "Connect and release Parsec virtual displays"
+    }
+  },
   "autoMas": {
     "id": "virtual-display",
     "abi": 1,

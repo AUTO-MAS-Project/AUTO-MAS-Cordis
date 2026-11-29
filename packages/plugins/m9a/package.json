@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-m9a",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS m9a Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "通过 M9A 运行重返未来 1999 自动化任务",
+      "en": "Run Reverse: 1999 automation tasks with M9A"
+    }
+  },
   "autoMas": {
     "id": "m9a",
     "abi": 1,

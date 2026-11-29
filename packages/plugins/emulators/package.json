@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-emulators",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS emulators Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "集中管理模拟器实例与连接配置",
+      "en": "Manage emulator instances and connection settings"
+    }
+  },
   "autoMas": {
     "id": "emulators",
     "abi": 1,

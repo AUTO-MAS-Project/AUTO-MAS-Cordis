@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-satori",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notification-satori Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "通过 Satori 转发通知到已连接的机器人频道",
+      "en": "Forward notifications to connected bot channels over Satori"
+    }
+  },
   "autoMas": {
     "id": "notification-satori",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-data-management",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS data-management Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "查看主机信息并管理数据备份、恢复和旧版导入",
+      "en": "View host information and manage backups, restores, and legacy imports"
+    }
+  },
   "autoMas": {
     "id": "data-management",
     "abi": 1,

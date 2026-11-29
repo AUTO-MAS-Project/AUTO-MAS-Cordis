@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-qqbot",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notification-qqbot Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "通过 QQ 官方机器人向单聊或群聊发送通知",
+      "en": "Send notifications to private or group chats with the official QQ bot"
+    }
+  },
   "autoMas": {
     "id": "notification-qqbot",
     "abi": 1,

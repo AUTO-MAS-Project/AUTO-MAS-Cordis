@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-maafw",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS maafw Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "将 MaaFramework ProjectInterface 项目接入自动化托管",
+      "en": "Run MaaFramework ProjectInterface projects as managed automation"
+    }
+  },
   "autoMas": {
     "id": "maafw",
     "abi": 1,

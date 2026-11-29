@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-appearance",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS appearance Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "预览和选择 Web 控制台主题与显示模式",
+      "en": "Preview and select Web console themes and display modes"
+    }
+  },
   "autoMas": {
     "id": "appearance",
     "abi": 1,

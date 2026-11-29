@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-hsr",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS hsr Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "接入三月七和星穹铁道相关自动化运行配置",
+      "en": "Connect March 7th Assistant and Honkai: Star Rail automation profiles"
+    }
+  },
   "autoMas": {
     "id": "hsr",
     "abi": 1,

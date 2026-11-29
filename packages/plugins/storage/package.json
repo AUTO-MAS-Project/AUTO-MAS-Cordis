@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-storage",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS storage Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "为 Cordis 插件提供本地 SQLite 数据存储和事务",
+      "en": "Provide local SQLite storage and transactions for Cordis plugins"
+    }
+  },
   "autoMas": {
     "id": "storage",
     "abi": 1,

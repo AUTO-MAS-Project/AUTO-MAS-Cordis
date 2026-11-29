@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-blockly",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS blockly Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "用 Blockly 编排可在工作流中复用的任务节点",
+      "en": "Build reusable workflow nodes with Blockly"
+    }
+  },
   "autoMas": {
     "id": "blockly",
     "abi": 1,

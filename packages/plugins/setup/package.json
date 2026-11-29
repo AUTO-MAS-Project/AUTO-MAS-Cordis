@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-setup",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS first-run setup Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "引导首次启动配置、组件选装和旧版数据导入",
+      "en": "Guide first-run configuration, component installation, and legacy data import"
+    }
+  },
   "autoMas": {
     "id": "setup",
     "abi": 1,

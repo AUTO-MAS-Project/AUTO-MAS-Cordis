@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-desktop",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS desktop Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "管理桌面窗口、系统托盘和登录启动行为",
+      "en": "Manage the desktop window, system tray, and launch at login"
+    }
+  },
   "autoMas": {
     "id": "desktop",
     "abi": 1,

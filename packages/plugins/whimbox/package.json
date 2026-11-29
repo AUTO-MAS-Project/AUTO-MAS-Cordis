@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-whimbox",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS whimbox Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "adapter",
+    "description": {
+      "zh": "通过奇想盒运行无限暖暖自动化任务",
+      "en": "Run Infinity Nikki automation tasks with Whimbox"
+    }
+  },
   "autoMas": {
     "id": "whimbox",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-logger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS logger Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "在 Web 控制台实时查看 Loader、热重载和插件日志",
+      "en": "View live loader, hot-reload, and plugin logs in the Web console"
+    }
+  },
   "autoMas": {
     "id": "logger",
     "abi": 1,

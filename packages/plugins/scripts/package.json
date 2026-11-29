@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-scripts",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS scripts Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "game-management",
+    "description": {
+      "zh": "按游戏专项配置托管脚本和账号",
+      "en": "Configure managed scripts and accounts by game adapter"
+    }
+  },
   "autoMas": {
     "id": "scripts",
     "abi": 1,

@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-market",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS market Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "core",
+    "description": {
+      "zh": "查找和安装公共 npm 上的 Cordis 插件",
+      "en": "Find and install Cordis plugins from public npm"
+    }
+  },
   "autoMas": {
     "id": "market",
     "abi": 1,

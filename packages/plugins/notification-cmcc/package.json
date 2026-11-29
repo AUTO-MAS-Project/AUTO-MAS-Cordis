@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-notification-cmcc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -18,6 +18,14 @@
     "access": "public"
   },
   "description": "AUTO-MAS notification-cmcc Cordis component",
+  "mas": {
+    "hidden": false,
+    "category": "notification",
+    "description": {
+      "zh": "通过中国移动新消息渠道发送通知",
+      "en": "Send notifications through the China Mobile messaging channel"
+    }
+  },
   "autoMas": {
     "id": "notification-cmcc",
     "abi": 1,
