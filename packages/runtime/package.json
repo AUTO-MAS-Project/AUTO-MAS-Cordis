@@ -1,9 +1,12 @@
 {
   "name": "@auto-mas/runtime",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "license": "AGPL-3.0-only",
   "description": "AUTO-MAS Web runtime and bundled component catalog",
   "type": "module",
+  "exports": {
+    "./desktop": "./dist/server/main.js"
+  },
   "bin": {
     "auto-mas": "./dist/server/main.js",
     "auto-masc": "./dist/server/main.js"

@@ -12,11 +12,12 @@ delete process.env.MAS_TOKEN
 delete process.env.ELECTRON_RUN_AS_NODE
 const hmr = !process.versions.electron && process.argv.includes('--hmr')
 const sourceSetup = import.meta.url.endsWith('.ts')
+const desktopHost = processDesktopHost()
 const app = await createApp({
   dataDir: resolve(process.env.MAS_DATA_DIR || resolve(homedir(), '.cordis-mas')),
   webDir: process.env.MAS_WEB_DIR,
   token,
-  desktopHost: processDesktopHost(),
+  desktopHost,
   sourceSetup,
   workspaceRoot: sourceSetup && process.argv.includes('--plugin-workspace')
     ? fileURLToPath(new URL('../external/', import.meta.url)) : undefined,
@@ -30,7 +31,7 @@ const app = await createApp({
 app.server.listen(port, host, () => {
   const address = app.server.address()
   if (!address || typeof address === 'string') return
-  process.send?.({ type: 'mas-listening', port: address.port })
+  process.send?.({ type: 'mas-listening', port: address.port, ...(desktopHost && { protocol: 1 }) })
 })
 app.server.once('error', error => {
   console.error(error)

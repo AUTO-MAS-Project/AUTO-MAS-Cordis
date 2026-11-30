@@ -47,9 +47,13 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
     if (compiled) {
       const staged = join(vendorRoot, id)
       let root = existsSync(staged) ? staged : undefined
-      if (!root && (defaultPluginIds.has(id) || compatibilityBundle)) for (const name of builtinPackageNames(id)) {
-        try { root = dirname(dirname(require.resolve(name))); break }
-        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error }
+      if (!root) {
+        const names = defaultPluginIds.has(id) || compatibilityBundle ? builtinPackageNames(id)
+          : id === 'desktop' && runtime.desktopHost ? [builtinPackageName(id)] : []
+        for (const name of names) {
+          try { root = dirname(dirname(require.resolve(name))); break }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error }
+        }
       }
       if (root) try { bundled.set(id, describeRelease(root, id)) }
       catch (error) {
