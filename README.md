@@ -22,18 +22,16 @@ npm start
 
 保存 `server/` 下发行版插件或开发数据目录 `plugins/` 下的本地、市场插件及其模块依赖，Cordis 会重新应用受影响的组件并保留已保存的配置。监听支持 JavaScript、Node.js 可直接运行的 TypeScript 和 JSON。任务或插件配置变更进行中时，重载会延后。开发本地插件时，可在 `plugins/` 下直接维护源码并登记入口。宿主启动代码及原生扩展的变更需要重启。市场包更换登记入口时需要重新安装该包。 [Cordis HMR 机制](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
 
-桌面窗口使用 Electron 自带的 Chromium。自管后端通过私有 IPC 与「桌面集成」插件通信。插件提供托盘和关闭窗口设置，并可在已打包的 Windows、macOS 环境中配置登录时启动。登录启动默认关闭。浏览器服务可单独运行。
+桌面端在 AUTO-MAS-Cordis-Desktop 项目独立构建和发行。桌面壳通过 `@auto-mas/runtime/desktop` 启动已安装的 Runtime，并通过私有 IPC 提供托盘、通知和开机启动。浏览器服务也可单独运行。 [桌面项目](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
 
 ## 构建发行版和 npm 包
 
 ```sh
-corepack yarn package:dir
-corepack yarn package:desktop
 corepack yarn build:packages
 corepack yarn pack:plugins
 ```
 
-`package:dir` 生成可直接运行的目录，`package:desktop` 生成宿主平台产物。Windows 构建提供 NSIS 安装包和便携版。新发行版默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。桌面发行版另带桌面集成。游戏专项、MaaFramework、雷电、ModAVD、社区和通知发送渠道可从市场按需安装。
+Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。游戏专项、MaaFramework、雷电、ModAVD、社区和通知发送渠道可从市场按需安装。Windows 安装包和便携版由桌面项目生成。
 
 `pack:plugins` 将 `@auto-mas/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。官方插件命名为 `@auto-mas/auto-mas-plugin-<名称>`，版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-mas/auto-mas-plugin-scheduler pack`，或在具有 `@auto-mas` 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-mas/runtime`。
 
@@ -293,4 +291,4 @@ npm run test:browser
 
 浏览器测试可以用 `MAS_BROWSER_EXECUTABLE` 指向已安装的 Chromium 或 Edge。它使用临时数据目录，验证纯浏览器脚本执行以及桌面、平板和窄屏布局。
 
-Windows 桌面可用 `node desktop/smoke.mjs` 检查自管后端和附接模式。打包后也可用 `MAS_PACKAGED_EXE` 指向解包目录内的应用执行同一检查。
+Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项目](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)

@@ -9,7 +9,6 @@
     "packages/plugins/*"
   ],
   "type": "module",
-  "main": "desktop/main.cjs",
   "description": "Make All Script Cordis",
   "engines": {
     "node": ">=24"
@@ -27,10 +26,7 @@
     "workspace:new": "node scripts/create-workspace.mjs",
     "typecheck": "tsc -p tsconfig.server.json",
     "test": "node --test",
-    "test:browser": "playwright test",
-    "desktop": "install-electron && electron desktop/main.cjs",
-    "package:dir": "node scripts/build-packages.mjs && electron-builder --dir --publish never",
-    "package:desktop": "node scripts/build-packages.mjs && electron-builder --publish never"
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "@cordisjs/hmr": "2.0.0-rc.0",
@@ -62,8 +58,6 @@
     "@types/unzipper": "0.10.11",
     "@types/ws": "8.18.2",
     "@vitejs/plugin-vue": "6.0.11",
-    "electron": "45.4.1",
-    "electron-builder": "26.18.0",
     "typescript": "6.0.2",
     "vite": "8.3.8"
   }
