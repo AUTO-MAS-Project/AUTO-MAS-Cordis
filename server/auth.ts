@@ -1,19 +1,28 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
 import { Schema } from './schema.ts'
 import type { Row, Store } from './storage.ts'
 
 type RequestAuth = Pick<IncomingMessage, 'headers'> & { socket: { remoteAddress?: string } }
 type Credentials = Row & { username: string; salt: string; verifier: string; scheme: 'scrypt-v1' }
+type UserCredentials = Credentials & { enabled: boolean }
 type Attempt = { count: number; until: number }
-type LoginResult = { status: 200; cookie: string } | { status: 401 } | { status: 429; retryAfter: number }
+type LoginAttempt = { key: string; credentials?: Credentials } | { retryAfter: number }
+type Session = { entry: AuthEntry; expiry: number; userId?: string }
+type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
 
+export type AuthEntry = 'default' | 'browser'
+export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
+export type AuthAccount = { id: string; username: string; enabled: boolean }
 export type AuthStatus = { required: boolean; authenticated: boolean; methods: { password: boolean; token: boolean } }
 
+export const primaryAccountId = 'credentials'
+const userCollection = 'auth-users'
+const cookieNames = { default: 'mas_session', browser: 'mas_browser_session' }
 const SESSION_SECONDS = 12 * 60 * 60
 const SESSION_LIMIT = 512
 const ATTEMPT_WINDOW = 60_000
-const ADDRESS_ATTEMPTS = 8
+const LOCAL_ATTEMPTS = 8
 const GLOBAL_ATTEMPTS = 80
 const MAX_PASSWORD_BYTES = 1024
 const dummySalt = randomBytes(16)
@@ -41,8 +50,38 @@ function strings(input: unknown) {
   return input && typeof input === 'object' && !Array.isArray(input) ? input as Record<string, unknown> : {}
 }
 
-function sessionKey(request: RequestAuth) {
-  const value = request.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith('mas_session='))?.slice(12)
+function normalizedUsername(value: unknown) {
+  const username = typeof value === 'string' ? value.trim() : ''
+  if (username && username.length <= 128 && !/[\x00-\x1f\x7f]/u.test(username)) return username
+}
+
+function checkedUsername(value: unknown) {
+  const username = normalizedUsername(value)
+  if (!username) throw new Error('请输入不超过 128 个字符的有效用户名')
+  return username
+}
+
+async function passwordCredentials(password: unknown) {
+  if (typeof password !== 'string' || Array.from(password).length < 8 || Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
+    throw new Error('密码至少需要 8 个字符，且不能超过 1024 字节')
+  }
+  const salt = randomBytes(16)
+  return { salt: salt.toString('hex'), verifier: (await derive(password, salt)).toString('hex') }
+}
+
+function validCredentials(saved: Credentials | undefined): saved is Credentials {
+  return saved?.scheme === 'scrypt-v1' && typeof saved.username === 'string' && !!saved.username &&
+    typeof saved.salt === 'string' && /^[0-9a-f]{32}$/u.test(saved.salt) &&
+    typeof saved.verifier === 'string' && /^[0-9a-f]{64}$/u.test(saved.verifier)
+}
+
+function publicAccount({ id, username, enabled }: UserCredentials): AuthAccount {
+  return { id, username, enabled }
+}
+
+function sessionKey(request: RequestAuth, entry: AuthEntry) {
+  const prefix = `${cookieNames[entry]}=`
+  const value = request.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(prefix))?.slice(prefix.length)
   return value && /^[\w-]{43}$/u.test(value) ? digest(value).toString('hex') : undefined
 }
 
@@ -51,7 +90,8 @@ export class WebAuth {
   private enabled = false
   private generation = 0
   private readonly tokenDigest?: Buffer
-  private readonly sessions = new Map<string, number>()
+  private readonly sessions = new Map<string, Session>()
+  private readonly accountRevisions = new Map<string, number>()
   private readonly attempts = new Map<string, Attempt>()
   private globalAttempts: Attempt = { count: 0, until: 0 }
   private verifying = 0
@@ -62,10 +102,8 @@ export class WebAuth {
     this.changed = options.changed ?? (() => {})
     this.now = options.now ?? Date.now
     this.tokenDigest = options.token ? digest(options.token) : undefined
-    const saved = this.store.get<Credentials>('auth', 'credentials')
-    if (saved?.scheme === 'scrypt-v1' && typeof saved.username === 'string' && !!saved.username &&
-      typeof saved.salt === 'string' && /^[0-9a-f]{32}$/u.test(saved.salt) &&
-      typeof saved.verifier === 'string' && /^[0-9a-f]{64}$/u.test(saved.verifier)) this.credentials = saved
+    const saved = this.store.get<Credentials>('auth', primaryAccountId)
+    if (validCredentials(saved)) this.credentials = saved
   }
 
   private readonly store: Store
@@ -83,33 +121,88 @@ export class WebAuth {
 
   async prepareCredentials(input: unknown): Promise<Credentials> {
     const { username: draftName, password } = strings(input)
-    const username = typeof draftName === 'string' ? draftName.trim() : ''
-    if (!username || username.length > 128 || /[\x00-\x1f\x7f]/u.test(username)) {
-      throw new Error('请输入不超过 128 个字符的有效用户名')
-    }
+    const username = checkedUsername(draftName)
+    if (this.userByName(username)) throw new Error('此用户名已存在')
     const previous = this.credentials
     const changePassword = password !== undefined && password !== ''
-    if (!previous || changePassword) {
-      if (typeof password !== 'string' || Array.from(password).length < 8 || Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
-        throw new Error('密码至少需要 8 个字符，且不能超过 1024 字节')
-      }
-    }
     if (!changePassword && previous?.username === username) return previous
-    const salt = changePassword ? randomBytes(16) : Buffer.from(previous!.salt, 'hex')
-    const verifier = changePassword ? (await derive(password as string, salt)).toString('hex') : previous!.verifier
-    return { id: 'credentials', username, scheme: 'scrypt-v1', salt: salt.toString('hex'), verifier }
+    const { salt, verifier } = !previous || changePassword ? await passwordCredentials(password) : previous
+    return { id: primaryAccountId, username, scheme: 'scrypt-v1', salt, verifier }
   }
 
   writePreparedCredentials(credentials: Credentials) {
+    if (this.userByName(credentials.username)) throw new Error('此用户名已存在')
     return this.store.put<Credentials>('auth', credentials)
   }
 
   async configure(input: unknown) {
+    const previous = this.credentials
     const credentials = await this.prepareCredentials(input)
-    if (credentials === this.credentials) return this.configuration()
+    if (previous !== this.credentials) throw new Error('管理员凭据已发生变化，请重新保存')
+    if (credentials === previous) return this.configuration()
     this.credentials = this.writePreparedCredentials(credentials)
     if (this.enabled) this.invalidate()
     return this.configuration()
+  }
+
+  isEnabled() { return this.enabled }
+
+  private userByName(username: string): UserCredentials | undefined {
+    return this.store.list<UserCredentials>(userCollection).find(user => user.id !== primaryAccountId && user.username === username)
+  }
+
+  private userCredentials(id: string): UserCredentials | undefined {
+    if (id === primaryAccountId) return
+    const user = this.store.get<UserCredentials>(userCollection, id)
+    if (user && validCredentials(user) && typeof user.enabled === 'boolean') return user
+  }
+
+  account(id: string): AuthAccount | undefined {
+    if (id === primaryAccountId) {
+      return this.credentials && { id, username: this.credentials.username, enabled: true }
+    }
+    const user = this.userCredentials(id)
+    return user && publicAccount(user)
+  }
+
+  listAccounts(): AuthAccount[] {
+    return this.store.list<UserCredentials>(userCollection)
+      .filter(user => user.id !== primaryAccountId && validCredentials(user) && typeof user.enabled === 'boolean')
+      .map(publicAccount)
+  }
+
+  async createAccount(input: { username?: unknown; password?: unknown }): Promise<AuthAccount> {
+    const username = checkedUsername(input.username)
+    const { salt, verifier } = await passwordCredentials(input.password)
+    const savedAdmin = this.store.get<Credentials>('auth', primaryAccountId)
+    if (this.credentials?.username === username || savedAdmin?.username === username || this.userByName(username)) {
+      throw new Error('此用户名已存在')
+    }
+    const user: UserCredentials = { id: randomUUID(), username, enabled: true, scheme: 'scrypt-v1', salt, verifier }
+    return publicAccount(this.store.put(userCollection, user))
+  }
+
+  async resetAccountPassword(id: string, password: unknown): Promise<AuthAccount> {
+    const previous = this.userCredentials(id)
+    if (!previous) throw new Error('用户不存在')
+    const update = await passwordCredentials(password)
+    const user = this.userCredentials(id)
+    if (!user || user.salt !== previous.salt || user.verifier !== previous.verifier) {
+      throw new Error('用户凭据已发生变化，请重试')
+    }
+    const saved = this.store.put(userCollection, { ...user, ...update })
+    this.invalidateAccount(id)
+    return publicAccount(saved)
+  }
+
+  setAccountEnabled(id: string, enabled: boolean): AuthAccount {
+    if (typeof enabled !== 'boolean') throw new Error('用户启用状态必须是布尔值')
+    const user = this.userCredentials(id)
+    if (!user) throw new Error('用户不存在')
+    if (user.enabled === enabled) return publicAccount(user)
+    const saved = this.store.put(userCollection, { ...user, enabled })
+    this.invalidateAccount(id)
+    return publicAccount(saved)
   }
 
   setEnabled(enabled: boolean) {
@@ -127,6 +220,12 @@ export class WebAuth {
     this.changed()
   }
 
+  private invalidateAccount(id: string) {
+    this.accountRevisions.set(id, (this.accountRevisions.get(id) ?? 0) + 1)
+    for (const [key, session] of this.sessions) if (session.userId === id) this.sessions.delete(key)
+    this.changed()
+  }
+
   private bearer(request: RequestAuth) {
     const bearer = request.headers.authorization?.match(/^Bearer (.+)$/iu)?.[1]
     return !!bearer && this.validToken(bearer)
@@ -136,77 +235,103 @@ export class WebAuth {
     return !!this.tokenDigest && timingSafeEqual(digest(candidate), this.tokenDigest)
   }
 
-  private expiry(request: RequestAuth) {
-    const key = sessionKey(request)
-    const expiry = key ? this.sessions.get(key) : undefined
-    if (!key || expiry === undefined) return undefined
-    if (expiry <= this.now()) { this.sessions.delete(key); return undefined }
-    return expiry
+  private session(request: RequestAuth, entry: AuthEntry): Session | undefined {
+    const key = sessionKey(request, entry)
+    const session = key ? this.sessions.get(key) : undefined
+    if (!key || !session || session.entry !== entry) return
+    if (session.expiry <= this.now()) { this.sessions.delete(key); return }
+    return session
   }
 
-  sessionExpiry(request: RequestAuth) {
-    if (this.bearer(request)) return undefined
-    return this.expiry(request)
+  sessionExpiry(request: RequestAuth, entry: AuthEntry = 'default') {
+    if (entry === 'default' && this.bearer(request)) return undefined
+    return this.session(request, entry)?.expiry
   }
 
-  authenticated(request: RequestAuth) {
-    return (!this.enabled && !this.tokenDigest) || this.bearer(request) || this.expiry(request) !== undefined
+  identity(request: RequestAuth, entry: AuthEntry = 'default'): AuthIdentity | undefined {
+    if (entry === 'browser' && !this.enabled) return
+    if (entry === 'default' && ((!this.enabled && !this.tokenDigest) || this.bearer(request))) return { kind: 'trusted' }
+    const session = this.session(request, entry)
+    if (!session) return
+    const { userId } = session
+    if (userId === undefined) return entry === 'default' ? { kind: 'trusted' } : undefined
+    if (entry === 'default' && userId !== primaryAccountId) return
+    const account = this.account(userId)
+    if (account?.enabled) return { kind: 'account', userId, username: account.username }
   }
 
-  status(request: RequestAuth): AuthStatus {
-    return { required: this.enabled || !!this.tokenDigest, authenticated: this.authenticated(request),
-      methods: { password: this.enabled, token: !this.enabled && !!this.tokenDigest } }
+  authenticated(request: RequestAuth, entry: AuthEntry = 'default') {
+    return this.identity(request, entry) !== undefined
   }
 
-  private cookie(value: string, time: number) {
-    return `mas_session=${value}; Path=/; Max-Age=${time}; HttpOnly; SameSite=Strict${this.secure ? '; Secure' : ''}`
+  status(request: RequestAuth, entry: AuthEntry = 'default'): AuthStatus {
+    const token = entry === 'default' && !!this.tokenDigest
+    return { required: entry === 'browser' || this.enabled || token, authenticated: this.authenticated(request, entry),
+      methods: { password: this.enabled, token: !this.enabled && token } }
   }
 
-  private throttle(address: string): number | undefined {
+  private cookie(entry: AuthEntry, value: string, time: number) {
+    return `${cookieNames[entry]}=${value}; Path=/; Max-Age=${time}; HttpOnly; SameSite=Strict${entry === 'browser' || this.secure ? '; Secure' : ''}`
+  }
+
+  private beginAttempt(request: RequestAuth, entry: AuthEntry, username?: string): LoginAttempt {
+    if (this.verifying >= 4) return { retryAfter: 1 }
     const now = this.now()
     for (const [key, attempt] of this.attempts) if (attempt.until <= now) this.attempts.delete(key)
     if (this.globalAttempts.until <= now) this.globalAttempts = { count: 0, until: now + ATTEMPT_WINDOW }
-    const attempt = this.attempts.get(address) ?? { count: 0, until: now + ATTEMPT_WINDOW }
-    if (this.verifying >= 4) return 1
-    if (attempt.count >= ADDRESS_ATTEMPTS) return Math.ceil((attempt.until - now) / 1000)
-    if (this.globalAttempts.count >= GLOBAL_ATTEMPTS) return Math.ceil((this.globalAttempts.until - now) / 1000)
-    this.attempts.set(address, { ...attempt, count: attempt.count + 1 })
+    if (this.globalAttempts.count >= GLOBAL_ATTEMPTS) return { retryAfter: Math.ceil((this.globalAttempts.until - now) / 1000) }
+    const key = entry === 'default' ? `address:${request.socket.remoteAddress ?? 'unknown'}`
+      : username ? `browser:account:${username}` : 'browser:invalid'
+    const attempt = this.attempts.get(key) ?? { count: 0, until: now + ATTEMPT_WINDOW }
+    if (attempt.count >= LOCAL_ATTEMPTS) return { retryAfter: Math.ceil((attempt.until - now) / 1000) }
+    this.attempts.set(key, { ...attempt, count: attempt.count + 1 })
     this.globalAttempts.count++
+    const primary = this.enabled && username && this.credentials?.username === username ? this.credentials : undefined
+    const user = this.enabled && entry === 'browser' && username && !primary ? this.userByName(username) : undefined
+    return { key, credentials: primary ?? (user?.enabled === true && validCredentials(user) ? user : undefined) }
   }
 
-  async login(request: RequestAuth, input: unknown): Promise<LoginResult> {
+  private async verifyPassword(credentials: Credentials | undefined, password: string) {
+    const revision = credentials && this.accountRevisions.get(credentials.id)
+    const salt = credentials ? Buffer.from(credentials.salt, 'hex') : dummySalt
+    const expected = credentials ? Buffer.from(credentials.verifier, 'hex') : dummyVerifier
+    this.verifying++
+    try {
+      const tested = await derive(password, salt)
+      if (timingSafeEqual(tested, expected) && credentials) return { credentials, revision }
+    } finally { this.verifying-- }
+  }
+
+  async login(request: RequestAuth, input: unknown, entry: AuthEntry = 'default'): Promise<LoginResult> {
     const { username, password, token } = strings(input)
-    const address = request.socket.remoteAddress ?? 'unknown'
-    const retryAfter = this.throttle(address)
-    if (retryAfter) return { status: 429, retryAfter }
+    const attempt = this.beginAttempt(request, entry, normalizedUsername(username))
+    if ('retryAfter' in attempt) return { status: 429, retryAfter: attempt.retryAfter }
     const generation = this.generation
-    let accepted = false
+    let identity: AuthIdentity | undefined
     if (this.enabled && typeof password === 'string' && Buffer.byteLength(password) <= MAX_PASSWORD_BYTES) {
-      this.verifying++
-      try {
-        const credentials = this.credentials
-        const salt = credentials ? Buffer.from(credentials.salt, 'hex') : dummySalt
-        const expected = credentials ? Buffer.from(credentials.verifier, 'hex') : dummyVerifier
-        const tested = await derive(password, salt)
-        accepted = timingSafeEqual(tested, expected) && !!credentials && typeof username === 'string' && username.trim() === credentials.username
-      } finally { this.verifying-- }
-    } else if (!this.enabled && typeof token === 'string' && token.length <= 8192) {
-      accepted = this.validToken(token)
+      const verified = await this.verifyPassword(attempt.credentials, password)
+      if (verified && verified.revision === this.accountRevisions.get(verified.credentials.id)) {
+        identity = { kind: 'account', userId: verified.credentials.id, username: verified.credentials.username }
+      }
+    } else if (entry === 'default' && !this.enabled && typeof token === 'string' && token.length <= 8192 && this.validToken(token)) {
+      identity = { kind: 'trusted' }
     }
-    if (!accepted || generation !== this.generation) return { status: 401 }
-    this.attempts.delete(address)
-    const replaced = sessionKey(request)
-    if (replaced) this.sessions.delete(replaced)
-    for (const [key, expiry] of this.sessions) if (expiry <= this.now()) this.sessions.delete(key)
-    if (this.sessions.size >= SESSION_LIMIT) this.sessions.delete(this.sessions.keys().next().value!)
+    if (!identity || generation !== this.generation) return { status: 401 }
+    this.attempts.delete(attempt.key)
+    const replaced = sessionKey(request, entry)
+    let revoked = !!replaced && this.sessions.get(replaced)?.entry === entry && this.sessions.delete(replaced)
+    for (const [key, existing] of this.sessions) if (existing.expiry <= this.now()) this.sessions.delete(key)
+    if (this.sessions.size >= SESSION_LIMIT) revoked = this.sessions.delete(this.sessions.keys().next().value!) || revoked
     const session = randomBytes(32).toString('base64url')
-    this.sessions.set(digest(session).toString('hex'), this.now() + SESSION_SECONDS * 1000)
-    return { status: 200, cookie: this.cookie(session, SESSION_SECONDS) }
+    this.sessions.set(digest(session).toString('hex'), { entry, expiry: this.now() + SESSION_SECONDS * 1000,
+      userId: identity.kind === 'account' ? identity.userId : undefined })
+    if (revoked) this.changed()
+    return { status: 200, cookie: this.cookie(entry, session, SESSION_SECONDS), identity }
   }
 
-  logout(request: RequestAuth) {
-    const key = sessionKey(request)
-    if (key && this.sessions.delete(key)) this.changed()
-    return this.cookie('', 0)
+  logout(request: RequestAuth, entry: AuthEntry = 'default') {
+    const key = sessionKey(request, entry)
+    if (key && this.sessions.get(key)?.entry === entry && this.sessions.delete(key)) this.changed()
+    return this.cookie(entry, '', 0)
   }
 }
