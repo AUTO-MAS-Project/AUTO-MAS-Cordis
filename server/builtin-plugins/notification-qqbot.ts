@@ -54,7 +54,10 @@ export default function createFeature({ dataDir, database, publish }: FeatureRun
         })
         scope.inject(['mas.settings'], settingsScope => {
           const settings = settingsScope.get('mas.settings') as SettingsService
-          settings.section(settingsScope, 'notifications', { title: '通知设置', order: 10, components })
+          settings.section(settingsScope, 'notifications', { title: '通知', order: 10, components: [
+            ...components,
+            { type: 'plugin-config', title: 'QQ 官方机器人配置', fixed: { id } },
+          ] })
         })
       })
     },

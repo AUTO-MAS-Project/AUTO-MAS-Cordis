@@ -17,6 +17,7 @@ export type FeatureRuntime = {
   publishLogs: () => void
   consumeSchedulerStartup: () => boolean
   isReloading: () => boolean
+  listener?: () => { address: string; port: number; source?: string } | undefined
 }
 
 export const ui = (ctx: Context) => ctx.get('mas.ui') as UiRegistry

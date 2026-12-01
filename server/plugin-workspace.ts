@@ -4,6 +4,7 @@ import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isPluginModuleEntry } from './plugin-hmr.ts'
 
 const sourcePrefix = 'workspace:'
+export type PluginLoadKind = 'installed' | 'workspace' | 'development'
 
 export function workspaceSource(folder: string) {
   return sourcePrefix + folder

@@ -1,14 +1,21 @@
-import { field, text, ui } from '../features.ts'
+import { text, ui } from '../features.ts'
+import type { PluginLoadKind } from '../plugin-workspace.ts'
 import type { Row } from '../storage.ts'
 import type { Feature } from '../features.ts'
 
 type PluginManager = {
   list(): Row[]; toggle(id: string, enabled?: boolean): Promise<unknown>;
-  detail(id: string): Promise<unknown>; save(id: string, config: unknown): Promise<unknown>;
+  detail(id: string): Promise<unknown>; save(id: string, config: unknown, profileId?: string): Promise<unknown>;
   inspect(id: string): Promise<unknown>;
+  groups(): string[]; createGroup(name: string): void; moveGroup(id: string, group?: string | null): void;
+  rename(id: string, name: string): void; reload(id: string): Promise<void>;
+  cloneProfile(id: string, name: string): unknown; renameProfile(id: string, profileId: string, name: string): void;
+  removeProfile(id: string, profileId: string): void; switchProfile(id: string, profileId: string): Promise<void>;
   install(name: string, source: string): Promise<unknown>; uninstall(id: string): Promise<void>;
   workspaceOptions?: () => Promise<{ value: string; label: string }[]>;
   installWorkspace?: (folder: string) => Promise<unknown>;
+  loadOptions?: () => Promise<unknown>;
+  load?: (kind: PluginLoadKind, id: string) => Promise<unknown>;
   useVersion(id: string, version: string, archive?: string): Promise<unknown>; resetVersion(id: string): unknown;
 }
 
@@ -17,26 +24,35 @@ export default function createFeature(): Feature {
     const manager = ctx.get('mas.plugins') as PluginManager
     ui(ctx).scope(ctx, { id: 'plugins', title: '插件配置', icon: 'plugins', description: '按分组管理插件、运行状态与配置', components: [
       { type: 'plugin-manager', title: '插件配置' },
-      ...(manager.workspaceOptions ? [{
-        type: 'form' as const, title: '登记工作区插件', action: 'plugins.workspace-register',
-        fields: [
-          field('folder', '工作区插件', { kind: 'select', source: 'plugins.workspace-options', required: true }),
-          field('trusted', '信任此插件在后端执行', { kind: 'boolean' }),
-        ],
-        submitLabel: '登记插件',
-      }] : []),
-      { type: 'form', title: '登记本地插件', action: 'plugins.install', initial: { name: '新本地插件' }, fields: [field('name', '显示名称', { required: true }), field('source', '插件模块', { kind: 'hostpath', required: true, hint: '选择 JavaScript 或 Node.js 可直接运行的 TypeScript 模块。插件安装后初始停用。' }), field('trusted', '信任此模块在后端执行', { kind: 'boolean' })] },
-      { type: 'form', title: '卸载本地插件', action: 'plugins.uninstall', fields: [field('id', '插件', { kind: 'select', source: 'plugins.externalOptions', required: true })] },
     ] }, {
       'plugins.list': () => manager.list(),
       'plugins.detail': input => manager.detail(text(input, 'id', '插件 ID')),
+      ...(manager.loadOptions && { 'plugins.load-options': () => manager.loadOptions!() }),
       ...(manager.workspaceOptions && { 'plugins.workspace-options': manager.workspaceOptions }),
-      'plugins.externalOptions': () => manager.list().filter(plugin => plugin.group === 'external' || plugin.id.startsWith('local:workspace:'))
-        .map(plugin => ({ value: plugin.id, label: `${plugin.packageName} · ${plugin.name}` })),
+      'plugins.groups': () => manager.groups(),
+      'plugins.externalOptions': () => manager.list().filter(plugin => plugin.canUninstall === true)
+        .map(plugin => ({ value: plugin.id, label: `${plugin.packageName} · ${plugin.label ?? plugin.name}` })),
     }, {
       'plugins.toggle': input => manager.toggle(text(input, 'id', '插件 ID'), typeof input.enabled === 'boolean' ? input.enabled : undefined),
-      'plugins.save': input => manager.save(text(input, 'id', '插件 ID'), input.config),
+      'plugins.save': input => manager.save(text(input, 'id', '插件 ID'), input.config,
+        input.profileId === undefined ? undefined : text(input, 'profileId', '配置 ID')),
       'plugins.inspect': input => manager.inspect(text(input, 'id', '插件 ID')),
+      'plugins.load': input => {
+        const kind = input.kind
+        if (kind !== 'installed' && kind !== 'workspace' && kind !== 'development') throw new Error('插件来源无效')
+        if (kind !== 'installed' && input.trusted !== true) throw new Error('请确认信任此插件')
+        if (!manager.load) throw new Error('当前宿主未提供插件加载操作')
+        return manager.load(kind, text(input, 'id', '插件 ID'))
+      },
+      'plugins.group-create': input => manager.createGroup(text(input, 'name', '分组名称')),
+      'plugins.group-move': input => manager.moveGroup(text(input, 'id', '插件 ID'),
+        input.group == null ? input.group : text(input, 'group', '分组名称')),
+      'plugins.rename': input => manager.rename(text(input, 'id', '插件 ID'), text(input, 'name', '显示名称', false)),
+      'plugins.reload': input => manager.reload(text(input, 'id', '插件 ID')),
+      'plugins.profile-clone': input => manager.cloneProfile(text(input, 'id', '插件 ID'), text(input, 'name', '配置名称')),
+      'plugins.profile-rename': input => manager.renameProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID'), text(input, 'name', '配置名称')),
+      'plugins.profile-remove': input => manager.removeProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID')),
+      'plugins.profile-switch': input => manager.switchProfile(text(input, 'id', '插件 ID'), text(input, 'profileId', '配置 ID')),
       'plugins.release-use': input => {
         if (input.confirmed !== true) throw new Error('请确认更换插件版本')
         return manager.useVersion(text(input, 'id', '插件 ID'), text(input, 'version', '版本号'),

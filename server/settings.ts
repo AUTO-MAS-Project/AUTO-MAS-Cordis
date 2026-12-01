@@ -11,15 +11,15 @@ interface SectionContribution {
 }
 
 const settingsPath = '/settings'
-const settingsDescription = '管理已启用插件提供的设置'
+const settingsDescription = '管理当前 AUTO-MAS 实例的设置'
 const tabPath = (id: string) => `${settingsPath}?tab=${id}`
 
 export class SettingsService {
   private readonly sections = new Map<string, Set<SectionContribution>>()
   private readonly changed: () => void
   private readonly root: Page & { tabs: PageTab[] } = {
-    id: 'settings', path: settingsPath, title: '设置', icon: 'settings', description: settingsDescription,
-    tabs: [], components: [],
+    id: 'settings', path: settingsPath, title: '全局设置', icon: 'settings', nav: false, description: settingsDescription,
+    links: [{ label: '返回插件配置', href: '/plugins' }], tabs: [], components: [],
   }
 
   constructor(ctx: Context, ui: UiRegistry, changed: () => void = () => {}) {

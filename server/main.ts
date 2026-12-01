@@ -18,6 +18,7 @@ const app = await createApp({
   webDir: process.env.MAS_WEB_DIR,
   token,
   desktopHost,
+  listenerSource: desktopHost ? 'Desktop 管理' : process.env.MAS_HOST || process.env.MAS_PORT ? '启动环境变量' : 'Runtime 默认值',
   sourceSetup,
   workspaceRoot: sourceSetup && process.argv.includes('--plugin-workspace')
     ? fileURLToPath(new URL('../external/', import.meta.url)) : undefined,

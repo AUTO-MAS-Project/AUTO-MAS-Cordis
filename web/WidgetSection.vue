@@ -6,6 +6,7 @@ import { act, errorMessage, query } from './api'
 import type { Field, FieldValue, Option, RowAction, TableColumn, Widget } from './api'
 import type { SchemaNode } from '../server/schema'
 import { desktop } from './desktop'
+import { tr } from './locale'
 import { metricIcon } from './icons'
 import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
@@ -14,6 +15,7 @@ import LogViewer from './LogViewer.vue'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 const MaaTaskSettings = defineAsyncComponent(() => import('./plugin-pages/MaaTaskOverrides.vue'))
+const SettingsPluginConfig = defineAsyncComponent(() => import('./SettingsPluginConfig.vue'))
 
 type Row = Record<string, unknown>
 type FormValue = FieldValue | FieldValue[] | null | undefined
@@ -154,7 +156,7 @@ function actionsFor(row: Row) {
 
 function switchLabel(column: TableColumn, row: Row) {
   const name = row.name ?? (compactTitle.value ? row[compactTitle.value.key] : undefined)
-  return typeof name === 'string' && name ? `${column.label} ${name}` : column.label
+  return typeof name === 'string' && name ? `${tr(column.label)} ${name}` : tr(column.label)
 }
 
 function fieldValue(field: Field): FormValue {
@@ -486,34 +488,36 @@ onUnmounted(() => {
 
 <template>
   <section class="widget" :class="`widget-${widget.type}`" :data-mas-surface="widget.type === 'metrics' ? undefined : 'panel'"
-    :aria-label="widget.title" :aria-busy="loading">
+    :aria-label="tr(widget.title)" :aria-busy="loading">
     <header class="widget-heading">
-      <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ widget.title }}</h2>
+      <h2><Tickets v-if="widget.type === 'logs'" aria-hidden="true" />{{ tr(widget.title) }}</h2>
       <span v-if="widget.type === 'table' && data !== undefined && !error" class="widget-count">{{ rows.length }} 条记录</span>
     </header>
 
     <div v-if="error" class="widget-alert">
       <el-alert :title="error" type="error" :closable="false" show-icon />
-      <el-button :icon="Refresh" @click="refreshData">重试</el-button>
+      <el-button :icon="Refresh" @click="refreshData">{{ tr('重试') }}</el-button>
     </div>
     <el-alert v-if="actionError" class="widget-action-error" :title="actionError" type="error" :closable="false" show-icon />
 
-    <form v-if="widget.type === 'schema-form' && widget.schema" @submit.prevent="submitSchema">
+    <SettingsPluginConfig v-if="widget.type === 'plugin-config' && typeof widget.fixed?.id === 'string'" :key="widget.fixed.id"
+      :id="widget.fixed.id" :refresh="refresh" @changed="emit('changed')" />
+    <form v-else-if="widget.type === 'schema-form' && widget.schema" @submit.prevent="submitSchema">
       <SchemaEditor :schema="widget.schema" :model-value="schemaDraft" @validity="schemaValid = $event" @update:model-value="schemaDraft = $event; schemaEdited = true" />
       <div v-if="widget.action" class="form-actions">
-        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!schemaValid">{{ widget.submitLabel ?? '保存配置' }}</el-button>
+        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!schemaValid">{{ tr(widget.submitLabel ?? '保存配置') }}</el-button>
       </div>
     </form>
     <el-form v-else-if="widget.type === 'form' || (widget.query && widget.fields?.length)" label-position="top" class="schema-form"
       :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
       <div class="form-fields">
-        <el-form-item v-for="field in visibleFields" :key="field.key" :label="field.label" :required="field.required" :error="fieldErrors[field.key]"
+        <el-form-item v-for="field in visibleFields" :key="field.key" :label="tr(field.label)" :required="field.required" :error="fieldErrors[field.key]"
           :class="{ 'form-field-wide': ['textarea', 'multiselect', 'json-object', 'maa-task-settings'].includes(field.kind ?? '') }">
           <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
-            <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" placeholder="请选择" :clearable="!field.required"
+            <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" :placeholder="tr('请选择')" :clearable="!field.required"
               :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
               @update:model-value="setField(field, $event)">
-              <el-option v-for="option in optionsFor(field)" :key="`${typeof option.value}:${option.value}`" :label="option.label" :value="option.value" />
+              <el-option v-for="option in optionsFor(field)" :key="`${typeof option.value}:${option.value}`" :label="tr(option.label)" :value="option.value" />
             </el-select>
             <ol v-if="field.kind === 'multiselect' && field.ordered !== false && orderedSelection(field).length" class="ordered-selection">
               <li v-for="(value, index) in orderedSelection(field)" :key="`${typeof value}:${value}`">
@@ -545,10 +549,10 @@ onUnmounted(() => {
         </el-form-item>
       </div>
       <div v-if="widget.action || widget.query" class="form-actions">
-        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ widget.submitLabel ?? (widget.action ? '提交' : '查询') }}</el-button>
+        <el-button type="primary" native-type="submit" :loading="submitting" :disabled="!canSubmit">{{ tr(widget.submitLabel ?? (widget.action ? '提交' : '查询')) }}</el-button>
         <template v-if="themeForm">
-          <el-button native-type="button" :aria-pressed="previewingTheme" :disabled="submitting" @click="previewThemeDraft">预览</el-button>
-          <el-button v-if="previewingTheme" native-type="button" :disabled="submitting" @click="cancelThemePreview">取消预览</el-button>
+          <el-button native-type="button" :aria-pressed="previewingTheme" :disabled="submitting" @click="previewThemeDraft">{{ tr('预览') }}</el-button>
+          <el-button v-if="previewingTheme" native-type="button" :disabled="submitting" @click="cancelThemePreview">{{ tr('取消预览') }}</el-button>
         </template>
       </div>
     </el-form>
@@ -561,9 +565,9 @@ onUnmounted(() => {
     <template v-else-if="widget.type === 'metrics'">
       <div v-if="metrics.length" class="metric-grid">
         <div v-for="(metric, index) in metrics" :key="index" class="metric-card" :class="`metric-tone-${index % 4}`" data-mas-surface="card">
-          <div class="metric-label"><span class="metric-icon"><component :is="metricIcon(index)" aria-hidden="true" /></span>{{ display(metric.label) }}</div>
-          <strong class="metric-value">{{ display(metric.value) }}</strong>
-          <p v-if="metric.detail !== undefined" class="metric-detail">{{ display(metric.detail) }}</p>
+          <div class="metric-label"><span class="metric-icon"><component :is="metricIcon(index)" aria-hidden="true" /></span>{{ tr(display(metric.label)) }}</div>
+          <strong class="metric-value">{{ widget.query === 'settings.runtime' ? tr(display(metric.value)) : display(metric.value) }}</strong>
+          <p v-if="metric.detail !== undefined" class="metric-detail">{{ widget.query === 'settings.runtime' ? tr(display(metric.detail)) : display(metric.detail) }}</p>
         </div>
       </div>
       <p v-else-if="!error" class="widget-empty compact">暂无状态数据</p>
@@ -572,7 +576,7 @@ onUnmounted(() => {
     <template v-else-if="widget.type === 'table'">
       <template v-if="rows.length">
         <el-table v-if="!compactTables" :data="rows" class="data-table" scrollbar-always-on :scrollbar-tabindex="0">
-          <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="column.label" min-width="125">
+          <el-table-column v-for="column in columns" :key="column.key" :prop="column.key" :label="tr(column.label)" min-width="125">
             <template #default="{ row, $index }">
               <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                 :loading="busyAction($index) === column.toggle" :disabled="Boolean(activeRowAction)"
@@ -593,7 +597,7 @@ onUnmounted(() => {
             <h3 v-if="compactTitle">{{ display(row[compactTitle.key]) }}</h3>
             <dl v-if="compactColumns.length">
               <div v-for="column in compactColumns" :key="column.key">
-                <dt>{{ column.label }}</dt>
+                <dt>{{ tr(column.label) }}</dt>
                 <dd>
                   <el-switch v-if="isToggle(column, row)" :model-value="row[column.key] === true" :aria-label="switchLabel(column, row)"
                     :loading="busyAction(index) === column.toggle" :disabled="Boolean(activeRowAction)"
@@ -622,7 +626,7 @@ onUnmounted(() => {
     <template v-else-if="widget.type === 'choices'">
       <div v-if="choices.length" class="choice-grid">
         <a v-for="item in choices" :key="item.href" class="choice-card" data-mas-surface="card" :href="item.href">
-          <div class="choice-title"><h3>{{ item.label }}</h3><ArrowRight aria-hidden="true" /></div>
+          <div class="choice-title"><h3>{{ tr(item.label) }}</h3><ArrowRight aria-hidden="true" /></div>
           <p v-if="item.description">{{ item.description }}</p>
           <span v-if="item.tag" class="choice-tag">{{ item.tag }}</span>
         </a>

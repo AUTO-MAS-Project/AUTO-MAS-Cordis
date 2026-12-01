@@ -43,7 +43,10 @@ export function channelFeature<C extends Schema<any, EventConfig>>(options: {
       ui(scope).panel(scope, id, components, {}, { [action]: () => notifications.test(id) })
       scope.inject(['mas.settings'], settingsScope => {
         const settings = settingsScope.get('mas.settings') as SettingsService
-        settings.section(settingsScope, 'notifications', { title: '通知设置', components, order: 10 })
+        settings.section(settingsScope, 'notifications', { title: '通知', order: 10, components: [
+          { type: 'plugin-config', title: name, fixed: { id } },
+          ...components.slice(1),
+        ] })
       })
     })
   } } }

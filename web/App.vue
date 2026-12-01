@@ -6,6 +6,9 @@ import { shortBuiltinPackageName } from '../server/builtin-sources'
 import { ApiError, authenticate, authStatus, errorMessage, eventsUrl, getPage, getPages, signOut } from './api'
 import type { AuthStatus, Page } from './api'
 import SettingsTabs from './SettingsTabs.vue'
+import ConsoleLanguage from './ConsoleLanguage.vue'
+import { consoleLocale, loadDesktopLocale, tr } from './locale'
+import { desktop } from './desktop'
 import ThemeIcon from './ThemeIcon.vue'
 import WidgetSection from './WidgetSection.vue'
 import { pageIcon } from './icons'
@@ -26,9 +29,9 @@ const selectedPlugin = computed(() => location.value.searchParams.get('plugin') 
 const navigationPages = computed(() => pages.value.filter(page => page.nav !== false))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
 const homePage = computed(() => navigationPages.value.find(page => page.id === 'dashboard') ?? navigationPages.value[0])
-const localPluginActions = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
-const localPluginControls = computed(() => currentPage.value?.components.filter(widget => widget.action && localPluginActions.has(widget.action)) ?? [])
-const localPluginRefresh = ref(0)
+const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
+const pageWidgets = computed(() => currentPage.value?.components.filter(widget =>
+  currentPage.value?.id !== 'plugins' || !widget.action || !legacyPluginForms.has(widget.action)) ?? [])
 const parentPage = computed(() => {
   const parent = currentPage.value?.parent
   return parent && (pages.value.find(page => matchesPage(page, parent)) ?? parentRoute.value)
@@ -37,6 +40,7 @@ const activeNav = computed(() => {
   const active = currentPage.value
   if (!active) return undefined
   if (navigationPages.value.some(page => page.id === active.id)) return active.id
+  if ((active.id === 'settings' || active.parent === '/settings') && navigationPages.value.some(page => page.id === 'plugins')) return 'plugins'
   if (parentPage.value && parentPage.value.nav !== false) return parentPage.value.id
   const ancestorPath = parentRoute.value?.parent
   if (ancestorPath) {
@@ -115,10 +119,9 @@ const defaultFaviconType = themeIconLink?.getAttribute('type')
 const headerThemeIcons = computed(() => {
   const selectedPage = currentPage.value
   if (!selectedPage) return {}
-  const navPage = navigationPages.value.find(page => page.id === activeNav.value)
-  const key = iconKey(selectedPage)
-  const navKey = iconKey(navPage ?? selectedPage)
-  return { page: asset(`page.${key}`) ?? asset(`page.${navKey}`), nav: asset(`nav.${navKey}`) }
+  const navPage = selectedPage.id === 'settings' || selectedPage.parent === '/settings'
+    ? parentPage.value || selectedPage : navigationPages.value.find(page => page.id === activeNav.value) ?? selectedPage
+  return { page: pageIconAsset(selectedPage, 'page') ?? pageIconAsset(navPage, 'page'), nav: pageIconAsset(navPage, 'nav') }
 })
 const connectionText = computed(() => {
   if (connected.value) return '实时连接'
@@ -132,9 +135,11 @@ let reconnectTimer: number | undefined
 let refreshTimer: number | undefined
 let reconnectDelay = 1000
 let appearanceWriteVersion = 0
+let desktopLocaleLoaded = false
 
-function iconKey(page: Page) {
-  return page.themeIcon ?? (page.id === 'queues' ? 'scheduler' : page.id)
+function pageIconAsset(page: Page, kind: 'nav' | 'page') {
+  const key = page.themeIcon ?? (page.id === 'queues' ? 'scheduler' : page.id)
+  return asset(`${kind}.${key}`) ?? (key !== page.id ? asset(`${kind}.${page.id}`) : undefined)
 }
 
 function asset(key: string) {
@@ -188,18 +193,6 @@ function setRailCollapsed(collapsed: boolean) {
 
 function toggleRail() {
   setRailCollapsed(!railCollapsed.value)
-}
-
-function openLocalPluginControls() {
-  const controls = document.getElementById('local-plugin-controls') as HTMLDetailsElement | null
-  if (!controls) return
-  controls.open = true
-  controls.focus({ preventScroll: true })
-  controls.scrollIntoView({ block: 'start' })
-}
-
-function refreshLocalPluginControls(event: Event) {
-  if ((event.currentTarget as HTMLDetailsElement).open) localPluginRefresh.value++
 }
 
 function legacyPage(url: URL, entries: Page[]) {
@@ -314,6 +307,10 @@ async function loadPages(navigation = false) {
     const { pages: loaded, appearance: snapshot } = await getPages(controller.signal)
     if (controller.signal.aborted) return
     pages.value = loaded
+    if (desktop && !desktopLocaleLoaded && loaded.some(page => page.id === 'settings')) {
+      desktopLocaleLoaded = true
+      void loadDesktopLocale().catch(() => { desktopLocaleLoaded = false })
+    }
     catalogReady.value = true
     if (appearanceVersion === appearanceWriteVersion) updateAppearance(isAppearanceSnapshot(snapshot) ? snapshot : undefined)
     shellError.value = ''
@@ -585,9 +582,10 @@ watch(() => asset('brand.favicon'), (source, _, onCleanup) => {
   image.src = source
 }, { immediate: true, flush: 'sync' })
 
-watch([currentPage, needsLogin], ([page, locked]) => {
-  document.title = locked ? '登录控制台 · AUTO-MASC' : page ? `${page.title} · AUTO-MASC` : 'AUTO-MASC · 自动化控制台'
-})
+watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
+  document.documentElement.lang = locale
+  document.title = locked ? `${tr('登录控制台')} · AUTO-MASC` : page ? `${tr(page.title)} · AUTO-MASC` : `AUTO-MASC · ${tr('自动化控制台')}`
+}, { immediate: true })
 </script>
 
 <template>
@@ -645,33 +643,33 @@ watch([currentPage, needsLogin], ([page, locked]) => {
           </ThemeIcon>
           <div class="brand-label"><strong>MASC</strong><span>AUTO-MASC</span></div>
         </a>
-        <button class="mobile-close" type="button" aria-label="关闭导航" @click="mobileNav = false"><Close /></button>
+        <button class="mobile-close" type="button" :aria-label="tr('关闭导航')" @click="mobileNav = false"><Close /></button>
       </div>
 
-      <nav class="nav-groups" aria-label="控制台页面">
-        <section v-for="group in groups" :key="group.title" class="nav-group" :aria-label="group.title">
-          <p>{{ group.title }}</p>
+      <nav class="nav-groups" :aria-label="tr('控制台页面')">
+        <section v-for="group in groups" :key="group.title" class="nav-group" :aria-label="tr(group.title)">
+          <p>{{ tr(group.title) }}</p>
           <a
             v-for="page in group.pages" :key="page.id" :href="pageHref(page)"
             class="nav-link" :class="{ 'nav-link-active': page.id === activeNav }"
-            :aria-label="page.title" :title="page.title"
+            :aria-label="tr(page.title)" :title="tr(page.title)"
             :aria-current="page.id === currentPage?.id ? 'page' : page.id === activeNav ? 'location' : undefined"
             @click="mobileNav = false"
           >
-            <ThemeIcon class="nav-icon theme-icon" :src="asset(`nav.${iconKey(page)}`)">
+            <ThemeIcon class="nav-icon theme-icon" :src="pageIconAsset(page, 'nav')">
               <component :is="pageIcon(page.id, page.icon)" class="nav-icon" aria-hidden="true" />
             </ThemeIcon>
-            <span class="nav-link-label">{{ page.title }}</span>
+            <span class="nav-link-label">{{ tr(page.title) }}</span>
             <ArrowRight v-if="page.id === activeNav" class="nav-arrow" aria-hidden="true" />
           </a>
         </section>
       </nav>
 
       <div class="rail-controls">
-        <button class="rail-toggle" type="button" :aria-label="railCollapsed ? '展开侧栏' : '收起侧栏'"
-          :title="railCollapsed ? '展开侧栏' : '收起侧栏'" @click="toggleRail">
+        <button class="rail-toggle" type="button" :aria-label="tr(railCollapsed ? '展开侧栏' : '收起侧栏')"
+          :title="tr(railCollapsed ? '展开侧栏' : '收起侧栏')" @click="toggleRail">
           <Expand v-if="railCollapsed" aria-hidden="true" /><Fold v-else aria-hidden="true" />
-          <span>收起侧栏</span>
+          <span>{{ tr('收起侧栏') }}</span>
         </button>
       </div>
     </aside>
@@ -679,33 +677,33 @@ watch([currentPage, needsLogin], ([page, locked]) => {
     <div class="main-shell">
       <header class="topbar">
         <div class="breadcrumb">
-          <button class="mobile-menu" type="button" aria-label="打开导航" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
-          <a v-if="homePage" class="breadcrumb-root" :href="pageHref(homePage)">控制台</a>
-          <span v-else class="breadcrumb-root">控制台</span>
+          <button class="mobile-menu" type="button" :aria-label="tr('打开导航')" aria-controls="main-navigation" :aria-expanded="mobileNav" @click="mobileNav = true"><Menu /></button>
+          <a v-if="homePage" class="breadcrumb-root" :href="pageHref(homePage)">{{ tr('控制台') }}</a>
+          <span v-else class="breadcrumb-root">{{ tr('控制台') }}</span>
           <template v-if="parentPage">
             <ArrowRight aria-hidden="true" />
-            <a class="breadcrumb-parent" :href="pageHref(parentPage)">{{ parentPage.title }}</a>
+            <a class="breadcrumb-parent" :href="pageHref(parentPage)">{{ tr(parentPage.title) }}</a>
           </template>
           <ArrowRight v-if="currentPage" aria-hidden="true" />
-          <strong v-if="currentPage">{{ currentPage.title }}</strong>
+          <strong v-if="currentPage">{{ tr(currentPage.title) }}</strong>
         </div>
         <div class="topbar-actions">
-          <span class="connection-indicator" role="status"><i class="status-dot" :class="{ online: serviceAvailable }" />{{ connectionText }}</span>
-          <el-button v-if="currentPage" class="refresh-button" :icon="Refresh" :loading="refreshing" aria-label="刷新数据" @click="loadPages()"><span>刷新</span></el-button>
-          <el-button v-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" aria-label="退出登录" title="退出登录"
-            @click="handleSignOut"><span>退出</span></el-button>
+          <span class="connection-indicator" role="status"><i class="status-dot" :class="{ online: serviceAvailable }" />{{ tr(connectionText) }}</span>
+          <el-button v-if="currentPage" class="refresh-button" :icon="Refresh" :loading="refreshing" :aria-label="tr('刷新数据')" @click="loadPages()"><span>{{ tr('刷新') }}</span></el-button>
+          <el-button v-if="authRequired" class="logout-button" :icon="SwitchButton" :loading="signingOut" :aria-label="tr('退出登录')" :title="tr('退出登录')"
+            @click="handleSignOut"><span>{{ tr('退出') }}</span></el-button>
         </div>
       </header>
 
       <main class="main-content" :class="{ 'main-content-detail': currentPage?.parent }">
         <div v-if="pending || navigating" class="load-state" role="status" aria-busy="true">
-          <span class="loading-spinner" />{{ pending ? '正在连接服务…' : '正在加载页面…' }}
+          <span class="loading-spinner" />{{ tr(pending ? '正在连接服务…' : '正在加载页面…') }}
         </div>
 
         <template v-else-if="currentPage">
           <section v-if="dashboard" class="dashboard-hero">
             <div class="hero-content">
-              <h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1>
+              <h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1>
               <p v-if="currentPage.description">{{ currentPage.description }}</p>
               <div v-if="pageLinks.length" class="hero-links">
                 <a v-for="link in pageLinks" :key="link.href" class="hero-link" :href="link.href"
@@ -724,19 +722,19 @@ watch([currentPage, needsLogin], ([page, locked]) => {
             <div class="page-intro-copy">
               <span class="page-icon">
                 <ThemeIcon class="theme-icon" :src="headerThemeIcons.page" :fallback-src="headerThemeIcons.nav">
-                  <component :is="pageIcon(activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" />
+                  <component :is="pageIcon(currentPage.id === 'settings' ? currentPage.id : activeNav ?? currentPage.id, currentPage.icon || (parentPage && parentPage.icon))" aria-hidden="true" />
                 </ThemeIcon>
               </span>
-              <div><h1 ref="pageTitle" tabindex="-1">{{ currentPage.title }}</h1><p v-if="currentPage.description">{{ currentPage.description }}</p></div>
+              <div><h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1><p v-if="currentPage.description">{{ tr(currentPage.description) }}</p></div>
             </div>
             <div v-if="pageLinks.length" class="page-links">
               <a v-for="link in pageLinks" :key="link.href" :href="link.href" class="page-link" :class="{ 'page-link-primary': link.primary }"
                 :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
-                {{ link.label }}<component v-if="link.external || link.primary" :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
+                {{ tr(link.label) }}<component v-if="link.external || link.primary" :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
               </a>
             </div>
             <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab"
-              :label="currentPage.id === 'settings' ? '设置分类' : `${currentPage.title}标签`" />
+              :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" />
           </header>
 
           <el-alert v-if="shellError" class="page-alert" :title="shellError" type="error" :closable="false" show-icon />
@@ -756,21 +754,18 @@ watch([currentPage, needsLogin], ([page, locked]) => {
             <el-alert v-else-if="currentPage.view && !currentPage.components.length" title="此插件尚未提供页面模块"
               type="error" :closable="false" show-icon />
             <template v-else>
-              <template v-for="(widget, index) in currentPage.components" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
-                <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion" :local-controls="localPluginControls.length > 0"
+              <ConsoleLanguage v-if="currentPage.id === 'settings' && currentPage.activeTab === 'appearance'"
+                :collapsed="railCollapsed" @layout="setRailCollapsed" />
+              <el-alert v-if="currentPage.id === 'settings' && currentPage.activeTab === 'notifications' && !pageWidgets.length"
+                :title="tr('启用通知插件后，可在这里配置通知渠道。')" type="info" :closable="false" show-icon />
+              <template v-for="(widget, index) in pageWidgets" :key="`${widget.type}:${widget.query ?? widget.action ?? widget.title}:${index}`">
+                <PluginManager v-if="widget.type === 'plugin-manager'" :refresh="refreshVersion"
                   :selected-plugin="selectedPlugin" :compact-tables="compactTables"
+                  :show-global-settings="pages.some(page => page.id === 'settings')"
                   :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
-                  @changed="refreshSoon" @manage-local="openLocalPluginControls" @navigate="navigate" @auth-changed="refreshAuth"
+                  @changed="refreshSoon" @navigate="navigate" @auth-changed="refreshAuth"
                   @theme-preview="previewTheme" @theme-saved="saveTheme" />
-                <details v-else-if="widget === localPluginControls[0]" id="local-plugin-controls" class="plugin-local-controls"
-                  data-mas-surface="inset" tabindex="-1" @toggle="refreshLocalPluginControls">
-                  <summary>本地插件管理</summary>
-                  <div class="widget-list plugin-local-forms">
-                    <WidgetSection v-for="localWidget in localPluginControls" :key="localWidget.action"
-                      :widget="localWidget" :refresh="refreshVersion + localPluginRefresh" :compact-tables="compactTables" @changed="refreshSoon" @navigate="navigate" />
-                  </div>
-                </details>
-                <WidgetSection v-else-if="!localPluginControls.includes(widget)"
+                <WidgetSection v-else
                   :widget="widget" :refresh="refreshVersion" :compact-tables="compactTables"
                   :appearance-preference="appearanceScreen ? appearance?.preference : undefined"
                   @changed="refreshSoon" @navigate="navigate" @theme-preview="previewTheme" @theme-saved="saveTheme" />

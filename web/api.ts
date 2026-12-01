@@ -47,8 +47,13 @@ export interface PluginSummary {
   pendingVersion?: string
   id: string
   name: string
+  label?: string
   packageName: string
-  group: string
+  group?: string
+  defaultGroup?: string
+  groupOverridden?: boolean
+  canUninstall?: boolean
+  canManageProfiles?: boolean
   status: string
   enabled: boolean
   required: boolean
@@ -57,6 +62,7 @@ export interface PluginSummary {
 }
 
 export interface PluginDetail extends PluginSummary {
+  profiles?: { active: string; items: PluginConfigProfile[] }
   schema?: SchemaNode
   config?: unknown
   href?: string
@@ -69,8 +75,13 @@ export interface PluginDetail extends PluginSummary {
   panels?: Widget[]
 }
 
+export interface PluginConfigProfile {
+  id: string
+  name: string
+}
+
 export interface Widget {
-  type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form'
+  type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form' | 'plugin-config'
   title: string
   query?: string
   action?: string

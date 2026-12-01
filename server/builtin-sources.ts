@@ -57,7 +57,18 @@ export const builtinSources: Record<string, string> = {
   auth: './builtin-plugins/auth.ts',
 }
 
-const adapters = new Set(['general', 'maafw', 'maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src', 'node-module'])
+const specialtyAdapters = new Set(['maa', 'baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'm9a', 'mss', 'hsr', 'maaend', 'src'])
+const generalAdapters = new Set(['general', 'maafw', 'node-module'])
+const corePlugins = new Set(['storage', 'webui', 'logger', 'execution', 'plugins', 'settings', 'appearance', 'auth', 'script-manager', 'emulators', 'games'])
+const workspacePlugins = new Set(['home', 'scripts', 'plans', 'scheduler', 'history', 'blockly'])
+
+export function builtinPluginGroup(id: string) {
+  if (id === 'notifications' || id.startsWith('notification-')) return 'notification'
+  if (specialtyAdapters.has(id)) return 'adapter'
+  if (corePlugins.has(id)) return 'core'
+  if (workspacePlugins.has(id)) return 'workspace'
+  if (id.startsWith('theme-')) return 'theme'
+}
 
 export const defaultPluginIds = new Set([
   'storage', 'webui', 'setup', 'logger', 'script-manager', 'emulators', 'games', 'execution', 'general', 'devices',
@@ -71,7 +82,7 @@ export const pluginPackagePrefix = 'auto-mas-plugin-'
 
 function builtinPackageSlug(id: string) {
   if (id === 'notifications') return 'notification-webhook'
-  return adapters.has(id) ? `adapter-${id}` : id
+  return specialtyAdapters.has(id) || generalAdapters.has(id) ? `adapter-${id}` : id
 }
 
 export function builtinPackageName(id: string) {

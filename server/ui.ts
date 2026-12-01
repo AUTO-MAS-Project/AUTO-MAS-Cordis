@@ -13,7 +13,7 @@ export type Field = { key: string; label: string; kind?: string; directory?: boo
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
 export type TableColumn = { key: string; label: string; toggle?: string }
 export type Component = {
-  type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form'; title: string
+  type: 'metrics' | 'table' | 'form' | 'logs' | 'text' | 'choices' | 'plugin-manager' | 'schema-form' | 'plugin-config'; title: string
   query?: string; action?: string; text?: string; fields?: Field[]; download?: string; downloadAvailableQuery?: string; binaryDownload?: boolean; result?: boolean
   queryInput?: Input; initial?: Input; fixed?: Input; submitLabel?: string; successHref?: string
   preview?: 'theme'

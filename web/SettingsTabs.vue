@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { internalHref } from './navigation'
+import { tr } from './locale'
 
 type SettingsTab = { id: string; label: string; href: string }
 
@@ -49,7 +50,7 @@ function navigateTabs(event: KeyboardEvent, position: number) {
       v-for="(tab, index) in links" :id="`settings-tab-${tab.id}`" :key="tab.id" :href="tab.href"
       class="settings-tab" role="tab" :aria-selected="tab.id === active" aria-controls="settings-tabpanel"
       :tabindex="tab.id === tabStop ? 0 : -1" @focus="focused = tab.id" @keydown="navigateTabs($event, index)"
-    >{{ tab.label }}</a>
+    >{{ tr(tab.label) }}</a>
   </div>
 </template>
 

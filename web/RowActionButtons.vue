@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import type { RowAction } from './api'
 import { expandHref } from './navigation'
+import { tr } from './locale'
 
 const props = defineProps<{
   actions: RowAction[]
@@ -25,9 +26,9 @@ const actions = computed(() => props.actions.flatMap(action => {
 <template>
   <div v-if="actions.length" class="action-buttons">
     <template v-for="action in actions" :key="action.href ?? action.id">
-      <a v-if="action.href" :href="action.href" class="row-link">{{ action.label }}</a>
+      <a v-if="action.href" :href="action.href" class="row-link">{{ tr(action.label) }}</a>
       <el-button v-else type="primary" link :loading="busy === action.id" :disabled="disabled" @click="emit('execute', action)">
-        {{ action.label }}
+        {{ tr(action.label) }}
       </el-button>
     </template>
   </div>
