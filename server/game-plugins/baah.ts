@@ -5,7 +5,7 @@ import { applyEdits, modify } from 'jsonc-parser'
 import type { AdapterSpec } from '../adapters.ts'
 import type { Input } from '../ui.ts'
 import { configName, executableField, existingPath, nativeAdapter, optionalText, prepareExecutable, requiredText, windowsOnly } from './native.ts'
-import { readNativeConfigurationFile, replaceNativeConfigurationFile } from './native-config.ts'
+import { readNativeConfigurationFile } from './native-config.ts'
 import { profileOption, profilesIn } from './profile-options.ts'
 import { baahRecommended } from './baah-recommended.ts'
 
@@ -42,11 +42,13 @@ function record(value: unknown): Input | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Input : undefined
 }
 
-async function profilePipelines(config: Input, account: Input) {
-  const root = requiredText(config, 'installRoot', 'BAAH 安装目录')
-  const directory = configDirectory(root)
-  const filename = profileFilename(config, account)
-  const contents = await readNativeConfigurationFile({ root, directory, file: filename })
+export async function baahNativeConfiguration(config: Input, input: Input) {
+  const { command, installRoot: root } = await baahProgram(config)
+  return { root, directory: configDirectory(root), file: profileFilename(config, input), command,
+    additionalPrograms: [join(root, 'jsoneditor.exe')], open: false as const }
+}
+
+function profilePipelines(contents: string, filename: string) {
   const json = contents.replace(/^\uFEFF/u, '')
   const document = record(JSON.parse(json))
   if (!document) throw new Error('BAAH 配置内容无效')
@@ -65,26 +67,23 @@ async function profilePipelines(config: Input, account: Input) {
     const value = `${revision}:${index}`
     return [{ index, value, label: `流程 ${index + 1}${group?.ACTIVATE_IND === index ? '（当前）' : ''} · ${summary}${runnable.length > 3 ? `等 ${runnable.length} 项` : ''}` }]
   })
-  return { root, directory, filename, contents, json, options }
+  return { json, options }
 }
 
 export async function baahPipelines(config: Input, profile?: unknown) {
   try {
-    const effective = { ...config, ...(await baahProgram(config)) }
-    const { options } = await profilePipelines(effective, { profile })
+    const source = await baahNativeConfiguration(config, { profile })
+    const { options } = profilePipelines(await readNativeConfigurationFile(source), source.file)
     return options.map(({ value, label }) => ({ value, label }))
   } catch { return [] }
 }
 
-export async function saveBaahPipeline(config: Input, profile: string, value: string) {
-  const expected = await profilePipelines({ ...config, ...(await baahProgram(config)) }, { profile })
-  const selected = expected.options.find(option => option.value === value)
+export function updateBaahPipeline(contents: string, input: Input, filename: string) {
+  const expected = profilePipelines(contents, filename)
+  const selected = expected.options.find(option => option.value === input.pipeline)
   if (!selected) throw new Error('BAAH 任务流程已变更或不存在，请重新选择')
-  const source = { root: expected.root, directory: expected.directory, file: expected.filename }
   const updated = applyEdits(expected.json, modify(expected.json, ['TASK_ORDER_GROUP', 'ACTIVATE_IND'], selected.index, {}))
-  if (updated === expected.json) return expected.filename
-  await replaceNativeConfigurationFile(source, expected.contents, (expected.contents.startsWith('\uFEFF') ? '\uFEFF' : '') + updated)
-  return expected.filename
+  return (contents.startsWith('\uFEFF') ? '\uFEFF' : '') + updated
 }
 
 export async function blueArchiveLaunch(config: Input, account: Input) {
@@ -106,14 +105,23 @@ export const baah: AdapterSpec = {
   detailComponents: script => [
     { type: 'form', title: '生成 BAAH 推荐配置', action: 'baah.recommended',
       fixed: { command: (script.adapterConfig as Input | undefined)?.command }, result: true, submitLabel: '生成推荐配置' },
-    { type: 'form', title: 'BAAH 原生任务流程', action: 'baah.pipelines.select', fixed: { scriptId: script.id },
+    { type: 'form', title: 'BAAH 原生任务流程', action: 'baah.native.edit', fixed: { scriptId: script.id },
       initial: { profile: optionalText(script.adapterConfig as Input ?? {}, 'profile').replace(/\.json$/iu, '') },
       fields: [
         profileOption('profile', '要修改的 BAAH 配置', 'baah.profiles', 'scriptId', true),
         { key: 'pipeline', label: '启用的原生流程', kind: 'select', source: 'baah.pipelines', sourceBy: 'profile', sourceInputs: ['scriptId'], required: true,
           hint: '保存会修改所选配置文件。使用同一文件的账号会沿用这个流程。' },
+        { key: 'confirmed', label: '确认保存到原生档案', kind: 'boolean' },
       ],
       result: true, submitLabel: '保存到 BAAH 配置',
+    },
+    { type: 'form', title: '恢复 BAAH 原生流程备份', action: 'baah.native.restore', fixed: { scriptId: script.id },
+      initial: { profile: optionalText(script.adapterConfig as Input ?? {}, 'profile').replace(/\.json$/iu, '') },
+      fields: [
+        profileOption('profile', 'BAAH 配置', 'baah.profiles', 'scriptId', true),
+        { key: 'backupId', label: '档案备份', kind: 'select', source: 'baah.native.snapshots', sourceBy: 'profile', sourceInputs: ['scriptId'], required: true },
+        { key: 'confirmed', label: '确认恢复此原生档案', kind: 'boolean' },
+      ], submitLabel: '恢复原生档案', result: true,
     },
   ],
   prepare: async input => {

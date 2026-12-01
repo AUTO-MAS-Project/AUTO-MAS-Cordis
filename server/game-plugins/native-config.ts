@@ -126,7 +126,7 @@ async function replaceFile(directory: string, name: string, content: string) {
   }
 }
 
-export async function replaceNativeConfigurationFile(source: Pick<NativeConfigurationSource, 'root' | 'directory'> & { file: string },
+async function replaceNativeConfigurationFile(source: Pick<NativeConfigurationSource, 'root' | 'directory'> & { file: string },
   expected: string, updated: string) {
   const directory = await configDirectory(source)
   const files = directory && await readContent(directory, [source.file])
@@ -150,7 +150,7 @@ export function nativeConfigurationComponents(adapter: string, script: Script, o
 }
 
 export function registerNativeConfiguration(ctx: Context, dataDir: string, adapter: string,
-  resolve: (config: Input) => Promise<NativeConfigurationSource>, edit?: (contents: string, input: Input) => string) {
+  resolve: (config: Input, input: Input) => Promise<NativeConfigurationSource>, edit?: (contents: string, input: Input, filename: string) => string) {
   const vault = new CredentialVault(dataDir, 'plugin')
   ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.store'], scope => {
     const scripts = scope.get('mas.scripts') as ScriptManager
@@ -159,7 +159,7 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
     const sourceFor = (input: Input) => {
       const script = scripts.get(text(input, 'scriptId', '托管 ID'))
       if (!script || script.adapter !== adapter) throw new Error('未找到对应专项托管')
-      return resolve(script.adapterConfig as Input ?? {})
+      return resolve(script.adapterConfig as Input ?? {}, input)
     }
     async function ownerFor(source: NativeConfigurationSource) {
       const root = await realpath(source.root)
@@ -224,7 +224,8 @@ export function registerNativeConfiguration(ctx: Context, dataDir: string, adapt
         if (input.confirmed !== true) throw new Error('请确认保存所选原生配置')
         const file = { ...source, file: source.file }
         const before = await readNativeConfigurationFile(file)
-        const updated = edit(before, input)
+        const updated = edit(before, input, file.file)
+        if (updated === before) return { message: '原生配置无变化' }
         const preserved = await writeSnapshot(await ownerFor(source), { [file.file]: Buffer.from(before, 'utf8').toString('base64') })
         await replaceNativeConfigurationFile(file, before, updated)
         return { message: '原生配置已保存', 操作前备份时间: preserved.date }

@@ -89,7 +89,7 @@ export const okwwAccountFields: Field[] = [
   { key: 'additionalTasksMode', label: '日常后的附加任务', kind: 'select', options: [
     { value: 'inherit', label: '沿用原生配置' }, { value: 'none', label: '不执行' }, { value: 'choose', label: '选择附加任务' },
   ] },
-  { key: 'additionalTasks', label: '附加任务顺序', kind: 'multiselect', options: additionalTasks, visibleWhen: { key: 'additionalTasksMode', equals: 'choose' } },
+  { key: 'additionalTasks', label: '附加任务', kind: 'multiselect', ordered: false, options: additionalTasks, visibleWhen: { key: 'additionalTasksMode', equals: 'choose' } },
   { key: 'nightmareTargets', label: '梦魇巢穴刷取目标', kind: 'multiselect', options: nightmareTargets, hint: '留空沿用原生配置。' },
   ...advanced.map(setting => setting.field),
 ]
@@ -109,6 +109,9 @@ export function okwwOverrides(account: Input) {
     const selected = account.additionalTasks
     if (!Array.isArray(selected) || !selected.length || new Set(selected).size !== selected.length ||
       selected.some(value => !additionalTasks.some(option => option.value === value))) throw new Error('请选择有效且不重复的附加任务')
+    if (selected.includes('Teleport and Farm 4C Echo') && account.echoBossTarget === 'No') {
+      throw new Error('附加任务「传送并刷取 4C 声骸」需要启用 4C 声骸传送')
+    }
     add(daily, followUp, selected)
   } else if (mode !== undefined && mode !== '' && mode !== 'inherit') throw new Error('日常后的附加任务模式无效')
   const targets = account.nightmareTargets
@@ -118,6 +121,18 @@ export function okwwOverrides(account: Input) {
     if (targets.length) add(nightmare, 'Which to Farm', targets)
   }
   return files
+}
+
+export function validateOkwwAdditionalTasks(dailyConfig: Input, echoConfig: Input, nightmareConfig: Input) {
+  const selected = dailyConfig[followUp]
+  if (!Array.isArray(selected)) return
+  if (selected.includes('Teleport and Farm 4C Echo') && (!echoConfig['Teleport to Boss'] || echoConfig['Teleport to Boss'] === 'No')) {
+    throw new Error('附加任务「传送并刷取 4C 声骸」需要启用 4C 声骸传送')
+  }
+  const targets = nightmareConfig['Which to Farm']
+  if (selected.includes('Auto Farm all Nightmare Nest') && targets !== undefined && (!Array.isArray(targets) || !targets.length)) {
+    throw new Error('附加任务「刷取梦魇巢穴」至少需要一个刷取目标')
+  }
 }
 
 const legacyDailyNames: Record<string, string> = {

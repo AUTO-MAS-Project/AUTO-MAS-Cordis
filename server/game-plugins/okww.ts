@@ -5,7 +5,7 @@ import type { AdapterSpec } from '../adapters.ts'
 import type { Input } from '../ui.ts'
 import { directoryField, executableField, existingPath, nativeAdapter, prepareExecutable, requiredText, windowsOnly } from './native.ts'
 import { nativeConfigurationComponents, type NativeConfigurationSource } from './native-config.ts'
-import { okwwAccountFields, okwwOverrides } from './okww-settings.ts'
+import { okwwAccountFields, okwwOverrides, validateOkwwAdditionalTasks } from './okww-settings.ts'
 
 // Load the normal source entry with the same cwd and task arguments, substituting only its config folder.
 const privateConfig = [
@@ -50,6 +50,16 @@ async function copyConfig(original: string, scratch: string) {
   } })
 }
 
+async function readConfig(directory: string, filename: string): Promise<Input> {
+  const contents = await readFile(join(directory, filename), 'utf8').catch(error => {
+    if (error.code === 'ENOENT') return '{}'
+    throw error
+  })
+  const config: unknown = JSON.parse(contents.replace(/^\uFEFF/u, ''))
+  if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('OK-WW 配置格式无效：' + filename)
+  return config as Input
+}
+
 const runUnmodified = nativeAdapter(config => okwwLaunch(config))
 
 export const okww: AdapterSpec = {
@@ -75,14 +85,13 @@ export const okww: AdapterSpec = {
       await copyConfig(join(cwd, 'configs'), scratch)
       for (const [filename, patch] of overrides) {
         options.signal.throwIfAborted()
-        const path = join(scratch, filename)
-        const contents = await readFile(path, 'utf8').catch(error => {
-          if (error.code === 'ENOENT') return '{}'
-          throw error
-        })
-        const config: unknown = JSON.parse(contents.replace(/^\uFEFF/u, ''))
-        if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('OK-WW 配置格式无效：' + filename)
-        await writeFile(path, JSON.stringify({ ...config, ...patch }))
+        const config = await readConfig(scratch, filename)
+        await writeFile(join(scratch, filename), JSON.stringify({ ...config, ...patch }))
+      }
+      const files = ['DailyTask.json', 'FarmEchoTask.json', 'NightmareNestTask.json'] as const
+      if (files.some(file => overrides.has(file))) {
+        const [daily, echo, nightmare] = await Promise.all(files.map(file => readConfig(scratch, file)))
+        validateOkwwAdditionalTasks(daily, echo, nightmare)
       }
       await nativeAdapter(config => okwwLaunch(config, scratch))(script, options)
     } finally {
