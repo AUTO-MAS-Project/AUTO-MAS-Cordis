@@ -49,7 +49,7 @@ export default function createFeature(): Feature {
         'setup.start': input => {
           flow.requireStep('components')
           host.beforeStart()
-          return installation.apply(text(input, 'previewId', '初始化清单预览'))
+          return installation.apply(text(input, 'previewId', '安装清单'), input.selectedIds)
         },
         'setup.cancel': () => {
           flow.requireStep('components')

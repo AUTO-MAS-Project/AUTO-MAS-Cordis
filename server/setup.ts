@@ -16,6 +16,7 @@ export type SetupInstalled = {
 export type SetupPreviewItem = {
   id: string; name: string; version: string; action: 'download' | 'reuse'; enabled: boolean
   config: 'none' | 'import' | 'preserve'; issue?: string; unavailable?: string
+  required?: boolean; presentation?: SetupProfileEntry['presentation']
 }
 
 export type SetupPreview = { id: string; registry: string; items: SetupPreviewItem[]; canApply: boolean }
@@ -65,7 +66,7 @@ export class SetupCoordinator {
     const stored = options.store.get<Row & SetupStatus>(collection, marker)
     const { id: _, ...prior } = stored ?? { id: marker, phase: 'idle' as const, prompt: options.fresh, items: [], restartRequired: false }
     this.current = interrupted.has(prior.phase)
-      ? { ...prior, phase: 'failed', error: '上一次初始化被中断，请重新预览并安装。' }
+      ? { ...prior, phase: 'failed', error: '上一次初始化被中断，请重新安装。' }
       : prior
     this.saveStatus(this.current)
   }
@@ -83,20 +84,28 @@ export class SetupCoordinator {
     const entries = profile.entries.map(entry => this.planEntry(entry))
     const items = entries.map(entry => entry.item)
     const preview = { id: randomUUID(), registry: profile.registry, items, canApply: items.every(item => !item.issue) }
-    if (preview.canApply) {
-      this.planned = { preview, entries }
-      this.expiry = setTimeout(() => this.clearPreview(), previewLifetime).unref()
-    }
+    this.planned = { preview, entries }
+    this.expiry = setTimeout(() => this.clearPreview(), previewLifetime).unref()
     return structuredClone(preview)
   }
 
-  apply(previewId: string): SetupStatus {
+  apply(previewId: string, selectedIds?: unknown): SetupStatus {
     if (this.closed || this.busy) throw new Error('初始化正在运行')
     if (this.current.restartRequired) throw new Error('请先重启后端以应用上一批初始化')
-    const plan = this.planned
-    if (!plan || plan.preview.id !== previewId) throw new Error('请重新预览初始化清单')
-    this.clearPreview()
+    const pending = this.planned
+    if (!pending || pending.preview.id !== previewId) throw new Error('安装清单已失效，请重新读取')
+    if (selectedIds !== undefined && (!Array.isArray(selectedIds) || selectedIds.length > pending.entries.length ||
+        selectedIds.some(id => typeof id !== 'string' || !pending.entries.some(entry => entry.item.id === id)))) {
+      throw new Error('请选择清单中的有效插件')
+    }
+    const selected = selectedIds === undefined ? undefined : new Set(selectedIds as string[])
+    if (selected && pending.entries.some(entry => entry.item.required && !selected.has(entry.item.id))) {
+      throw new Error('必须保留清单中的必要组件')
+    }
+    const entries = pending.entries.filter(entry => !selected || selected.has(entry.item.id))
+    const plan = { preview: { ...pending.preview, items: entries.map(entry => entry.item) }, entries }
     this.assertPlanCurrent(plan.entries)
+    this.clearPreview()
     const controller = new AbortController()
     this.controller = controller
     const start = { ...this.current, phase: 'downloading' as const, registry: plan.preview.registry,
@@ -185,14 +194,15 @@ export class SetupCoordinator {
       (existingVersion && enabled === installed?.enabled) ? undefined : enabled
     const pending = Boolean(installed?.pendingVersion)
     return { input, changeEnabled, pending, item: { id: input.id, name: input.name, version: input.version,
-      action, enabled, config, issue, unavailable: installed?.unavailable } }
+      action, enabled, config, issue, unavailable: installed?.unavailable,
+      required: installed?.required === true || undefined, presentation: input.presentation } }
   }
 
   private assertPlanCurrent(entries: readonly PlannedEntry[]) {
     for (const entry of entries) {
       const refreshed = this.planEntry(entry.input)
       if (refreshed.item.issue || refreshed.changeEnabled !== entry.changeEnabled || refreshed.pending !== entry.pending ||
-          JSON.stringify(refreshed.item) !== JSON.stringify(entry.item)) throw new Error('插件状态已发生变化，请重新预览初始化清单')
+          JSON.stringify(refreshed.item) !== JSON.stringify(entry.item)) throw new Error('插件状态已发生变化，请重新读取安装清单')
     }
   }
 
@@ -254,7 +264,7 @@ export class SetupCoordinator {
           archives.push({ key: archive.key, path: archive.path })
         } else if (entry.pending) {
           const selected = this.options.store.get<ReleaseSelection>(releaseCollection, focus)
-          if (selected?.version !== entry.item.version) throw new Error('插件待生效版本已变化，请重新预览初始化清单')
+          if (selected?.version !== entry.item.version) throw new Error('插件待生效版本已变化，请重新读取安装清单')
           selectedRelease(this.options.dataDir, selected)
         }
         this.markItem(focus, 'staged')

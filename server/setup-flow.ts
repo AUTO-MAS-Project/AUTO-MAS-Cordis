@@ -48,7 +48,7 @@ export class SetupFlow {
       } },
       { id: 'components', title: '安装必要组件', complete: () => {
         const { phase, items } = this.options.installation.status()
-        if (phase !== 'ready' || !items.length || items.some(item => item.state !== 'ready')) {
+        if (phase !== 'ready' || items.some(item => item.state !== 'ready')) {
           throw new Error('请先安装必要组件，并确认全部组件已就绪')
         }
       } },

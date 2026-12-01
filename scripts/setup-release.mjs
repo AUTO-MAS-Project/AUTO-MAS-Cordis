@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parseDocument } from 'yaml'
+import { describeMarketPackage } from '../server/market.ts'
 import { npmPackageArchive } from './npm-package-archive.mjs'
 import published from './published-plugin-integrity.json' with { type: 'json' }
 
@@ -8,9 +9,11 @@ import published from './published-plugin-integrity.json' with { type: 'json' }
 // have different archive contents and need their own digest.
 export async function writeSetupRelease(root, plugins, destinations) {
   const immutable = new Map(published.map(plugin => [`${plugin.name}@${plugin.version}`, plugin.integrity]))
-  const lock = await Promise.all(plugins.map(async ({ id, name, version, directory }) => ({
-    id, name, version, integrity: immutable.get(`${name}@${version}`) ?? (await npmPackageArchive(directory)).integrity,
-  })))
+  const lock = await Promise.all(plugins.map(async ({ id, name, version, directory }) => {
+    const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+    return { id, name, version, presentation: describeMarketPackage(manifest),
+      integrity: immutable.get(`${name}@${version}`) ?? (await npmPackageArchive(directory)).integrity }
+  }))
   const byName = new Map(lock.map(plugin => [plugin.name, plugin]))
   const document = parseDocument(await readFile(join(root, 'auto-mas.yml'), 'utf8'), { uniqueKeys: true })
   if (document.errors.length) throw new Error(`Invalid setup profile: ${document.errors[0].message}`)

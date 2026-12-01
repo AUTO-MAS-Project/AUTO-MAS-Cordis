@@ -28,6 +28,7 @@ import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModul
 import { listWorkspacePlugins, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences, savePluginProfiles } from './plugin-preferences.ts'
 import { releaseCollection, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
+import { describeMarketPackage } from './market.ts'
 import { SetupCoordinator, type SetupInstalled, type SetupLockEntry } from './setup.ts'
 import type { SetupHost } from './setup-flow.ts'
 
@@ -394,11 +395,14 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     ])
     const published = JSON.parse(index) as SetupLockEntry[]
     const publishedDigests = new Map(published.map(entry => [`${entry.name}@${entry.version}`, entry.integrity]))
-    const lock = [...builtins.ids, 'hmr'].flatMap(id => {
+    const lock = (await Promise.all([...builtins.ids, 'hmr'].map(async id => {
       const name = builtinPackageName(id)
       const version = builtins.bundledVersion(id)
-      return version ? [{ id, name, version, integrity: publishedDigests.get(`${name}@${version}`) }] : []
-    })
+      if (!version) return []
+      const manifest = await readFile(new URL(`../packages/plugins/${id}/package.json`, import.meta.url), 'utf8')
+      return [{ id, name, version, integrity: publishedDigests.get(`${name}@${version}`),
+        presentation: describeMarketPackage(JSON.parse(manifest)) }]
+    }))).flat()
     const currentNames = new Set(lock.map(entry => entry.name))
     return { yaml, lock: [...lock, ...published.filter(entry => !currentNames.has(entry.name))] }
   }
