@@ -252,7 +252,15 @@ export class ScriptManager {
       if (emulatorInstance === undefined) throw new Error('请选择账号使用的模拟器实例')
     }
     const args = script.adapter === 'general' ? textList(accountConfig.args) : []
-    return this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig, emulatorId, emulatorInstance })
+    const save = () => this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig, emulatorId, emulatorInstance })
+    const validation = spec.validateAccount?.(script, accountConfig)
+    if (!validation) return save()
+    return validation.then(() => {
+      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account)) {
+        throw new Error('托管或账号已变化，请重新加载后保存')
+      }
+      return save()
+    })
   }
 
   toggleAccount(id: string, enabled?: boolean) {

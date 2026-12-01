@@ -11,6 +11,7 @@ import type { RunOptions } from '../run-lifecycle.ts'
 import type { Input } from '../ui.ts'
 import { configName, existingPath, optionalText } from './native.ts'
 import { profileOption, profilesIn } from './profile-options.ts'
+import { applyMaaOverrides, describeMaaTasks } from './maa-task-settings.ts'
 
 const fileExtensions = ['.json', '.toml', '.yaml', '.yml']
 const executableNames = ['maa', 'maa.exe', 'maa-cli', 'maa-cli.exe']
@@ -113,22 +114,21 @@ function withLoginSelector(task: Input, loginAccount: string) {
   }) }
 }
 
-async function resolveMaaRun(script: Script, signal?: AbortSignal) {
+async function maaTaskContext(script: Script, account: Input, forExecution: boolean, signal?: AbortSignal) {
   signal?.throwIfAborted()
   const config = record(script.adapterConfig) ?? {}
-  const account = record(script.accountConfig) ?? {}
   const launch = maaLaunch({ ...config, address: config.address || script.address }, account)
-  const command = await commandPath(launch.command)
+  const command = forExecution ? await commandPath(launch.command) : undefined
   const cwd = script.cwd ? await existingPath(script.cwd, 'MAA 工作目录', true) : undefined
   const env = launch.env
-  if (env?.MAA_DATA_DIR) {
+  if (forExecution && env?.MAA_DATA_DIR) {
     const data = await existingPath(env.MAA_DATA_DIR, 'MaaCore 数据目录', true)
     if (!await isFile(join(data, 'lib', coreLibrary))) throw new Error(`MaaCore 数据目录缺少 lib/${coreLibrary}`)
     await existingPath(join(data, 'resource'), 'MaaCore 资源目录', true)
   }
   const query = async (args: string[], label: string) => {
     try {
-      const { stdout } = await exec(command, args, { cwd, env: { ...process.env, ...script.env, ...env }, signal, windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
+      const { stdout } = await exec(command ?? await commandPath(launch.command), args, { cwd, env: { ...process.env, ...script.env, ...env }, signal, windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
       return stdout.trim()
     } catch {
       signal?.throwIfAborted()
@@ -151,7 +151,19 @@ async function resolveMaaRun(script: Script, signal?: AbortSignal) {
   }
   const task = await readConfig(await findConfig(join(root, 'tasks'), launch.args[1], 'MAA 任务文件'), 'MAA 任务文件')
   if (!Array.isArray(task.tasks)) throw new Error('MAA 任务文件缺少 tasks 列表')
-  const profile = optionalText(account, 'profile') || optionalText(config, 'profile')
+  return { launch, command, cwd, root, readConfig, task }
+}
+
+export async function maaTaskSettings(script: Script, selected?: unknown) {
+  const { launch, task } = await maaTaskContext(script, { task: selected }, false)
+  return describeMaaTasks(launch.args[1], task)
+}
+
+async function resolveMaaRun(script: Script, signal?: AbortSignal) {
+  const account = record(script.accountConfig) ?? {}
+  const { launch, cwd, root, readConfig, task, command } = await maaTaskContext(script, account, true, signal)
+  const env = launch.env
+  const profile = optionalText(account, 'profile') || optionalText(record(script.adapterConfig) ?? {}, 'profile')
   const profilePath = await findConfig(join(root, 'profiles'), profile || 'default', 'MAA 设备配置文件', !!profile)
     ?? await findConfig(root, 'asst', 'MAA 设备配置文件', false)
   if (profilePath) {
@@ -161,7 +173,8 @@ async function resolveMaaRun(script: Script, signal?: AbortSignal) {
     if (path && isAbsolute(path) && !await isFile(path)) throw new Error('MAA 设备配置里的 ADB 程序不存在')
   }
   const loginAccount = optionalText(script, 'loginAccount')
-  return { command, args: launch.args, cwd, env, loginAccount, task: loginAccount ? withLoginSelector(task, loginAccount) : undefined }
+  const edited = account.taskOverrides === undefined ? undefined : applyMaaOverrides(launch.args[1], task, account.taskOverrides)
+  return { command, args: launch.args, cwd, env, loginAccount, task: loginAccount ? withLoginSelector(edited ?? task, loginAccount) : edited }
 }
 
 export async function validateMaaRun(script: Script, signal?: AbortSignal) {
@@ -179,9 +192,9 @@ async function runMaa(script: Script, options: RunOptions) {
     await writeFile(path, JSON.stringify(task), { mode: 0o600, signal: options.signal })
     const args = [...run.args]
     args[1] = path
-    await runProcess({ ...launch, args }, {
-      ...options, log: line => options.log(line.replaceAll(loginAccount, '[已隐藏账号]')),
-    })
+    await runProcess({ ...launch, args }, loginAccount
+      ? { ...options, log: line => options.log(line.replaceAll(loginAccount, '[已隐藏账号]')) }
+      : options)
   } finally {
     await rm(path, { force: true })
     await rmdir(directory)
@@ -202,6 +215,7 @@ export const maa: AdapterSpec = {
     { key: 'loginAccount', label: '登录账号', hint: '填写已登录账号的唯一识别值或尾号。调度时会为任务文件中的 StartUp 生成临时切号设置。' },
     { ...profileOption('task', '任务文件名覆盖（可选）', 'maa.tasks', 'scriptId'), hint: '需要切号时可为此账号选择对应的任务文件。' },
     profileOption('profile', '设备配置名覆盖（可选）', 'maa.profiles', 'scriptId'),
+    { key: 'taskOverrides', label: 'MAA 任务配置', kind: 'maa-task-overrides' },
   ],
   prepare: async input => {
     const rawCommand = optionalText(input, 'command')
@@ -220,5 +234,11 @@ export const maa: AdapterSpec = {
     return { command, configRoot, dataRoot, task, profile, installRoot: dataRoot || configRoot || (isAbsolute(command) ? dirname(command) : undefined) }
   },
   validateRun: validateMaaRun,
+  validateAccount(script, account) {
+    if (account.taskOverrides === undefined) return
+    return maaTaskContext(script, account, false).then(({ launch, task }) => {
+      applyMaaOverrides(launch.args[1], task, account.taskOverrides)
+    })
+  },
   run: runMaa,
 }

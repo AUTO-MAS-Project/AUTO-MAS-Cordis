@@ -13,6 +13,7 @@ import PathPicker from './PathPicker.vue'
 import LogViewer from './LogViewer.vue'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
+const MaaTaskOverrides = defineAsyncComponent(() => import('./plugin-pages/MaaTaskOverrides.vue'))
 
 type Row = Record<string, unknown>
 type FormValue = FieldValue | FieldValue[] | null | undefined
@@ -42,8 +43,10 @@ const jsonMode = reactive<Record<string, boolean>>({})
 const objectValid = reactive<Record<string, boolean>>({})
 const fieldErrors = reactive<Record<string, string>>({})
 const readingFiles = reactive<Record<string, File>>({})
-const canSubmit = computed(() => !Object.keys(readingFiles).length && dependentSourcesReady.value && visibleFields.value.every(field =>
-  field.kind !== 'json-object' || !useSchema(field) || objectValid[field.key] !== false))
+const canSubmit = computed(() => !Object.keys(readingFiles).length && dependentSourcesReady.value && visibleFields.value.every(field => {
+  if (field.kind === 'maa-task-overrides') return !inputText(field) || objectValid[field.key] === true
+  return field.kind !== 'json-object' || !useSchema(field) || objectValid[field.key] !== false
+}))
 const schemaDraft = ref(props.widget.initialValue)
 const schemaEdited = ref(false)
 const schemaValid = ref(true)
@@ -168,6 +171,7 @@ function fieldValue(field: Field): FormValue {
 function setField(field: Field, value: FormValue) {
   if (value !== fieldValue(field)) {
     for (const dependent of props.widget.fields ?? []) {
+      if (dependent.kind === 'maa-task-overrides' && field.key === 'task') objectValid[dependent.key] = false
       if (dependent.sourceBy !== field.key) continue
       values[dependent.key] = ''
       delete fieldOptions[dependent.key]
@@ -186,6 +190,11 @@ function sourceValue(key: string) {
   const parent = props.widget.fields?.find(field => field.key === key)
   const value = Object.hasOwn(props.widget.fixed ?? {}, key) ? props.widget.fixed?.[key] : parent && fieldValue(parent)
   if (isFieldValue(value) && value !== '') return value
+}
+
+function sourceText(key: string) {
+  const value = sourceValue(key)
+  return typeof value === 'string' ? value : undefined
 }
 
 function sourceInputKeys(field: Field) {
@@ -502,7 +511,7 @@ onUnmounted(() => {
       :class="{ 'query-form': widget.type !== 'form' }" @submit.prevent="submitForm">
       <div class="form-fields">
         <el-form-item v-for="field in visibleFields" :key="field.key" :label="field.label" :required="field.required" :error="fieldErrors[field.key]"
-          :class="{ 'form-field-wide': ['textarea', 'multiselect', 'json-object'].includes(field.kind ?? '') }">
+          :class="{ 'form-field-wide': ['textarea', 'multiselect', 'json-object', 'maa-task-overrides'].includes(field.kind ?? '') }">
           <template v-if="field.kind === 'select' || field.kind === 'multiselect'">
             <el-select :model-value="selectValue(field)" :multiple="field.kind === 'multiselect'" placeholder="请选择" :clearable="!field.required"
               :value-on-clear="field.kind === 'select' ? '' : undefined" :loading="Boolean(field.source && loading)"
@@ -523,6 +532,9 @@ onUnmounted(() => {
             <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
             <el-button v-if="hasSchema(field)" link native-type="button" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
           </template>
+          <MaaTaskOverrides v-else-if="field.kind === 'maa-task-overrides' && sourceText('scriptId')"
+            :script-id="sourceText('scriptId')!" :task="sourceText('task')" :model-value="inputText(field)"
+            @update:model-value="setField(field, $event)" @validity="objectValid[field.key] = $event" />
           <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" controls-position="right" @update:model-value="setField(field, $event)" />
           <el-switch v-else-if="field.kind === 'boolean'" :model-value="fieldValue(field) === true" @update:model-value="setField(field, $event)" />
           <input v-else-if="field.kind === 'file' || field.kind === 'archive'" type="file" class="file-input" :aria-label="field.label"

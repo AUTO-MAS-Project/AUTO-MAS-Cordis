@@ -138,8 +138,8 @@ export function workspace(ctx: Context) {
       if (value !== undefined && typeof value !== 'boolean') throw new Error('启用状态必须为布尔值')
       return scripts.toggle(required(input, 'id', '托管'), value)
     },
-    'accounts.create': input => {
-      const { id, scriptId, name } = scripts.saveAccount(input)
+    'accounts.create': async input => {
+      const { id, scriptId, name } = await scripts.saveAccount(input)
       return { id, scriptId, name }
     },
     'accounts.run': async input => {

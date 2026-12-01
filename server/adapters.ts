@@ -12,6 +12,7 @@ export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
   prepare?: (input: Input) => Record<string, unknown> | Promise<Record<string, unknown>>
+  validateAccount?: (script: Script, config: Input) => void | Promise<void>
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]
   supports?: () => string | undefined
