@@ -127,8 +127,9 @@ async function maaTaskContext(script: Script, account: Input, forExecution: bool
     await existingPath(join(data, 'resource'), 'MaaCore 资源目录', true)
   }
   const query = async (args: string[], label: string) => {
+    const executable = command ?? await commandPath(launch.command)
     try {
-      const { stdout } = await exec(command ?? await commandPath(launch.command), args, { cwd, env: { ...process.env, ...script.env, ...env }, signal, windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
+      const { stdout } = await exec(executable, args, { cwd, env: { ...process.env, ...script.env, ...env }, signal, windowsHide: true, timeout: 8000, maxBuffer: 4 * 1024 * 1024 })
       return stdout.trim()
     } catch {
       signal?.throwIfAborted()

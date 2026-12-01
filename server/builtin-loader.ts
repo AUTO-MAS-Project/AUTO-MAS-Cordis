@@ -32,10 +32,11 @@ function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
   } } }
 }
 
-export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn: (message: string) => void) {
-  const key = hot ? randomUUID() : undefined
+export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean; preferSource: boolean }, warn: (message: string) => void) {
+  const key = options.hot ? randomUUID() : undefined
   if (key) runtimes.set(key, runtime)
   const compiled = import.meta.url.endsWith('.js')
+  const usingSource = !compiled && options.preferSource
   const vendorRoot = fileURLToPath(new URL('../packages/', import.meta.url))
   const require = createRequire(import.meta.url)
   const compatibilityBundle = compiled && (require('../package.json') as { compatibilityPlugins?: boolean }).compatibilityPlugins === true
@@ -60,7 +61,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
         warn(`随包插件 ${id} 不可用。${(error as Error).message}`)
       }
     }
-    if (process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') continue
+    if (usingSource || process.env.MAS_IGNORE_PLUGIN_RELEASES === '1') continue
     const requested = runtime.database.get<ReleaseSelection>(releaseCollection, id)
     if (!requested) continue
     if (requested.previous) {
@@ -117,6 +118,7 @@ export function createBuiltinLoader(runtime: FeatureRuntime, hot: boolean, warn:
     catch { return undefined }
   }
   return {
+    usingSource,
     ids: Object.keys(builtinSources).filter(id => !compiled || active(id)),
     bundledByDefault(id: string) { return !compiled || bundled.has(id) },
     optionalBundled: () => [...bundled.values()].filter(release => !defaultPluginIds.has(release.id) && release.id !== 'desktop'),

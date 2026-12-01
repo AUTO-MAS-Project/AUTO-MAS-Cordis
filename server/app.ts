@@ -164,7 +164,8 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       firstSchedulerStart = false
       return first
     },
-  }, hmrCapable, message => context.logger('loader').warn(message))
+  }, { hot: hmrCapable, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
+  message => context.logger('loader').warn(message))
   context.effect(() => builtins.dispose)
   const catalog = new Map<string, Feature>()
   for (const id of builtins.ids) {
@@ -283,6 +284,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     })
   }
   function pendingBuiltinVersion(id: string) {
+    if (builtins.usingSource) return undefined
     const selection = database.get<ReleaseSelection>(releaseCollection, id)
     const active = builtins.release(id)
     if (selection) return active?.key === selection.key ? undefined : selection.version
