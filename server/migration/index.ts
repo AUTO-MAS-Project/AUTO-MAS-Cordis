@@ -1,3 +1,4 @@
+import { migrateLegacyMaaSettings } from '../game-plugins/maa-managed-tasks.ts'
 import { migrateOkwwOptions } from '../game-plugins/okww-settings.ts'
 import { realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -109,6 +110,10 @@ function maaLoginAccount(info: LegacyRecord): string {
 }
 
 function accountOptions(type: string, data: LegacyRecord): LegacyRecord {
+  if (type === 'MaaUserConfig') {
+    const taskSettings = migrateLegacyMaaSettings(data)
+    return taskSettings ? { taskSettings } : {}
+  }
   if (type === 'OkwwUserConfig') return migrateOkwwOptions(data)
   if (type === 'OkNteUserConfig') {
     const task = record(data.Task)

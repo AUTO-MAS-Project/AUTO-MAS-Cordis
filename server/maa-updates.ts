@@ -1,7 +1,7 @@
 import type { Context } from 'cordis'
 import { runProcess, type Adapter, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
-import { maaLaunch } from './game-plugins/maa.ts'
+import { maaInstallation } from './game-plugins/maa.ts'
 import type { RunOptions } from './run-lifecycle.ts'
 import { Schema } from './schema.ts'
 import type { Input } from './ui.ts'
@@ -36,7 +36,7 @@ export function createMaaUpdateFeature(execute: Adapter = runProcess): Feature {
         log('开始更新 MaaCore 和资源')
         try {
           signal.throwIfAborted()
-          const { command, env } = maaLaunch(script.adapterConfig as Input ?? {}, script.accountConfig as Input ?? {})
+          const { command, env } = maaInstallation(script.adapterConfig as Input ?? {})
           // Official update targets the installation. Device profiles only apply to task runs.
           await execute({ ...script, command, env, args: ['update', '--batch'] }, { signal, log })
           signal.throwIfAborted()

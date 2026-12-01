@@ -14,7 +14,7 @@ export interface Option {
 export interface Field {
   key: string
   label: string
-  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'hostpath' | 'json-object' | 'maa-task-overrides'
+  kind?: 'text' | 'number' | 'password' | 'select' | 'multiselect' | 'textarea' | 'boolean' | 'file' | 'hostpath' | 'json-object' | 'maa-task-settings'
   required?: boolean
   options?: Option[]
   source?: string

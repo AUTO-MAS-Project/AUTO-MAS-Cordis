@@ -12,7 +12,8 @@ import type { MaaRunInput } from './maa/project.ts'
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
-  prepare?: (input: Input) => Record<string, unknown> | Promise<Record<string, unknown>>
+  prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
+  prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
   validateAccount?: (script: Script, config: Input) => void | Promise<void>
   validateRun?: (script: Script, signal?: AbortSignal) => void | Promise<void>
   detailComponents?: (script: Script) => Component[]

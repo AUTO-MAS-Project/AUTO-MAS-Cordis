@@ -196,7 +196,7 @@ export class ScriptManager {
     const spec = this.requireAdapter(adapter)
     const name = required(input.name, '托管名称')
     const values = pickFields(input, spec.scriptFields)
-    const adapterConfig = spec.prepare ? await spec.prepare(values) : values
+    const adapterConfig = spec.prepare ? await spec.prepare(values, existing?.adapter === adapter ? existing.adapterConfig : undefined) : values
     const timeoutSeconds = input.timeoutSeconds == null || input.timeoutSeconds === '' ? undefined : timeout(Number(input.timeoutSeconds))
     const id = existing?.id ?? randomUUID()
     const emulatorId = this.linkedId(input, 'emulatorId', existing?.emulatorId, this.associations.emulators?.(), '模拟器')
@@ -252,17 +252,24 @@ export class ScriptManager {
         ?? mumuIndex(emulator?.instanceIndex)
       if (emulatorInstance === undefined) throw new Error('请选择账号使用的模拟器实例')
     }
-    const args = script.adapter === 'general' ? textList(accountConfig.args) : []
-    const save = () => this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig, emulatorId, emulatorInstance })
-    const validation = spec.validateAccount?.(plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script, accountConfig)
-    if (!validation) return save()
-    return validation.then(() => {
+    const configuredScript = plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script
+    const save = (config: Input) => {
+      const args = script.adapter === 'general' ? textList(config.args) : []
+      return this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance })
+    }
+    const saveIfUnchanged = (config: Input) => {
       if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account) ||
           (planId && JSON.stringify(this.store.get('plans', planId)) !== JSON.stringify(plan))) {
         throw new Error('托管、账号或计划已变化，请重新加载后保存')
       }
-      return save()
+      return save(config)
+    }
+    if (spec.prepareAccount) return spec.prepareAccount(configuredScript, accountConfig, record(account?.accountConfig) ? account.accountConfig : undefined).then(async config => {
+      await spec.validateAccount?.(configuredScript, config)
+      return saveIfUnchanged(config)
     })
+    const validation = spec.validateAccount?.(configuredScript, accountConfig)
+    return validation ? validation.then(() => saveIfUnchanged(accountConfig)) : save(accountConfig)
   }
 
   toggleAccount(id: string, enabled?: boolean) {
@@ -302,7 +309,7 @@ export class ScriptManager {
         if (!overrideValue(field, value)) throw new Error(`临时覆盖配置格式无效：${field.label}`)
       }
       const values = adapterValues(script, spec.scriptFields, patch)
-      const adapterConfig = spec.prepare ? await spec.prepare(values) : values
+      const adapterConfig = spec.prepare ? await spec.prepare(values, script.adapterConfig) : values
       const runtime = Object.fromEntries(Object.entries(runtimeFields(script.adapter, adapterConfig))
         .filter(([key]) => !protectedFields.has(key)))
       script = { ...script, ...runtime, adapterConfig }
