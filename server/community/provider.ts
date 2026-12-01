@@ -2,8 +2,8 @@ export type CommunityStatus = 'success' | 'already' | 'failed' | 'verification'
 export const signLabels: Record<CommunityStatus, string> = { success: '成功', already: '已签到', failed: '失败', verification: '需要验证' }
 export type CommunitySignResult = { status: CommunityStatus; message: string; gainSeconds?: number }
 export type CommunityMetric = { label: string; value: string }
-export type CommunityTarget = { credential: string; roleUid?: string; server?: string }
-export type DiscoveredCommunityRole = { profileId: string; roleUid: string; server: string; name: string }
+export type CommunityTarget = { credential: string; roleUid?: string; server?: string; attendanceGameId?: string }
+export type DiscoveredCommunityRole = { profileId: string; roleUid: string; server: string; name: string; attendanceGameId?: string }
 export type ServerOption = { label: string; value: string }
 export type ProviderContext = { request: typeof fetch; signal: AbortSignal; now: Date; pause?: (signal: AbortSignal) => Promise<void> }
 

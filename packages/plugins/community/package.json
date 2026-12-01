@@ -32,7 +32,8 @@
     "views": [
       "community",
       "community-qr",
-      "community-gacha"
+      "community-gacha",
+      "community-sms"
     ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",

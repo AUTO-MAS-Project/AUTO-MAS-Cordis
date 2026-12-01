@@ -166,6 +166,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   let hotReloading = false
   let pluginsReady = false
   let firstSchedulerStart = true
+  let firstCommunityStart = true
   const builtins = createBuiltinLoader({
     version: appRelease.version, dataDir: options.dataDir, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
     listener() {
@@ -176,6 +177,11 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     consumeSchedulerStartup() {
       const first = firstSchedulerStart
       firstSchedulerStart = false
+      return first
+    },
+    consumeCommunityStartup() {
+      const first = firstCommunityStart
+      firstCommunityStart = false
       return first
     },
   }, { hot: hmrCapable, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
@@ -1074,9 +1080,14 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     if (pathname === '/' || !extname(pathname)) file = resolve(root, 'index.html')
     const info = await stat(file).catch(() => undefined)
     if (!info?.isFile()) return json(response, 404, { error: 'WebUI 尚未构建，请运行 npm run build' })
+    const contentPolicy = file === resolve(root, 'kuro-verification.html')
+      ? "sandbox allow-scripts allow-popups; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+      : ['jiaojiaojiao-verification.html', 'miyoushe-verification.html'].some(name => file === resolve(root, name))
+        ? "sandbox allow-scripts; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+        : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
     response.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream', 'content-length': info.size,
       'cache-control': extname(file) === '.html' ? 'no-cache' : 'public, max-age=3600', 'x-content-type-options': 'nosniff',
-      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'" })
+      'content-security-policy': contentPolicy })
     if (method === 'HEAD') return response.end()
     createReadStream(file).on('error', error => response.destroy(error)).pipe(response)
   }

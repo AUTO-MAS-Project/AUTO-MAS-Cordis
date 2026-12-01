@@ -92,6 +92,16 @@ function session(input: string) {
   }
 }
 
+export function miyousheMissionHeaders(input: string) {
+  const { cookies, uid, v2Stoken, mid, activityCookie, deviceId, deviceFp } = session(input)
+  if (!cookies.get('stoken') || (v2Stoken && !mid)) throw new ProviderError('米游币需要完整登录凭据，请重新扫码登录米游社')
+  return {
+    cookie: activityCookie,
+    'x-rpc-device_id': deviceId ?? deterministicDeviceId(uid),
+    ...(deviceFp ? { 'x-rpc-device_fp': deviceFp } : {}),
+  }
+}
+
 function serializeSession(credentials: ReturnType<typeof session>, cookieOverrides: Record<string, string>) {
   const merged = new Map(credentials.cookies)
   for (const [key, value] of Object.entries(cookieOverrides)) {

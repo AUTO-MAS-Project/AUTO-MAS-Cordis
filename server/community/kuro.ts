@@ -1,7 +1,7 @@
 // Request compatibility is based on AUTO-MAS (AGPL-3.0-or-later), Kuro-autosignin,
 // Kuro-API-Collection, Kuro_login and Yunzai-Kuro-Plugin. See AUTO-MAS's provider attribution.
 import { createHash } from 'node:crypto'
-import { ProviderError, providerObject, readProviderJson, type CommunityProvider, type CommunitySignResult,
+import { ProviderError, providerObject, readProviderJson, type CommunityMetric, type CommunityProvider, type CommunitySignResult,
   type CommunityTarget, type DiscoveredCommunityRole, type ProviderContext } from './provider.ts'
 
 const api = 'https://api.kurobbs.com'
@@ -40,6 +40,7 @@ async function call(raw: string, path: string, form: Record<string, string>, con
   const result = await readProviderJson(context, `${api}${path}`, { method: 'POST', body: new URLSearchParams(form), headers: {
     Accept: 'application/json', 'User-Agent': 'okhttp/3.11.0', source: 'android', osversion: 'Android', version: '2.2.0',
     versioncode: '2200', channelid: '1', lang: 'zh-Hans', countrycode: 'CN', token, devcode: devCode, distinct_id: distinctId,
+    ...(/^\/(?:gamer\/widget\/|aki\/roleBox\/)/u.test(path) ? { version: '2.2.1', versioncode: '2210' } : {}),
     ...(path.startsWith('/encourage/') ? { Origin: 'https://web-static.kurobbs.com', 'X-Requested-With': 'com.kurogame.kjq' } : {}),
   } })
   const code = field(result.code)
@@ -99,6 +100,61 @@ function outcome(result: Awaited<ReturnType<typeof call>>): CommunitySignResult 
   return { status: result.already ? 'already' : 'success', message: [result.already ? '今天已签到' : '签到成功', reward].filter(Boolean).join(' · ') }
 }
 
+function count(value: unknown) {
+  const raw = field(value)
+  if (!/^\d{1,12}$/u.test(raw)) return undefined
+  return Number(raw)
+}
+
+function progress(label: string, current: unknown, total: unknown, suffix = ''): CommunityMetric[] {
+  const done = count(current)
+  const maximum = count(total)
+  return done === undefined || maximum === undefined || !maximum ? [] : [{ label, value: `${done} / ${maximum}${suffix}` }]
+}
+
+// Public widget format per Better-MAS-Tools and WutheringWavesUID's model definitions.
+async function wavesActivity(target: CommunityTarget, context: ProviderContext): Promise<CommunityMetric[]> {
+  if (!target.roleUid || !target.server) throw new ProviderError('请选择已同步的鸣潮角色')
+  const form = { gameId: '3', roleId: target.roleUid, serverId: target.server }
+  let data: Record<string, unknown>
+  try {
+    data = providerObject((await call(target.credential, '/gamer/widget/game3/refresh', { ...form, type: '1', sizeType: '2' }, context)).data)
+    if (!Object.keys(data).length) throw new ProviderError('鸣潮没有返回完整便笺')
+  } catch (error) {
+    context.signal.throwIfAborted()
+    if (!(error instanceof ProviderError) || error.status !== 'failed') throw error
+    data = providerObject((await call(target.credential, '/gamer/widget/game3/getData', { ...form, type: '2', sizeType: '1' }, context)).data)
+  }
+  const energy = providerObject(data.energyData ?? data.actionData)
+  const now = Math.floor(context.now.getTime() / 1000)
+  const serverTime = count(data.serverTime)
+  const fullTime = count(energy.refreshTimeStamp)
+  const elapsed = fullTime && fullTime > 0 ? fullTime - (serverTime || now) : 0
+  const current = count(energy.cur)
+  const total = count(energy.total)
+  const remaining = current !== undefined && total !== undefined && current < total && elapsed > 0
+    ? ` · 约 ${Math.ceil(elapsed / 60)} 分钟回满` : ''
+  const liveness = providerObject(data.livenessData)
+  const rows = [...progress('结晶波片', energy.cur, energy.total, remaining), ...progress('每日活跃度', liveness.cur, liveness.total)]
+  if (Array.isArray(data.battlePassData)) {
+    for (const [index, row] of data.battlePassData.slice(0, 8).map(providerObject).entries()) {
+      const name = field(row.name).replaceAll('经验', '进度').slice(0, 60) || `先约电台 ${index + 1}`
+      rows.push(...progress(name, row.cur, row.total))
+    }
+  }
+  try {
+    const detail = providerObject((await call(target.credential, '/aki/roleBox/akiBox/baseData', form, context)).data)
+    rows.push(...progress('周本剩余次数', detail.weeklyInstCount, detail.weeklyInstCountLimit),
+      ...progress('结晶单质', detail.storeEnergy, detail.storeEnergyLimit),
+      ...progress('千道门扉的异想', detail.rougeScore, detail.rougeScoreLimit))
+  } catch (error) {
+    context.signal.throwIfAborted()
+    if (!rows.length) throw error
+  }
+  if (!rows.length) throw new ProviderError('鸣潮未返回可读取的便笺数据', 'unavailable')
+  return rows
+}
+
 export const kuroProviders: readonly CommunityProvider[] = [
   { ...base, id: 'kuro-community', title: '库街区社区打卡', async sign(target, context) {
     const result = await call(target.credential, '/user/signIn', { gameId: '2' }, context, true)
@@ -110,6 +166,7 @@ export const kuroProviders: readonly CommunityProvider[] = [
     return coins ? { ...status, message: `${status.message} · 库洛币 × ${coins}` } : status
   } },
   ...games.map(game => ({ ...base, id: game.profile, title: game.title, roleRequired: true, serverRequired: true,
+    ...(game.id === '3' ? { activity: wavesActivity } : {}),
     serverHint: '填写库街区角色的区服 ID，或一键同步绑定角色。', async sign(target: CommunityTarget, context: ProviderContext) {
       const { userId } = await identity(target.credential, context)
       const result = await call(target.credential, '/encourage/signIn/v2', {

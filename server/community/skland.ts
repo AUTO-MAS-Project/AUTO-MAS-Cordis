@@ -213,10 +213,22 @@ async function signIn(target: CommunityTarget, context: ProviderContext, endfiel
     const response = endfield
       ? await signedRequest(context, credential, new URL(endfieldAttendance, api), { method: 'POST', gameRole: `3_${roleUid}_${server}` })
       : await signedRequest(context, credential, new URL(arknightsAttendance, api), {
-        method: 'POST', body: JSON.stringify({ uid: roleUid, gameId: server }),
+        method: 'POST', body: JSON.stringify({ uid: roleUid, gameId: target.attendanceGameId ?? server }),
       })
     const failure = responseError(response)
-    if (!failure) return { status: 'success', message: '签到成功' }
+    if (!failure) {
+      const data = providerObject(response.data)
+      const materials = providerObject(data.resourceInfoMap)
+      const entries = Array.isArray(data.awards) ? data.awards : Array.isArray(data.awardIds) ? data.awardIds : []
+      const awards = entries.slice(0, 16).flatMap(entry => {
+        const item = providerObject(entry)
+        const resource = providerObject(item.resource ?? materials[bindingText(item, 'id', 'resourceId') || String(entry)])
+        const name = bindingText(resource, 'name').slice(0, 80)
+        const count = numericValue(item.count ?? resource.count)
+        return name ? [`${name}${count === undefined ? '' : ` × ${count}`}`] : []
+      })
+      return { status: 'success', message: ['签到成功', ...awards].join(' · ') }
+    }
     const message = typeof response.message === 'string' ? response.message : ''
     if (failure.status === 'failed' && (Number(response.code) === 10001 || /请勿重复签到|今日已签到|Please do not sign in again/iu.test(message))) {
       return { status: 'already', message: '今天已签到' }
@@ -348,6 +360,19 @@ function bindingText(record: Record<string, unknown>, ...keys: string[]): string
   return ''
 }
 
+function arknightsServer(binding: Record<string, unknown>, uid: string) {
+  const channel = bindingText(binding, 'channelName', 'channel_name').replace(/\s+/gu, '').toLowerCase()
+  if (/^(?:b服|bilibili(?:服)?|哔哩哔哩(?:服)?)$/u.test(channel)) return '2'
+  if (/^(?:官服|官方(?:服)?|鹰角(?:网络|官方)?)$/u.test(channel)) return '1'
+  const official = binding.isOfficial ?? binding.is_official
+  if (typeof official === 'boolean') return official ? '1' : '2'
+  for (const key of ['channelId', 'channel_id', 'channelMasterId', 'channel_master_id']) {
+    const code = bindingText(binding, key)
+    if (code === '1' || code === '2') return code
+  }
+  return uid.startsWith('5') ? '2' : '1'
+}
+
 export async function discoverSklandRoles(
   credential: string, context: ProviderContext,
 ): Promise<{ roles: DiscoveredCommunityRole[]; updatedCredential?: string }> {
@@ -373,13 +398,16 @@ export async function discoverSklandRoles(
       for (const rawEntry of list) {
         const entry = providerObject(rawEntry)
         const roleUid = bindingText(entry, 'uid')
-        const server = bindingText(entry, 'gameId', 'channelMasterId') || '1'
-        if (!isId(roleUid) || !isId(server)) continue
+        if (!isId(roleUid)) continue
+        const server = arknightsServer(entry, roleUid)
+        // Better-MAS-Tools reads the channel name separately from the attendance game ID.
+        const gameId = bindingText(entry, 'gameId', 'game_id', 'channelMasterId', 'channel_master_id')
         const key = `skland-arknights:${roleUid}:${server}`
         if (seen.has(key)) continue
         seen.add(key)
         const name = bindingText(entry, 'nickName', 'nickname', 'name') || `明日方舟 (${roleUid})`
-        roles.push({ profileId: 'skland-arknights', roleUid, server, name: name.slice(0, 100) })
+        roles.push({ profileId: 'skland-arknights', roleUid, server, name: name.slice(0, 100),
+          ...(isId(gameId) ? { attendanceGameId: gameId } : {}) })
       }
     } else if (appCode === 'endfield') {
       for (const rawEntry of list) {

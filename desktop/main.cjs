@@ -165,7 +165,7 @@ function showWindow() {
   mainWindow.webContents.on('will-attach-webview', event => event.preventDefault())
   for (const eventName of ['will-frame-navigate', 'will-redirect']) {
     mainWindow.webContents.on(eventName, event => {
-      if (!event.isMainFrame || !sameOrigin(event.url)) event.preventDefault()
+      if (!sameOrigin(event.url) || (!event.isMainFrame && !['/kuro-verification.html', '/jiaojiaojiao-verification.html', '/miyoushe-verification.html'].includes(new URL(event.url).pathname))) event.preventDefault()
     })
   }
   mainWindow.on('close', event => {

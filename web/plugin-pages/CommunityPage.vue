@@ -8,6 +8,7 @@ import {
   Delete,
   Edit,
   Plus,
+  Rank,
   Refresh,
   Search,
   User,
@@ -17,6 +18,9 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { defaultCredentialName, defaultRoleName, defaultUserName } from '../../server/community/display-names'
 import { act, errorMessage, query, type Page } from '../api'
+import CommunitySmsLogin from './CommunitySmsLogin.vue'
+import CommunityPasswordLogin from './CommunityPasswordLogin.vue'
+import CommunityMiyousheMissions from './CommunityMiyousheMissions.vue'
 import './management.css'
 
 type ServerOption = { label: string; value: string }
@@ -36,6 +40,8 @@ type ChannelInfo = {
   title: string
   credentialHint: string
   supportsQr: boolean
+  supportsSms: boolean
+  supportsPassword: boolean
   supportsSync: boolean
   officialLoginUrl?: string
   profiles: ProfileInfo[]
@@ -91,6 +97,8 @@ type CredentialInfo = {
   channel: string
   roleCount: number
   supportsQr: boolean
+  supportsSms: boolean
+  supportsPassword: boolean
   supportsSync: boolean
   officialLoginUrl?: string
   roles: RoleInfo[]
@@ -116,6 +124,7 @@ type QrPollResponse =
   | { status: 'confirmed'; credentialId: string; credentialName: string; message: string }
 
 type QrUiStatus = 'idle' | 'loading' | 'waiting' | 'scanned' | 'confirmed' | 'expired' | 'canceled' | 'error'
+type CredentialTab = 'qr' | 'sms' | 'password' | 'manual'
 
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: [] }>()
@@ -129,6 +138,9 @@ const collapsed = reactive(new Set<string>())
 const busyKeys = reactive(new Set<string>())
 const roleErrors = reactive(new Map<string, string>())
 const credentialNotices = reactive(new Map<string, { tone: 'success' | 'error'; text: string }>())
+const draggingCredential = ref('')
+const credentialDrop = ref<{ target: string; after: boolean }>()
+const reorderingCredentials = ref(false)
 
 let loadController: AbortController | undefined
 
@@ -136,7 +148,7 @@ let loadController: AbortController | undefined
 const credentialDialogOpen = ref(false)
 const credentialMode = ref<'create' | 'edit'>('create')
 const credentialEditId = ref('')
-const credentialTab = ref<'qr' | 'manual'>('qr')
+const credentialTab = ref<CredentialTab>('qr')
 const credChannelId = ref('miyoushe')
 const credUserId = ref('')
 const credName = ref('')
@@ -214,6 +226,63 @@ const filteredCredentials = computed(() => {
     return []
   })
 })
+
+const allowCredentialReorder = computed(() => !keyword.value.trim() && channelFilter.value === 'all'
+  && workbench.value.credentials.length > 1 && !reorderingCredentials.value)
+
+function startCredentialDrag(event: DragEvent, id: string) {
+  if (!allowCredentialReorder.value || !event.dataTransfer) { event.preventDefault(); return }
+  draggingCredential.value = id
+  event.dataTransfer.effectAllowed = 'move'
+  event.dataTransfer.setData('text/plain', id)
+}
+
+function highlightCredentialDrop(event: DragEvent, target: string) {
+  if (!allowCredentialReorder.value || !draggingCredential.value || draggingCredential.value === target) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  credentialDrop.value = { target, after: event.clientY >= bounds.top + bounds.height / 2 }
+}
+
+function endCredentialDrag() {
+  draggingCredential.value = ''
+  credentialDrop.value = undefined
+}
+
+async function moveCredential(id: string, target: string, after: boolean) {
+  if (!allowCredentialReorder.value || id === target) return
+  reorderingCredentials.value = true
+  try {
+    await act('community.credential.move', { id, target, after })
+    await loadWorkbench()
+  } catch (cause) { ElMessage.error(errorMessage(cause)) }
+  finally { reorderingCredentials.value = false }
+}
+
+function dropCredential(event: DragEvent, target: string) {
+  const id = draggingCredential.value
+  const drop = credentialDrop.value
+  endCredentialDrag()
+  if (!id || drop?.target !== target) return
+  event.preventDefault()
+  void moveCredential(id, target, drop.after)
+}
+
+function leaveCredential(event: DragEvent, target: string) {
+  const next = event.relatedTarget
+  if (credentialDrop.value?.target === target && (!(next instanceof Node) || !(event.currentTarget as HTMLElement).contains(next))) {
+    credentialDrop.value = undefined
+  }
+}
+
+function moveCredentialByKey(event: KeyboardEvent, id: string, offset: -1 | 1) {
+  const credentials = workbench.value.credentials
+  const target = credentials[credentials.findIndex(row => row.id === id) + offset]
+  if (!allowCredentialReorder.value || !target) return
+  event.preventDefault()
+  void moveCredential(id, target.id, offset > 0)
+}
 
 const qrActive = computed(() => qrStatus.value === 'waiting' || qrStatus.value === 'scanned')
 
@@ -402,6 +471,10 @@ async function startQrLogin() {
 }
 
 // ---- Credential Actions ----
+function preferredCredentialTab(channel?: ChannelInfo): CredentialTab {
+  return channel?.supportsQr ? 'qr' : channel?.supportsSms ? 'sms' : channel?.supportsPassword ? 'password' : 'manual'
+}
+
 function openCreateCredential(preferredChannelId?: string) {
   resetQrUi()
   credentialMode.value = 'create'
@@ -411,7 +484,7 @@ function openCreateCredential(preferredChannelId?: string) {
     : (workbench.value.channels.find(c => c.id === 'miyoushe')?.id ?? workbench.value.channels[0]?.id ?? 'miyoushe')
   credChannelId.value = defaultChannel
   const ch = channelsMap.value.get(defaultChannel)
-  credentialTab.value = ch?.supportsQr ? 'qr' : 'manual'
+  credentialTab.value = preferredCredentialTab(ch)
   credUserId.value = ''
   credName.value = defaultCredentialName(ch?.title)
   credSecret.value = ''
@@ -419,7 +492,7 @@ function openCreateCredential(preferredChannelId?: string) {
   credentialDialogOpen.value = true
 }
 
-function openEditCredential(cred: CredentialInfo, preferQr = false) {
+function openEditCredential(cred: CredentialInfo, tab: CredentialTab = 'manual') {
   resetQrUi()
   credentialMode.value = 'edit'
   credentialEditId.value = cred.id
@@ -428,7 +501,7 @@ function openEditCredential(cred: CredentialInfo, preferQr = false) {
   credName.value = cred.name
   credSecret.value = ''
   credError.value = ''
-  credentialTab.value = preferQr && cred.supportsQr ? 'qr' : 'manual'
+  credentialTab.value = tab
   credentialDialogOpen.value = true
 }
 
@@ -438,11 +511,19 @@ function handleChannelChange(nextChannelId: string) {
   credChannelId.value = nextChannelId
   const ch = channelsMap.value.get(nextChannelId)
   if (ch) {
-    if (!ch.supportsQr) credentialTab.value = 'manual'
+    credentialTab.value = preferredCredentialTab(ch)
     if (credentialMode.value === 'create' && (!credName.value.trim() || credName.value === previousName)) {
       credName.value = defaultCredentialName(ch.title)
     }
   }
+}
+
+async function saveLoginCredential() {
+  const channel = activeCredChannel.value?.title ?? '社区'
+  credentialDialogOpen.value = false
+  ElMessage.success(`${channel}登录成功，凭据已加密保存`)
+  emit('changed')
+  await loadWorkbench(true)
 }
 
 async function submitManualCredential() {
@@ -481,10 +562,10 @@ async function syncCredentialRoles(cred: CredentialInfo) {
   busyKeys.add(key)
   credentialNotices.delete(cred.id)
   try {
-    const res = await act<{ discovered: number; added: number; skipped: number; message: string }>(
+    const res = await act(
       'community.credential.sync-roles',
       { id: cred.id },
-    )
+    ) as { message: string }
     credentialNotices.set(cred.id, { tone: 'success', text: res.message })
     ElMessage.success(res.message)
     collapsed.delete(cred.id)
@@ -826,6 +907,7 @@ async function removeEmptyUser(user: UserInfo) {
         <el-button :icon="Plus" @click="openCreateCredential('skland')">添加森空岛凭据</el-button>
         <el-button :icon="Plus" @click="openCreateCredential('cloud-genshin')">添加云原神凭据</el-button>
         <el-button :icon="Plus" @click="openCreateCredential('kuro')">添加库街区凭据</el-button>
+        <el-button v-if="channelsMap.has('jiaojiaojiao')" :icon="Plus" @click="openCreateCredential('jiaojiaojiao')">添加皎皎角凭据</el-button>
         <el-button :icon="Plus" @click="openCreateCredential('taygedo')">添加塔吉多凭据</el-button>
       </div>
     </div>
@@ -836,10 +918,22 @@ async function removeEmptyUser(user: UserInfo) {
         v-for="cred in filteredCredentials"
         :key="cred.id"
         class="management-panel credential-card"
+        :class="{ 'credential-drop-before': credentialDrop?.target === cred.id && !credentialDrop.after,
+          'credential-drop-after': credentialDrop?.target === cred.id && credentialDrop.after }"
         :aria-label="`凭据 ${cred.name}`"
+        @dragover="highlightCredentialDrop($event, cred.id)"
+        @dragleave="leaveCredential($event, cred.id)"
+        @drop="dropCredential($event, cred.id)"
       >
         <header class="credential-header">
           <div class="credential-identity">
+            <button v-if="!keyword.trim() && channelFilter === 'all' && workbench.credentials.length > 1"
+              type="button" class="credential-drag" :disabled="reorderingCredentials" :draggable="allowCredentialReorder"
+              :aria-label="`调整 ${cred.name} 的顺序`" title="拖拽或按上下方向键排序"
+              @dragstart="startCredentialDrag($event, cred.id)" @dragend="endCredentialDrag"
+              @keydown.up="moveCredentialByKey($event, cred.id, -1)" @keydown.down="moveCredentialByKey($event, cred.id, 1)">
+              <Rank aria-hidden="true" />
+            </button>
             <button
               type="button"
               class="cred-expand-btn"
@@ -865,6 +959,7 @@ async function removeEmptyUser(user: UserInfo) {
           </div>
 
           <div class="credential-actions">
+            <CommunityMiyousheMissions v-if="cred.channelId === 'miyoushe'" :credential-id="cred.id" :name="cred.name" />
             <el-button
               v-if="cred.supportsSync"
               size="small"
@@ -877,8 +972,10 @@ async function removeEmptyUser(user: UserInfo) {
               一键同步角色
             </el-button>
             <el-button size="small" :icon="Plus" @click="openCreateRole(cred)">添加角色</el-button>
-            <el-button v-if="cred.supportsQr" size="small" @click="openEditCredential(cred, true)">扫码更新</el-button>
-            <el-button size="small" :icon="Edit" @click="openEditCredential(cred, false)">编辑</el-button>
+            <el-button v-if="cred.supportsQr" size="small" @click="openEditCredential(cred, 'qr')">扫码更新</el-button>
+            <el-button v-if="cred.supportsSms" size="small" @click="openEditCredential(cred, 'sms')">短信更新</el-button>
+            <el-button v-if="cred.supportsPassword" size="small" @click="openEditCredential(cred, 'password')">重新登录</el-button>
+            <el-button size="small" :icon="Edit" @click="openEditCredential(cred)">编辑</el-button>
             <el-button
               v-if="cred.roles.length === 0"
               size="small"
@@ -1080,8 +1177,9 @@ async function removeEmptyUser(user: UserInfo) {
             </el-select>
           </div>
 
-          <div v-if="activeCredChannel?.supportsQr" class="mode-switch" role="tablist" aria-label="凭据录入方式">
+          <div v-if="activeCredChannel?.supportsQr || activeCredChannel?.supportsSms || activeCredChannel?.supportsPassword" class="mode-switch" role="tablist" aria-label="凭据录入方式">
             <button
+              v-if="activeCredChannel.supportsQr"
               type="button"
               role="tab"
               :aria-selected="credentialTab === 'qr'"
@@ -1090,6 +1188,21 @@ async function removeEmptyUser(user: UserInfo) {
               @click="credentialTab = 'qr'; resetQrUi()"
             >
               扫码登录（推荐）
+            </button>
+            <button
+              v-if="activeCredChannel.supportsSms"
+              type="button"
+              role="tab"
+              :aria-selected="credentialTab === 'sms'"
+              class="mode-switch-btn"
+              :class="{ 'mode-switch-btn-active': credentialTab === 'sms' }"
+              @click="credentialTab = 'sms'; resetQrUi()"
+            >
+              短信登录
+            </button>
+            <button v-if="activeCredChannel.supportsPassword" type="button" role="tab" :aria-selected="credentialTab === 'password'"
+              class="mode-switch-btn" :class="{ 'mode-switch-btn-active': credentialTab === 'password' }" @click="credentialTab = 'password'; resetQrUi()">
+              账号密码登录
             </button>
             <button
               type="button"
@@ -1150,6 +1263,14 @@ async function removeEmptyUser(user: UserInfo) {
             </div>
           </template>
 
+          <CommunitySmsLogin v-else-if="credentialTab === 'sms' && activeCredChannel?.supportsSms"
+            :name="credName" :channel="activeCredChannel.title" :channel-id="activeCredChannel.id"
+            :credential-id="credentialMode === 'edit' ? credentialEditId : undefined" :user-id="credUserId || undefined"
+            @saved="saveLoginCredential" />
+          <CommunityPasswordLogin v-else-if="credentialTab === 'password' && activeCredChannel?.supportsPassword"
+            :name="credName" :credential-id="credentialMode === 'edit' ? credentialEditId : undefined" :user-id="credUserId || undefined"
+            @saved="saveLoginCredential" />
+
           <!-- Manual Credential Tab -->
           <template v-else>
             <div class="dialog-field">
@@ -1178,7 +1299,7 @@ async function removeEmptyUser(user: UserInfo) {
         <footer class="community-modal-footer">
           <el-button @click="credentialDialogOpen = false; resetQrUi()">关闭</el-button>
           <el-button
-            v-if="credentialTab === 'manual' || !activeCredChannel?.supportsQr"
+            v-if="credentialTab === 'manual'"
             type="primary"
             :loading="credSaving"
             @click="submitManualCredential"
@@ -1457,7 +1578,7 @@ async function removeEmptyUser(user: UserInfo) {
   min-width: 0;
 }
 
-.cred-expand-btn {
+.cred-expand-btn, .credential-drag {
   display: grid;
   place-items: center;
   flex: none;
@@ -1470,6 +1591,12 @@ async function removeEmptyUser(user: UserInfo) {
   color: var(--mas-text);
   cursor: pointer;
 }
+
+.credential-drag { cursor: grab; }
+.credential-drag:active { cursor: grabbing; }
+.credential-drag:disabled { opacity: .5; cursor: default; }
+.credential-drop-before { box-shadow: 0 -3px var(--mas-primary); }
+.credential-drop-after { box-shadow: 0 3px var(--mas-primary); }
 
 .cred-expand-btn svg {
   transition: transform 150ms ease;

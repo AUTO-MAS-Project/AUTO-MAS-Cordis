@@ -1,6 +1,6 @@
 // Request compatibility follows the AGPL-3.0-or-later AUTO-MAS provider, with
 // API references to zzstar101/taygedo-auto-attendance and Candy-QAQ/NTE-Auto-Sign.
-import { createHash, randomBytes } from 'node:crypto'
+import { createCipheriv, createHash, randomBytes } from 'node:crypto'
 import { ProviderError, providerObject, readProviderJson, type CommunityProvider, type CommunityTarget,
   type DiscoveredCommunityRole, type ProviderContext } from './provider.ts'
 
@@ -18,6 +18,7 @@ type Credentials = { [K in keyof typeof sourceFields]?: string }
 
 const field = (value: unknown) => typeof value === 'string' || typeof value === 'number' ? String(value).trim() : ''
 const md5 = (value: string) => createHash('md5').update(value).digest('hex')
+const laohuAppSigning = '89155cc4e8634ec5b1b6364013b23e3e'
 
 function parseCredential(input: string): Credentials {
   let data: Record<string, unknown>
@@ -41,7 +42,7 @@ function device(credential: Credentials) {
 
 function native(credential: Credentials, context: ProviderContext, token: string, version = '1.2.5') {
   const stamp = Math.floor(context.now.getTime() / 1000)
-  const nonce = randomBytes(6).toString('base64url')
+  const nonce = randomBytes(4).toString('hex')
   return { accept: 'application/json', authorization: token, deviceid: device(credential), appversion: version, platform: 'android',
     uid: credential.uid || '0', 'user-agent': 'okhttp/4.12.0',
     ...(version === '1.2.5' ? { ds: `${stamp},${nonce},${md5(`${stamp}${nonce}${version}pUds3dfMkl`)}` } : {}) }
@@ -73,6 +74,43 @@ export async function refreshTaygedoCredential(raw: string, context: ProviderCon
   const refreshToken = field(response.refreshToken ?? response.refresh_token)
   if (!accessToken || !refreshToken) throw new ProviderError('塔吉多未返回完整的刷新凭据')
   return validateTaygedoCredential(JSON.stringify({ ...credential, accessToken, refreshToken, uid: field(response.uid) || credential.uid, deviceId: device(credential) }))
+}
+
+// Password exchange protocol checked against Better-MAS-Tools d6de12d, app/tools/taygedo.py.
+export async function loginTaygedoPassword(username: string, password: string, context: ProviderContext, previous?: string) {
+  if (!username || username.length > 150 || !password || password.length > 512) throw new Error('请输入有效的塔吉多账号和密码')
+  let previousDevice: string | undefined
+  if (previous) {
+    try { previousDevice = parseCredential(previous).deviceId } catch { /* A successful login can replace invalid old credentials. */ }
+  }
+  const deviceId = previousDevice || randomBytes(16).toString('hex').toUpperCase()
+  const encrypt = (value: string) => {
+    const cipher = createCipheriv('aes-128-ecb', Buffer.from(laohuAppSigning.slice(-16)), null)
+    return Buffer.concat([cipher.update(value, 'utf8'), cipher.final()]).toString('base64')
+  }
+  const fields = { adm: '', appId: '10550', bid: 'com.pwrd.htassistant', channelId: '1', deviceId,
+    deviceModel: 'Pixel 6', deviceName: 'Pixel 6', deviceSys: '14', deviceType: 'Pixel 6', idfa: '', mac: '',
+    sdkVersion: '4.327.0', t: String(context.now.getTime()), version: '17', username: encrypt(username), password: encrypt(password) }
+  const signature = md5(Object.keys(fields).sort().map(key => fields[key as keyof typeof fields]).join('') + laohuAppSigning)
+  const upstream = await readProviderJson(context, 'https://user.laohu.com/openApi/secureLogin', { method: 'POST',
+    headers: { 'user-agent': 'LaohuSDK/4.327.0 (android os 14;mobile manufacturer Google; model Pixel 6)' },
+    body: new URLSearchParams({ ...fields, sign: signature }),
+  })
+  check(upstream, '塔吉多账号密码登录')
+  const account = providerObject(upstream.result)
+  const cloudToken = field(account.token)
+  const cloudUserId = field(account.userId)
+  if (!cloudToken || !cloudUserId) throw new ProviderError('塔吉多未返回完整的登录凭据')
+  const userCenter = await readProviderJson(context, `${api}/usercenter/api/login`, { method: 'POST', headers: native({ deviceId }, context, ''),
+    body: new URLSearchParams({ token: cloudToken, userIdentity: cloudUserId, appId: '10551' }),
+  })
+  check(userCenter, '塔吉多用户中心登录')
+  const result = providerObject(userCenter.data)
+  const accessToken = field(result.accessToken)
+  const refreshToken = field(result.refreshToken)
+  const uid = field(result.uid)
+  if (!accessToken || !refreshToken || !uid) throw new ProviderError('塔吉多用户中心未返回完整凭据')
+  return validateTaygedoCredential(JSON.stringify({ accessToken, refreshToken, uid, deviceId, cloudToken, cloudUserId, cloudDeviceId: deviceId }))
 }
 
 function activeCredential(raw: string) {

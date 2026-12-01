@@ -16,6 +16,7 @@ export type FeatureRuntime = {
   publish: () => void
   publishLogs: () => void
   consumeSchedulerStartup: () => boolean
+  consumeCommunityStartup?: () => boolean
   isReloading: () => boolean
   listener?: () => { address: string; port: number; source?: string } | undefined
 }
