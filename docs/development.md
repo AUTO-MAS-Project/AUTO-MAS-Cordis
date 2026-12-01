@@ -1,0 +1,299 @@
+# AUTO-MASC 开发文档
+
+AUTO-MASC（Make All Script Cordis，简称 MASC）是独立于旧安装目录数据的 Web 优先自动化控制台。旧项目的功能对照基线是 `d115f788ec1d046664485608db1f1776b30b57c1`。
+
+## 启动
+
+需要 Node.js 24。以下命令在仓库根目录运行。
+
+```sh
+corepack yarn install --immutable
+corepack yarn build
+npm start
+```
+
+浏览器入口为 `http://127.0.0.1:5141`。首次启动或修改正式版前端资源后执行 `npm run build`，日常基准测试直接运行 `npm start`。正式版默认使用 `~/.cordis-mas` 并输出 Cordis Loader 的组件应用、重载和卸载日志。关掉浏览器窗口后，后端继续调度。
+
+开发时运行 `npm run dev`，打开终端给出的 Vite 地址（默认 `http://127.0.0.1:5173`）。这条命令同时启动 Vite 和启用 Cordis HMR 的后端，并把同源 API 和 WebSocket 代理到实际的后端端口。开发后端默认选择空闲的回环端口，可以用 `MAS_PORT` 指定。只调试后端可运行 `npm run dev:server`。已有后端时，可运行 `npm run dev:web` 单独启动 Vite，并用 `CORDIS_MAS_WEB_BACKEND` 指定代理地址。
+
+`npm start`、`npm run dev` 和 `npm run dev:server` 默认共用 `~/.cordis-mas`。同一数据目录由一个后端独占，切换启动方式时先退出旧后端。需要同时运行两套配置时，用 `MAS_DATA_DIR` 显式指定另一份数据目录。旧版开发数据可通过指定 `~/.cordis-mas-dev` 继续访问。
+
+「插件配置」中的 `hmr` 在 `npm run dev` 和 `npm run dev:server` 下默认启用，在 `npm start` 下默认停用。手动启停只影响当前启动模式。HMR 的监听、重载和异常提示使用与 Loader 相同的 Cordis 控制台日志格式，WebUI 监听地址由 `webui` 日志输出。
+
+保存 `server/` 下发行版插件或开发数据目录 `plugins/` 下的本地、市场插件及其模块依赖，Cordis 会重新应用受影响的组件并保留已保存的配置。监听支持 JavaScript、Node.js 可直接运行的 TypeScript 和 JSON。任务或插件配置变更进行中时，重载会延后。开发本地插件时，可在 `plugins/` 下直接维护源码并登记入口。宿主启动代码及原生扩展的变更需要重启。市场包更换登记入口时需要重新安装该包。 [Cordis HMR 机制](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
+
+桌面端在 AUTO-MAS-Cordis-Desktop 项目独立构建和发行。桌面壳通过 `@auto-mas/runtime/desktop` 启动已安装的 Runtime，并通过私有 IPC 提供托盘、通知和开机启动。浏览器服务也可单独运行。 [桌面项目](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
+
+## 构建发行版和 npm 包
+
+```sh
+corepack yarn build:packages
+corepack yarn pack:plugins
+```
+
+Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。游戏专项、MaaFramework、雷电、ModAVD、社区和通知发送渠道可从市场按需安装。Windows 安装包和便携版由桌面项目生成。
+
+`pack:plugins` 将 `@auto-mas/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。官方插件命名为 `@auto-mas/auto-mas-plugin-<名称>`，版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-mas/auto-mas-plugin-scheduler pack`，或在具有 `@auto-mas` 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-mas/runtime`。
+
+发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。已有脚本使用的 `auto-mas` 命令仍可启动程序。
+
+在侧栏的「插件市场」按完整包名和版本安装，也可上传官方插件的本地 `.tgz`。安装后重启后端并启用所需插件。更新沿用插件 ID、已保存配置和启停状态。过去以 `@auto-mas/<名称>` 或 `@auto-masc/<名称>` 安装的官方插件仍可加载和回退。可从市场撤销待更新版本，或回退到上一已暂存版本。若某个版本阻止后端启动，可设置 `MAS_IGNORE_PLUGIN_RELEASES=1` 启动，再选择回退。运行时通过 npm 更新，Electron 宿主或原生 ABI 更新时安装对应发行版。
+
+已有全插件部署可先采用兼容发行。在同一构建环境设置 `MAS_COMPAT_PLUGIN_BUNDLE=1` 后执行构建及打包命令，保留随包插件。使用精简发行前，在兼容版的市场执行「为精简发行保留随包插件」，把可选包复制到现有数据目录。托管、插件启停及配置继续使用原 ID。
+
+## 首次初始化
+
+初始化插件的「是否初始化」默认为关闭。首次打开控制台时，向导依次引导用户同意许可、安装必要组件、选择主题与显示模式，以及决定是否导入旧 MAS 配置。完成后，插件保存已初始化状态并自动停用，控制台进入工作台。已有安装升级后也以该状态为准，已安装的插件可直接复用。
+
+桌面安装包和 npm 运行时都携带同一份 `auto-mas.yml`。初始化第二步会直接显示默认清单，可选择 npm 源，再勾选要安装的组件。浏览器版还可上传自定义 YAML。默认清单包含官方游戏专项、MaaFramework、雷电、ModAVD 和铃兰主题。
+
+```yaml
+format: 1
+registry: https://registry.npmjs.org/
+plugins:
+  - name: "@auto-mas/auto-mas-plugin-adapter-maaend"
+    disabled: false
+  - name: "@auto-mas/auto-mas-plugin-scheduler"
+    config:
+      startupQueues: skip
+```
+
+`plugins` 接受平铺的 Cordis 条目，也可上传以条目序列为根节点的 YAML。省略 `version` 时使用发行锁的确切版本。通过镜像安装发行锁之外的版本时，清单还需提供该归档的 `integrity`。每批使用一个 HTTPS npm 注册表，默认使用公共 npm。`disabled: false` 请求新插件在下次启动时启用。
+
+预览会列出下载、复用、启停与配置导入结果。确认后整批校验并暂存，按提示重启后接续向导。已有插件配置和启停状态继续沿用，版本冲突会在预览中提示。上传的 YAML 不写回数据目录，导入的凭据沿用插件加密存储或控制台认证的密码哈希。
+
+旧 MAS 数据导入支持预览托管、账号、计划、队列、设备及可识别的历史。导入沿用已有记录，新增托管和队列需复核后手动启用。密码、令牌、原始日志和外部脚本文件需要单独处理。可跳过导入，之后在「数据管理」中操作。
+
+## 插件开发工作区
+
+在 AUTO-MAS 源码根目录运行 `npm run plugin:new`，按提示输入插件名和可选的中文简介。也可以传入名称和简介直接生成，再启动开发实例。
+
+```sh
+npm run plugin:new -- "@team/hello" --description "示例插件"
+npm run dev
+```
+
+脚本在 `external/` 下生成可直接运行的 TypeScript 插件与示例页面，入口分别为 `index.ts` 和 `client/index.ts`。默认初始化独立 Git 仓库，示例路径为 `external/plugin-team--hello`。可加 `--no-git` 跳过初始化。宿主 Git 忽略整个 `external/`，有额外依赖的插件在自己的目录里安装并维护锁文件。已有仓库可用 `git clone <仓库地址> external/hello` 加入工作区。
+
+在开发版 WebUI 打开「插件配置 → 加载插件」，可看到已安装插件和 `external/` 下具有有效清单的插件。选择新插件并确认信任后，点击加载。后端和页面源码修改可热重载。登记和配置归属当前源码检出目录。切换到另一份检出目录或移动源码后，需要重新登记。
+
+需要单独的宿主数据和一个集中管理多个插件的 Git 仓库时，可以创建独立工作区。
+
+```sh
+npm run workspace:new -- ../masc-plugins
+cd ../masc-plugins
+npm run dev
+npm run plugin:new -- hello
+```
+
+独立工作区通过 `.mas-data/plugins/dev/` 管理插件，也从「加载插件」选择。宿主仓库移动后用 `MASC_HOST_DIR` 指向新位置。可以用 `npm run plugin:new -- hello --data-dir <数据目录>` 直接在指定数据目录下生成插件，并通过该实例加载。
+
+发布插件时，在插件目录安装开发依赖并运行 `npm pack`。脚手架会将 TypeScript 源码编译为 `dist/` 中的 JavaScript 和类型声明。可在包清单中填写类别、发布状态和多语言简介。参见 [插件发布元数据](plugin-market-plan.md#插件发布元数据)。
+
+| 环境变量 | 作用 |
+| --- | --- |
+| `MAS_HOST`、`MAS_PORT` | 后端监听地址和端口，默认 `127.0.0.1:5141`。`npm run dev` 使用回环地址和空闲端口，也接受显式的 `MAS_PORT` |
+| `MAS_DATA_DIR` | SQLite 和本地插件目录，可以显式指定独立的测试配置 |
+| `MAS_WORK_ROOTS` | 允许浏览的后端目录，用系统路径列表分隔符连接 |
+| `MAS_TOKEN` | 设置 Web 管理令牌，非回环监听必填 |
+| `MAS_HEADLESS=1` | 保留调度和健康检查，关闭 Web 控制台 |
+| `MAS_DESKTOP_URL` | 桌面端连接已经运行的回环地址，桌面退出后独立后端继续运行 |
+
+远程访问使用 HTTPS 反向代理，保留请求的 `Host`，并转发 `/api/ui/v1/events` 的 WebSocket 升级。应用控制的是服务器上的脚本、目录和设备。
+
+账号认证插件 `@auto-mas/auto-mas-plugin-auth` 默认关闭。在「插件配置」保存账号和密码后启用，已打开的控制台会进入 `/login`。登录后返回原页面，可从顶栏退出。服务端仅保存加盐密码校验值。配置 `MAS_TOKEN` 且账号认证停用时，浏览器可用令牌登录。启用账号认证后，`MAS_TOKEN` 继续作为明确携带 Bearer 头的 API 客户端凭据。
+
+## 系统日志
+
+`@auto-mas/auto-mas-plugin-logger` 随 Web 控制台默认启用。在侧栏「系统日志」查看 Loader、HMR、WebUI 和插件发出的 Cordis 日志。页面支持按级别和来源或消息关键词筛选，也可以暂停刷新或关闭自动滚动。后端在内存保留最近 1,000 条，重启后从新进程的启动日志开始记录。
+
+插件可用 `ctx.logger('example').info('加载了 %d 个配置', count)` 写入系统日志。WebUI 沿用控制台认证，并遮盖常见凭据值。结构化参数和异常详情以占位文字呈现。专项脚本输出可在调度中心和运行历史查看。
+
+## 插件配置声明
+
+插件配置页按组展示插件名和运行状态，详情显示组件提供的服务和依赖。官方插件可按短名称或完整 npm 包名搜索，例如 `adapter-maa` 和 `@auto-mas/auto-mas-plugin-adapter-maa`。Cordis 插件导出 Schemastery `Config` 或 `schema` 后，控制台会根据声明渲染配置并把提交交给后端校验。第三方插件可以先点「读取配置声明」，载入模块并填写必填配置，再启用插件。启用中的插件保存后由 Cordis 重新应用配置。插件也可用 `UiRegistry.schemaForm(ctx, action, schema, handler)` 把同一套声明用于功能页的表单。
+
+```ts
+import Schema from 'schemastery'
+
+export const Config = Schema.intersect([
+  Schema.object({
+    endpoint: Schema.string().role('link').description('API 地址').required(),
+    token: Schema.string().role('secret').description('访问令牌'),
+    retry: Schema.boolean().default(false).description('是否重试'),
+  }).description('连接设置'),
+  Schema.union([
+    Schema.object({
+      retry: Schema.const(true).required(),
+      attempts: Schema.natural().min(1).max(10).default(3).role('slider'),
+    }),
+    Schema.object({}),
+  ]),
+])
+```
+
+可以为字段声明默认值、说明、隐藏或禁用、折叠、正则和范围，也可以组合对象、元组、字典、数组、单选和条件分支。转换函数由后端运行。密码已有值会保存在后端，浏览器将留空视为保留。相关接口见 [Schemastery](https://github.com/shigma/schemastery) 和 [Koishi 配置构型](https://koishi.chat/zh-CN/schema/)。
+
+路径可用 `Schema.string().role('path', { filters: ['.json', 'directory'], allowCreate: true })` 声明。仓库内部也提供 `server/schema.ts` 中等价的 `Schema.path()`。浏览器选择器提供文件名或目录名，控制台用名称查找 `MAS_WORK_ROOTS` 下的候选路径。确认后表单使用后端校验过的绝对路径。浏览器也可直接浏览后端目录，整个选择流程只提交路径。
+
+在插件配置树顶部打开「全局设置」，集中管理外观与语言、服务与访问、通知。`/settings` 仍可直接访问。控制台语言存于当前浏览器或桌面客户端，服务与访问可查看当前 Runtime 的监听地址、端口、数据目录及认证方式。
+
+插件可通过 `mas.ui` 的 `panel(ctx, pluginId, components, queries?, actions?)` 在自身详情中登记控件及操作。`pluginId` 使用插件列表中的 ID。设置插件提供可选的 `mas.settings` 服务，业务插件可在 `ctx.inject(['mas.settings'], scope => …)` 内调用 `section(scope, id, { title, description?, aliases?, pluginId?, order?, components })`。每个设置分组 ID 对应设置页顶部的一个标签，同组插件声明的控件会依次显示在该标签下方。进入 `/settings` 时直接展示第一个标签，可通过 `/settings?tab=<id>` 分享具体设置。旧链接 `/settings/<id>` 和已登记别名也能定位到对应标签。`order` 较小的分组排在前面。声明 `pluginId` 时，设置插件会将该插件面板移至对应标签，停用设置后则恢复到插件详情。Webhook 通知采用此方式，通知发送由其业务插件负责。
+
+### 插件业务页面
+
+常规配置由后端 Schema 生成表单。带侧边栏入口的插件可通过 `mas.ui` 注册业务页面，用自己的组件展示任务、列表和日志。导航、鉴权、路由和数据事件由控制台提供。
+
+声明式表格的布尔列可设为 `{ key: 'enabled', label: '启用', toggle: 'example.toggle' }`。查询应返回每行的 `id` 和布尔状态，开关会向操作发送 `{ id, value }`，其中 `value` 是要保存的目标状态。
+
+```js
+import { fileURLToPath } from 'node:url'
+
+export default {
+  inject: ['mas.ui'],
+  apply(ctx) {
+    const ui = ctx.get('mas.ui')
+    ui.client(ctx, 'example-workbench', {
+      root: fileURLToPath(new URL('./client/', import.meta.url)),
+      entry: 'index.js',
+    })
+    ui.scope(ctx, {
+      id: 'example-workbench',
+      path: '/example',
+      title: '示例工作台',
+      view: 'example-workbench',
+      components: [],
+    }, { 'example.summary': () => ({ count: 4 }) })
+  },
+}
+```
+
+浏览器入口导出 `mount(element, context)`，可挂载 Vue 应用或其他浏览器组件。入口及依赖需要构建成可直接由浏览器加载的 ES 模块。可用相对路径导入代码分块，通过 `new URL('./style.css', import.meta.url)` 加载该注册目录内的样式。建议样式限于插件容器。控制台通过同源接口读取这些资源，插件停用时撤销注册。
+
+```js
+export async function mount(element, { query, signal }) {
+  async function update() {
+    const { count } = await query('example.summary')
+    if (!signal.aborted) element.textContent = `任务数 ${count}`
+  }
+  await update()
+  return { update, dispose: () => element.replaceChildren() }
+}
+```
+
+`context` 还提供 `page`、`refresh`、`act(id, input)`、`navigate(href)` 和 `changed()`。数据刷新会调用可选的 `update()`，离开时取消查询并调用 `dispose()`。启用 HMR 时，重新构建浏览器模块或修改其样式会重新挂载当前插件页面。插件的浏览器组件使用当前控制台会话的权限，随信任的插件一起安装。
+
+### 主题插件
+
+在「插件配置 → theme」可以找到独立的 `theme-suzuran`（铃兰黄）。在「全局设置 → 外观与语言」选择主题和显示模式。预览只应用于当前标签页，保存后所有已连接的控制台都会更新。
+
+主题插件依赖 WebUI 提供的 `mas.theme` 服务，可注册 JSON 清单或使用相同结构的对象。将清单和图片随插件发布。
+
+```js
+import { fileURLToPath } from 'node:url'
+
+export default {
+  inject: ['mas.theme'],
+  apply(ctx) {
+    const root = fileURLToPath(new URL('./theme/', import.meta.url))
+    ctx.get('mas.theme').register(ctx, 'theme.json', { root })
+  },
+}
+```
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example",
+  "label": "示例",
+  "palettes": {
+    "light": { "primary": "#386650" },
+    "dark": { "primary": "#a3d4ae" }
+  },
+  "surfaces": {
+    "panel": { "blur": 14, "opacity": 0.86 },
+    "card": { "blur": 9, "opacity": 0.82 },
+    "inset": { "blur": 5, "opacity": 0.9 }
+  },
+  "assets": {
+    "brand.avatar": "avatar.png",
+    "brand.favicon": "favicon.png",
+    "nav.home": "icons/home.png",
+    "background.workspace": "images/pattern.webp"
+  }
+}
+```
+
+颜色使用 `#RRGGBB`，支持 `primary`、`background`、`surface`、`text`、`muted`、`border`、`sidebar`、`sidebar-text`、`sidebar-active`、`console`、`console-text`、`focus`、`success`、`warning` 和 `danger`。业务页可通过对应的 `--mas-*` 变量使用这些颜色。主题图片支持 PNG、JPEG、WebP 或 ICO，路径相对于已登记的主题目录。
+
+`background.workspace` 设置工作区背景图。`surfaces` 可分别配置主面板（`panel`）、普通卡片（`card`）和内嵌卡片（`inset`）。`blur` 为 0–32 像素，`opacity` 为 0–1 的底色不透明度。单独设置非零模糊时，底色不透明度默认为 0.85。缺省的层级沿用原有样式。业务插件可在卡片元素上加 `data-mas-surface`，值为相应层级。
+
+主题可用 `nav.<页面键>` 覆盖指定的侧栏图标，用 `page.<页面键>` 单独设置页面标题图标。WebUI 优先查找页面声明的 `themeIcon`，其次使用页面注册的 `id`。例如，概览页的图标键为 `home`，可用 `nav.home` 覆盖，旧主题的 `nav.dashboard` 也能继续使用。缺省或图片加载失败时显示页面默认图标。铃兰黄使用页面默认侧栏图标。开发模式下修改 JSON 清单或图片会触发外观刷新，停用插件会回收对应资源。
+
+## 运行引擎与调度节点
+
+所有托管经同一个执行器进入「准备模拟器和游戏 → 启动脚本 → 完成脚本 → 结束任务」。在「运行历史 → 查看详情」可查看阶段、状态和时间。流程失败或取消时，未开始的阶段标记为跳过，结束阶段仍处理已取得的资源。
+
+从「工作区」打开「模拟器管理」或「游戏管理」保存目标，再在托管配置中关联。模拟器管理等待 ADB 和 Android 启动完成，游戏管理支持 ADB 应用和 Windows/Linux 前台程序。管理器复用已运行的目标，并清理本次启动且可确认归属的进程。已有专项可以沿用原生程序的设备和游戏配置，运行步骤会显示「上游托管」。
+
+`mas.scripts` 管理保存的托管、账号及运行快照。通过 `scripts.run` 提交 `overrides.config` 或 `overrides.params` 可覆盖本次参数，系统保留保存的配置。明日方舟托管可在独立的「MAA 更新」插件配置运行前或运行后使用 `maa update --batch` 更新 MaaCore 和资源，两项默认关闭。
+
+Cordis 插件可订阅 `mas/run-stage` 获取阶段状态。需要执行有顺序保证的扩展可使用 `mas/before-script` 和 `mas/after-script`，后置钩子运行时设备锁仍然有效。旧的 `mas/run-finished` 在结束阶段和结果落库后触发。
+
+在「新建托管」中选择「Node.js 工作流节点」，填写本机模块和 JSON 输入，可加入队列或工作流。手工添加的模块以 AUTO-MASC 后端账户的权限运行，应使用受信任的本机代码。
+
+## 工作流与 Blockly 验收样例
+
+在仓库根目录构建 WebUI 并运行 `npm start`。如需与现有实例并行验证，请为新实例指定独立的 `MAS_DATA_DIR` 和 `MAS_PORT`。
+
+1. 在「Blockly 节点编辑器」输入节点名称，点击「插入示例」。示例会写一条日志并返回收到的输入。保存草稿，刷新后重新打开，点击「预览 Node.js」和「发布节点」。
+2. 打开「调度中心 → 工作流 → 新建工作流」，添加两个已发布节点，均选择刚发布的 `v1`。第一个命名为「生成数据」，输入使用固定 JSON `{"count":2}`。第二个命名为「读取数量」，输入来源选择「生成数据」，路径填 `/count`。
+3. 在画布上把「生成数据」的成功出口连到「读取数量」。也可以在节点属性中选择出口。保存并运行。运行详情中，先后检查第一个节点输出 `{"count":2}`、第二个节点输入和输出 `2`，以及两者的日志。
+4. 将第二个节点的路径改为 `/missing`，为它加一个失败出口并连到第三个已发布节点。给第三个节点配置固定输入 `{"recovered":true}`。保存后重跑，第二个节点应报告路径缺失，第三个节点输出 `{"recovered":true}`。
+5. 将工作流设为后端时间的下一分钟并保存，关闭浏览器。到时再次打开工作流历史，应看到一次定时执行。发布节点的新版本后，运行仍使用流程中保存的版本，直到在节点属性里选用新版本。恢复备份后，导入的定时规则保留时刻，可在核对后重新启用。
+
+使用 `node --test server/workflow-engine.test.ts server/workflow-blockly.test.ts` 可重复验证分支、账号、收尾、定时去重和备份恢复。运行 `npm run test:browser -- e2e/workflow.spec.ts e2e/blockly.spec.ts` 可验证工作流画布和 Blockly 发布。
+
+```js
+// example.mjs
+export default async function run({ input, signal, log }) {
+  signal.throwIfAborted()
+  log('开始执行节点')
+  return { result: Number(input.value) + 1 }
+}
+```
+
+## 插件与迁移
+
+- Cordis Loader 负责发行版组件的启动和停用。业务插件在服务作用域登记查询、动作及页面，Web 渲染器按声明呈现。自定义模块可放在数据目录的 `plugins/` 中，在插件中心登记后手动启用。
+- 托管管理先选择专项，再进入独立配置页。托管详情里管理账号。调度中心的「新建任务」选择本次托管或队列、运行起点和账号范围。新建队列在独立页面保存定时规则。
+- 游戏专项按上游入口独立注册。适用版本和运行条件见 [专项说明](../server/game-plugins/README.md)。线上市场发现 npm 包名为 `auto-mas-plugin-<名称>` 的插件，也支持 `@scope/auto-mas-plugin-<名称>`。发布时可加 `auto-mas-plugin` 关键词。安装使用固定版本和 SHA-512 校验。插件包应交付可直接导入的 JavaScript 和所需依赖，并在包清单声明入口。新安装的插件由用户单独启用。
+- 支持通用进程和 MaaFramework ProjectInterface V2 项目。MaaFramework 通过官方 `@maaxyz/maa-node` 在独立子进程运行。主机设备插件详情可检查 ADB，Windows 可使用 Win32 控制器。
+- 「游戏社区」按角色提供手动签到与北京时间每日签到。插件配置中可开启「启动时签到」。早期未分组的账号会归入同名用户，凭据卡片可拖拽排序。
+- 在「游戏社区 → 添加用户」保存后，按渠道添加社区凭据。每份凭据可关联该渠道下多个已绑定的游戏角色。添加角色时再选游戏并填写角色 UID 和区服，各角色有自己的签到计划。凭据表单可在独立标签页打开官网，已授权的凭据由用户回到控制台导入。
+- 库街区与皎皎角支持短信登录。完成人机验证后输入短信码，凭据由后端加密保存。皎皎角可用「一键同步角色」添加社区签到与《二重螺旋》游戏签到。塔吉多支持账号密码登录，后端加密保存登录凭据。相关协议参考 [Better-MAS-Tools](https://github.com/Lance0174/Better-MAS-Tools/tree/d6de12de9f7ddf9762c10422eef7d21288330b8b/app/tools)。
+- 森空岛的「一键同步角色」优先采用绑定信息中的渠道字段识别明日方舟官服和 B 服，缺少渠道字段时按 UID 判断。重新同步可以修正已有标签并保留该角色的签到计划。
+- 既有游戏角色的凭据会迁移到所属渠道，角色标识、计划和历史随原记录保留。可以在编辑角色时改用同渠道凭据，重复保存的旧凭据可在解绑角色后删除。
+- 「游戏信息」可查看原神、星穹铁道、绝区零、明日方舟、终末地和鸣潮的体力与日常进度，也可查看云原神剩余免费时长。查询失败会保留上次成功数据及其更新时间。通用备份不包含游戏社区账号与记录。
+- 米游社凭据卡片提供「米游币任务」，遇到人机验证后可在弹窗中继续。游戏社区还提供活动日历、终末地资料库和抽卡档案。终末地的小黑盒补录会标记四星占位与五星补名，支持按角色撤销。
+- 旧数据可在「插件配置」的「数据管理」中预览和导入。导入保留可识别的托管、账号、队列、计划、模拟器和游戏配置 ID 及关联，脚本路径可在对应托管详情查看。待核对的记录初始停用，旧运行历史可选导入。
+- 插件启用时可通过 `/mcp` 查询已配置的托管、队列、运行历史和日志，并启动或停止已有任务。配置 `MAS_TOKEN` 的实例使用 Bearer 令牌。
+- 基线功能的逐项实现及验证范围见 [功能对照](parity.md)。
+
+## 应用更新发布源
+
+将 AUTO-MASC 安装包及发行清单放在受信的 HTTPS 地址，在「应用更新」设置清单 URL。清单需要包含 `version` 和 `assets` 数组。每个 `assets` 项包含 `platform`、`arch`、`name`、`url`、`size`（字节）和 `sha256`（64 位十六进制字符）。`platform` 与 Node 的 `process.platform` 一致，如 `win32`、`darwin`、`linux`。`arch` 使用 `x64` 或 `arm64`。检查时会按宿主平台和版本选择安装包，文件大小和摘要核对通过后才提供下载。安装由用户关闭应用后运行对应安装包。
+
+## 验证
+
+```sh
+npm test
+npm run typecheck
+npm run build
+npx playwright install chromium
+npm run test:browser
+```
+
+浏览器测试可以用 `MAS_BROWSER_EXECUTABLE` 指向已安装的 Chromium 或 Edge。它使用临时数据目录，验证纯浏览器脚本执行以及桌面、平板和窄屏布局。
+
+Windows 桌面安装和覆盖升级的验收流程见桌面项目。 [桌面项目](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
