@@ -40,16 +40,6 @@
   "assets": {
     "brand.avatar": "avatar.jpg",
     "brand.favicon": "favicon.png",
-    "background.workspace": "workspace.webp",
-    "nav.dashboard": "dashboard.png",
-    "nav.scripts": "scripts.png",
-    "nav.emulators": "emulators.png",
-    "nav.games": "games.png",
-    "nav.scheduler": "scheduler.png",
-    "nav.plans": "plans.png",
-    "nav.history": "history.png",
-    "nav.plugins": "plugins.png",
-    "nav.settings": "settings.png",
-    "nav.community": "community.png"
+    "background.workspace": "workspace.webp"
   }
 }
