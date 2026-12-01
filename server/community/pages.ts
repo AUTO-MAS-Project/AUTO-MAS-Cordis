@@ -11,6 +11,8 @@ const accountBase = `${root}/accounts`
 const activityBase = `${root}/activity`
 const userBase = `${root}/users`
 const credentialsPath = `${root}/credentials`
+const calendarRoute = { id: 'community.calendar', path: `${root}/calendar`, title: '活动日历' }
+const calendarAccess = { routeId: calendarRoute.id }
 const title = '游戏社区'
 const idOf = (input: Input) => text(input, 'id', '账号 ID')
 const accountHref = (id: string) => `${accountBase}/${encodeURIComponent(id)}`
@@ -315,7 +317,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     id: 'community', path: root, title, icon: 'community',
     description: '按平台凭据管理名下多游戏与多区服角色，集中查看每日签到与实时便笺。',
     view: 'builtin:community',
-    links: [{ label: '活动日历', href: `${root}/calendar` }, { label: '抽卡档案', href: `${root}/archives` },
+    links: [{ label: calendarRoute.title, href: calendarRoute.path }, { label: '抽卡档案', href: `${root}/archives` },
       { label: '终末地资料库', href: `${root}/endfield` }, { label: '添加用户', href: `${userBase}/new` }],
     components: [],
   }, {
@@ -460,6 +462,11 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       const result = await community.refreshActivity(idOf(input))
       return { status: result.status, time: result.time, message: result.status === 'success' ? '游戏信息已更新' : '已记录游戏信息更新结果' }
     },
+  }, {
+    queries: {
+      'community.calendar.games': calendarAccess,
+      'community.calendar.events': calendarAccess,
+    },
   })
 
   if (community.gachaEnabled) registry.scope(ctx, {
@@ -476,11 +483,16 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     },
   })
 
-  registry.pageRoutes(ctx, path => {
-    if (path === `${root}/calendar`) return {
-      id: 'community-calendar', path, nav: false, parent: root, title: '活动日历', icon: 'calendar',
+  registry.pageRoutes(ctx, (path, actor) => {
+    if (path !== calendarRoute.path) return
+    const delegated = actor?.role === 'user'
+    return {
+      id: 'community-calendar', path, nav: delegated, parent: delegated ? undefined : root, title: calendarRoute.title, icon: 'calendar',
       view: 'builtin:community-calendar', components: [],
     }
+  }, { routes: [calendarRoute], match: path => path === calendarRoute.path ? calendarAccess : undefined })
+
+  registry.pageRoutes(ctx, path => {
     if (path === `${root}/archives`) return {
       id: 'community-archives', path, nav: false, parent: root, title: '抽卡档案', icon: 'community',
       view: 'builtin:community-archives', components: [],
