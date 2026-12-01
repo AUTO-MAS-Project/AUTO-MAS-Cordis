@@ -315,14 +315,20 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     id: 'community', path: root, title, icon: 'community',
     description: '按平台凭据管理名下多游戏与多区服角色，集中查看每日签到与实时便笺。',
     view: 'builtin:community',
-    links: [{ label: '抽卡档案', href: `${root}/archives` }, { label: '添加用户', href: `${userBase}/new` }],
+    links: [{ label: '活动日历', href: `${root}/calendar` }, { label: '抽卡档案', href: `${root}/archives` },
+      { label: '终末地资料库', href: `${root}/endfield` }, { label: '添加用户', href: `${userBase}/new` }],
     components: [],
   }, {
     'community.workbench': workbench,
+    'community.calendar.games': () => community.calendar.games(),
+    'community.calendar.events': input => community.calendar.get(text(input, 'game', '游戏')),
     'community.archive.games': () => [...archiveGames].map(([id, label]) => ({ id, label })),
     'community.archive.list': input => community.archive.list(text(input, 'game', '游戏'), text(input, 'uid', '角色 UID', false),
       text(input, 'pool', '卡池', false), Math.max(1, Number.isInteger(input.page) ? Number(input.page) : 1)),
     'community.archive.export': input => community.archive.export(text(input, 'game', '游戏'), text(input, 'uid', '角色 UID', false)),
+    'community.endfield.status': () => community.wiki.status(),
+    'community.endfield.search': input => community.wiki.search(text(input, 'query', '关键词', false), text(input, 'kind', '分类', false),
+      Math.max(1, Number.isInteger(input.page) ? Number(input.page) : 1)),
     'community.list': () => community.list(),
     'community.users': () => community.users().map(user => ({ ...user, providerSummary: user.providers.join('、') })),
     'community.credentials': input => community.credentials(text(input, 'userId', '用户 ID', false) || undefined),
@@ -392,6 +398,7 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     'community.archive.heybox-revoke': input => community.archive.revokeHeybox(text(input, 'uid', '终末地角色 UID')),
     'community.archive.fetch': input => community.syncGachaLink(text(input, 'game', '游戏'), text(input, 'source', '官方抽卡链接'),
       text(input, 'uid', '角色 UID', false), Number(input.timezone ?? 8), Number(input.pages ?? 20)),
+    'community.endfield.sync': () => community.wiki.sync(),
     'community.credential.sync-roles': async input => {
       const result = await community.syncCredentialRoles(text(input, 'id', '凭据 ID'))
       if (result.added > 0 || result.updated > 0) publish()
@@ -470,10 +477,18 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
   })
 
   registry.pageRoutes(ctx, path => {
+    if (path === `${root}/calendar`) return {
+      id: 'community-calendar', path, nav: false, parent: root, title: '活动日历', icon: 'calendar',
+      view: 'builtin:community-calendar', components: [],
+    }
     if (path === `${root}/archives`) return {
       id: 'community-archives', path, nav: false, parent: root, title: '抽卡档案', icon: 'community',
       view: 'builtin:community-archives', components: [],
       links: community.gachaEnabled ? [{ label: '明日方舟寻访记录', href: `${root}/gacha` }] : [],
+    }
+    if (path === `${root}/endfield`) return {
+      id: 'community-endfield', path, nav: false, parent: root, title: '终末地资料库', icon: 'community',
+      view: 'builtin:community-endfield', components: [],
     }
     if (path === credentialsPath) return {
       id: 'community-credentials', path, nav: false, parent: root, title: '账号与凭据', icon: 'community',

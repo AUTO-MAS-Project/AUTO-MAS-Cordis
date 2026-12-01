@@ -37,7 +37,8 @@ export function providerObject(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
 
-export async function readProviderJsonWithHeaders(context: ProviderContext, url: string | URL, init: RequestInit = {}) {
+export async function readProviderJsonWithHeaders(context: ProviderContext, url: string | URL, init: RequestInit = {},
+  limit = 2 * 1024 * 1024, decode: (source: string) => unknown = JSON.parse) {
   let response: Response
   try {
     response = await context.request(url, { ...init, redirect: 'error', signal: AbortSignal.any([context.signal, AbortSignal.timeout(15000)]) })
@@ -60,13 +61,13 @@ export async function readProviderJsonWithHeaders(context: ProviderContext, url:
       const { value, done } = await reader.read()
       if (done) break
       size += value.byteLength
-      if (size > 2 * 1024 * 1024) {
+      if (size > limit) {
         await reader.cancel().catch(() => undefined)
         throw new ProviderError('社区接口响应过大')
       }
       chunks.push(value)
     }
-    const source: unknown = JSON.parse(Buffer.concat(chunks, size).toString('utf8'))
+    const source = decode(Buffer.concat(chunks, size).toString('utf8'))
     if (!source || Array.isArray(source) || typeof source !== 'object') throw new Error()
     return { payload: providerObject(source), headers: response.headers }
   } catch (error) {
@@ -76,6 +77,6 @@ export async function readProviderJsonWithHeaders(context: ProviderContext, url:
   } finally { reader.releaseLock() }
 }
 
-export async function readProviderJson(context: ProviderContext, url: string | URL, init: RequestInit = {}) {
-  return (await readProviderJsonWithHeaders(context, url, init)).payload
+export async function readProviderJson(context: ProviderContext, url: string | URL, init: RequestInit = {}, limit?: number, decode?: (source: string) => unknown) {
+  return (await readProviderJsonWithHeaders(context, url, init, limit, decode)).payload
 }

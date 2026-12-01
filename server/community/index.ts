@@ -6,6 +6,8 @@ import { Schema } from '../schema.ts'
 import type { Row, Store } from '../storage.ts'
 import { cloudGenshinProvider } from './cloud-genshin.ts'
 import { ArknightsGacha } from './arknights-gacha.ts'
+import { CommunityCalendar } from './calendar.ts'
+import { EndfieldWiki } from './endfield-wiki.ts'
 import { GachaArchive } from './gacha-archive.ts'
 import { fetchGachaLink } from './gacha-links.ts'
 import { discoverJiaojiaojiaoRoles, jiaojiaojiaoProviders, jiaojiaojiaoSmsProvider } from './jiaojiaojiao.ts'
@@ -119,7 +121,9 @@ export class CommunitySignIn {
   private readonly reading = new Map<string, Promise<ActivityRecord>>()
   private readonly qrSessions = new Map<string, QrSession>()
   readonly sms: CommunitySmsLogin
+  readonly calendar: CommunityCalendar
   readonly archive: GachaArchive
+  readonly wiki: EndfieldWiki
   private readonly missions = new MiyousheMissions()
   private readonly missionRuns = new Map<string, Promise<MissionResult>>()
   private archiveFetch?: Promise<unknown>
@@ -137,7 +141,9 @@ export class CommunitySignIn {
     this.request = request
     this.clock = clock
     this.pause = pause
+    this.calendar = new CommunityCalendar(store, () => this.providerContext())
     this.archive = new GachaArchive(store)
+    this.wiki = new EndfieldWiki(store, () => this.providerContext())
     this.sms = new CommunitySmsLogin(() => this.providerContext(), (channelId, target, credential, signal) => {
       if (target.id && this.credentialRecord(target.id).channelId !== channelId) throw new Error('该凭据已更换社区渠道')
       return this.saveCredential({ ...target, channelId, credential }, signal)
@@ -891,7 +897,7 @@ export class CommunitySignIn {
     const qrPolls = [...this.qrSessions.values()].map(session => session.polling).filter(Boolean)
     this.qrSessions.clear()
     await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping, this.manualBatch,
-      this.gacha.settle(), this.sms.close(), this.archiveFetch,
+      this.gacha.settle(), this.calendar.settle(), this.wiki.settle(), this.sms.close(), this.archiveFetch,
       ...this.passwordLogins.values(), ...this.missionRuns.values(), ...qrPolls])
   }
 }

@@ -37,7 +37,8 @@ const clients = {
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
   logger: { logger: 'LoggerPage' },
   community: { community: 'CommunityPage', 'community-qr': 'CommunityQrPage', 'community-gacha': 'CommunityGachaPage',
-    'community-sms': 'CommunitySmsPage', 'community-archives': 'CommunityArchivesPage' },
+    'community-sms': 'CommunitySmsPage', 'community-calendar': 'CommunityCalendarPage', 'community-archives': 'CommunityArchivesPage',
+    'community-endfield': 'CommunityEndfieldPage' },
   'notification-qqbot': { 'notification-qqbot': 'QqBotPage' },
 }
 

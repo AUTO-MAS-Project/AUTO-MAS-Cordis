@@ -34,7 +34,9 @@
       "community-qr",
       "community-gacha",
       "community-sms",
-      "community-archives"
+      "community-calendar",
+      "community-archives",
+      "community-endfield"
     ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",
