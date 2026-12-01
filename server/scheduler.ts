@@ -52,6 +52,7 @@ class QueuePreflightError extends Error {
 }
 
 export class Scheduler {
+  readonly supportsGuardedManualStart = true
   private store: Store
   private runner: Runner
   private scripts?: ScriptManager
@@ -161,12 +162,14 @@ export class Scheduler {
     return { id: queue.id }
   }
 
-  async start(queue: Queue, scope: RunScope = {}): Promise<{ id: string }> {
-    await this.dispatch(queue, scope)
+  async start(queue: Queue, scope: RunScope = {}, mayStart?: () => boolean): Promise<{ id: string }> {
+    if (mayStart?.() === false) throw new Error('当前账号没有立即运行此托管的权限')
+    await this.dispatch(queue, scope, undefined, mayStart)
     return { id: queue.id }
   }
 
-  private dispatch(queue: Queue, scope: RunScope, { now, triggers, reserve }: DispatchContext = { now: new Date(), triggers: ['manual'] }): Promise<void> {
+  private dispatch(queue: Queue, scope: RunScope, { now, triggers, reserve }: DispatchContext = { now: new Date(), triggers: ['manual'] },
+    mayStart?: () => boolean): Promise<void> {
     if (this.closing) throw new Error('调度正在退出')
     if (this.runner.startsPaused) throw new Error('插件正在热重载，请稍后运行队列')
     if (this.active.has(queue.id)) throw new Error('队列已在运行')
@@ -193,11 +196,15 @@ export class Scheduler {
     const controller = new AbortController()
     const checked = Promise.resolve().then(async () => {
       const blocked = (await this.inspect(plan, controller.signal)).filter(row => row.status === 'blocked')
+      if (mayStart?.() === false) {
+        controller.abort()
+        throw new Error('当前账号没有立即运行此托管的权限')
+      }
       if (blocked.length) throw new QueuePreflightError(blocked)
     })
     const execute = checked.then(async () => {
       for (const { script, result } of tasks) {
-        if (this.closing || controller.signal.aborted) break
+        if (this.closing || controller.signal.aborted || mayStart?.() === false) break
         try {
           const task = this.runner.start(script)
           Object.assign(result, { id: task.run.id, status: 'running' })

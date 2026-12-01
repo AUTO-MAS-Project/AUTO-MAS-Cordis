@@ -246,6 +246,7 @@ async function runMaa(script: Script, options: RunOptions) {
 export const maa: AdapterSpec = {
   id: 'maa', title: '明日方舟 · maa-cli', group: '游戏专项',
   description: '使用 maa-cli 和 MaaCore 执行账号的任务配置。',
+  hostedAccountFields: ['taskSettings'],
   scriptFields: [
     { key: 'command', label: 'maa-cli 可执行文件（可留空使用 PATH）', kind: 'hostpath' },
     { key: 'configRoot', label: 'maa-cli 配置目录（可选）', kind: 'hostpath', directory: true },

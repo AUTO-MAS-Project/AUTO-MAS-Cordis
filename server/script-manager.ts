@@ -6,6 +6,7 @@ import { AdapterCatalog, optionalText, textList, type AdapterSpec } from './adap
 import { managedEmulator } from './emulator-managers.ts'
 import { forAccount, targetsFor, type Account, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
+import { mergeHostedMaaSettings, readHostedMaaSettings } from './game-plugins/maa-managed-tasks.ts'
 import { starwardSettings } from './starward.ts'
 import { Store } from './storage.ts'
 import { mumuIndex, selectedMumuInstance, type EmulatorProfile, type GameProfile } from './targets.ts'
@@ -270,6 +271,61 @@ export class ScriptManager {
     })
     const validation = spec.validateAccount?.(configuredScript, accountConfig)
     return validation ? validation.then(() => saveIfUnchanged(accountConfig)) : save(accountConfig)
+  }
+
+  hostedAccountFields(script: Script): Field[] {
+    const spec = this.adapters.get(script.adapter)
+    return (spec?.accountFields ?? []).filter(field => spec?.hostedAccountFields?.includes(field.key)
+      && !field.source && !protectedFields.has(field.key) && ['boolean', 'select', 'maa-task-settings'].includes(field.kind ?? ''))
+  }
+
+  hostedAccountValues(fields: Field[], account: Account): Input {
+    const config = record(account.accountConfig) ? account.accountConfig : {}
+    const initial: Input = {}
+    for (const field of fields) {
+      const value = config[field.key]
+      if (field.kind === 'boolean' && typeof value === 'boolean') initial[field.key] = value
+      else if (field.kind === 'select' && field.options?.some(option => option.value === value)) initial[field.key] = value
+      else if (field.kind === 'maa-task-settings' && value !== undefined) {
+        try { initial[field.key] = readHostedMaaSettings(value) }
+        catch { continue }
+      }
+    }
+    return initial
+  }
+
+  async saveHostedAccount(scriptId: string, accountId: string, values: Input, authorize: () => void) {
+    authorize()
+    const script = this.requireScript(scriptId)
+    const account = this.getAccount(accountId)
+    if (!account || account.scriptId !== script.id) throw new Error('账号不属于该托管')
+    const spec = this.requireAdapter(script.adapter)
+    const fields = this.hostedAccountFields(script)
+    for (const [key, value] of Object.entries(values)) {
+      const field = fields.find(item => item.key === key)
+      if (!field || !overrideValue(field, value)) throw new Error('包含不可编辑或无效的业务参数')
+    }
+    if (!Object.keys(values).length) return
+    const plan = account.planId ? this.store.get('plans', account.planId) : undefined
+    const configuredScript = plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script
+    const previous = record(account.accountConfig) ? account.accountConfig : {}
+    const updated = { ...previous }
+    for (const field of fields) {
+      if (!Object.hasOwn(values, field.key)) continue
+      const value = values[field.key]
+      updated[field.key] = field.kind === 'maa-task-settings'
+        ? mergeHostedMaaSettings(value === '' ? undefined : value, previous[field.key]) : value
+    }
+    const config = spec.prepareAccount ? await spec.prepareAccount(configuredScript, updated, previous) : updated
+    await spec.validateAccount?.(configuredScript, config)
+    this.store.transaction(() => {
+      authorize()
+      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(accountId)) !== JSON.stringify(account) ||
+          (account.planId && JSON.stringify(this.store.get('plans', account.planId)) !== JSON.stringify(plan))) {
+        throw new Error('托管、账号或计划已变化，请重新加载后保存')
+      }
+      this.store.put<Account>('accounts', { ...account, accountConfig: config })
+    })
   }
 
   toggleAccount(id: string, enabled?: boolean) {

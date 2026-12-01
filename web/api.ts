@@ -138,7 +138,7 @@ async function request<T>(path: string, body?: unknown, signal?: AbortSignal): P
   const result = await response.json().catch(() => null)
 
   if (!response.ok || typeof result?.error === 'string') {
-    if (response.status === 401 && path !== '/api/auth') {
+    if (response.status === 401 && path !== '/api/auth' && !signal?.aborted) {
       window.dispatchEvent(new Event('cordis-auth-required'))
     }
     throw new ApiError(response.status, result?.error ?? `请求失败（HTTP ${response.status}）`)
@@ -154,6 +154,7 @@ export type AuthStatus = {
   required: boolean
   authenticated: boolean
   methods?: { password: boolean; token: boolean }
+  principal?: { role: 'admin' | 'user'; userId?: string; username?: string }
 }
 
 export async function authStatus() {

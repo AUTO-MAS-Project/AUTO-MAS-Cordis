@@ -27,6 +27,9 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS run_start ON entries (
         unixepoch(json_extract(value, '$.started'), 'subsec') DESC
+      ) WHERE collection = 'runs';
+      CREATE INDEX IF NOT EXISTS run_script_start ON entries (
+        json_extract(value, '$.scriptId'), unixepoch(json_extract(value, '$.started'), 'subsec') DESC
       ) WHERE collection = 'runs'`)
     } catch (error) {
       this.lease.close()
@@ -34,10 +37,11 @@ export class Store {
     }
   }
 
-  recentRuns<T extends Row>(): T[] {
-    return this.db.prepare(`SELECT value FROM entries WHERE collection = 'runs'
+  recentRuns<T extends Row>(scriptId?: string): T[] {
+    const scriptFilter = scriptId === undefined ? '' : "AND json_extract(value, '$.scriptId') = ?"
+    return this.db.prepare(`SELECT value FROM entries WHERE collection = 'runs' ${scriptFilter}
       ORDER BY unixepoch(json_extract(value, '$.started'), 'subsec') DESC, rowid DESC LIMIT 200`)
-      .all().map(row => JSON.parse(String(row.value)))
+      .all(...(scriptId === undefined ? [] : [scriptId])).map(row => JSON.parse(String(row.value)))
   }
 
   list<T extends Row = Row>(collection: string): T[] {

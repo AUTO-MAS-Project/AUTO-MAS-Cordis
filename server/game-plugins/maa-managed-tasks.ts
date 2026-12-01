@@ -108,6 +108,18 @@ export function normalizeManagedMaaSettings(settings: unknown): string {
   return JSON.stringify(readSettings(settings))
 }
 
+export function readHostedMaaSettings(settings: unknown): string {
+  const { StartUp, ...business } = readSettings(settings)
+  return JSON.stringify(business)
+}
+
+export function mergeHostedMaaSettings(settings: unknown, previous: unknown): string {
+  const business = readSettings(settings)
+  if (business.StartUp) throw new Error('开始唤醒设置由管理员维护')
+  const { StartUp } = readSettings(previous)
+  return JSON.stringify({ ...(StartUp ? { StartUp } : {}), ...business })
+}
+
 function legacyNumber(value: unknown): unknown {
   return typeof value === 'string' && /^-?\d+$/u.test(value) ? Number(value) : value
 }

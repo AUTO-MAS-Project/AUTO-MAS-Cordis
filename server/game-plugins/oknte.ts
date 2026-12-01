@@ -45,6 +45,7 @@ export async function oknteNativeConfiguration(input: Input): Promise<NativeConf
 export const oknte: AdapterSpec = {
   id: 'oknte', title: '异环 · OK-NTE 独立本体日常 CLI', group: '游戏专项', supports: windowsOnly,
   description: '用官方 standalone body 的日常入口运行。客户端和日常任务沿用 OK-NTE 配置。',
+  hostedAccountFields: ['taskIndex'],
   scriptFields: [executableField('独立本体 ok-nte.exe（同目录有 _internal）')],
   accountFields: [
     { key: 'taskIndex', label: '本账号执行的任务', kind: 'select', options: tasks.map(({ value, label }) => ({ value, label })), default: '2' },

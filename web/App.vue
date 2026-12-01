@@ -20,7 +20,9 @@ const PluginManager = defineAsyncComponent(() => import('./PluginManager.vue'))
 const PluginClientPage = defineAsyncComponent(() => import('./PluginClientPage.vue'))
 const SetupWizard = pluginViews.get('builtin:setup')
 const pages = ref<Page[]>([])
-const setupPage = computed(() => pages.value.find(page => page.id === 'setup' && page.view === 'builtin:setup'))
+const principal = shallowRef<AuthStatus['principal']>()
+const delegated = computed(() => principal.value?.role === 'user')
+const setupPage = computed(() => delegated.value ? undefined : pages.value.find(page => page.id === 'setup' && page.view === 'builtin:setup'))
 const currentPage = ref<Page>()
 const pageView = computed(() => currentPage.value?.view ? pluginViews.get(currentPage.value.view) : undefined)
 const parentRoute = ref<Page>()
@@ -28,7 +30,7 @@ const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
 const navigationPages = computed(() => pages.value.filter(page => page.nav !== false))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
-const homePage = computed(() => navigationPages.value.find(page => page.id === 'dashboard') ?? navigationPages.value[0])
+const homePage = computed(() => navigationPages.value.find(page => page.id === (delegated.value ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
 const pageWidgets = computed(() => currentPage.value?.components.filter(widget =>
   currentPage.value?.id !== 'plugins' || !widget.action || !legacyPluginForms.has(widget.action)) ?? [])
@@ -67,8 +69,8 @@ function externalHttps(href: string) {
   }
 }
 const groups = computed(() => {
-  const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
-  const system = ['plugins', 'market', 'logger', 'settings']
+  const workbench = ['my-hosted', 'dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
+  const system = ['plugins', 'market', 'logger', 'settings', 'access']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
     { title: '系统', pages: system.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
@@ -133,9 +135,12 @@ let pageRequest: AbortController | undefined
 let socket: WebSocket | undefined
 let reconnectTimer: number | undefined
 let refreshTimer: number | undefined
+let pollTimer: number | undefined
 let reconnectDelay = 1000
 let appearanceWriteVersion = 0
 let desktopLocaleLoaded = false
+let authVersion = 0
+let disposed = false
 
 function pageIconAsset(page: Page, kind: 'nav' | 'page') {
   const key = page.themeIcon ?? (page.id === 'queues' ? 'scheduler' : page.id)
@@ -291,7 +296,7 @@ function canonicalLocation(page: Page, requested: URL, legacy?: Page) {
 
 async function loadPages(navigation = false) {
   if (needsLogin.value) return
-  const replacement = canonicalPluginRoute(location.value)
+  const replacement = !delegated.value && canonicalPluginRoute(location.value)
   if (replacement) replaceLocation(replacement)
   pageRequest?.abort()
   const controller = new AbortController()
@@ -325,9 +330,12 @@ async function loadPages(navigation = false) {
       refreshVersion.value++
       return
     }
-    if (location.value.pathname === '/setup') replaceLocation('/')
+    if (!delegated.value && location.value.pathname === '/setup') replaceLocation('/')
+    const home = homePage.value && pageHref(homePage.value)
+    const delegatedHome = delegated.value && home ? home : undefined
+    const legacy = legacyPage(location.value, loaded)
+    if (delegatedHome && !legacy && location.value.pathname === '/') replaceLocation(delegatedHome)
     const requested = location.value
-    const legacy = legacyPage(requested, loaded)
     let path = legacy ? pageHref(legacy) : requested.pathname
     const tab = requested.searchParams.get('tab')
     if ((path === '/settings' || path === '/settings/') && tab !== null) {
@@ -346,8 +354,17 @@ async function loadPages(navigation = false) {
       } else parentRoute.value = undefined
     } catch (error) {
       if (controller.signal.aborted) return
-      if (!(error instanceof ApiError) || error.status !== 404) throw error
-      if (path === '/notifications' || path === '/settings/notifications') {
+      if (!(error instanceof ApiError) || error.status !== 404 && !(delegated.value && error.status === 403)) throw error
+      if (delegated.value) {
+        currentPage.value = undefined
+        parentRoute.value = undefined
+        if (delegatedHome && path !== delegatedHome) {
+          const fallback = await getPage(delegatedHome, controller.signal)
+          if (controller.signal.aborted) return
+          currentPage.value = fallback
+          replaceLocation(pageHref(fallback))
+        }
+      } else if (path === '/notifications' || path === '/settings/notifications') {
         currentPage.value = await getPage('/plugins', controller.signal)
         if (controller.signal.aborted) return
         replaceLocation('/plugins?plugin=notifications')
@@ -389,7 +406,7 @@ function refreshSoon() {
 }
 
 function connectEvents() {
-  if (needsLogin.value || socket) return
+  if (disposed || needsLogin.value || delegated.value || socket) return
   const stream = new WebSocket(eventsUrl())
   socket = stream
   stream.addEventListener('open', () => {
@@ -423,11 +440,28 @@ function connectEvents() {
   })
 }
 
-function stopEvents() {
+function connectUpdates() {
+  if (disposed || needsLogin.value) return
+  if (!delegated.value) {
+    connectEvents()
+    return
+  }
+  if (pollTimer === undefined) {
+    pollTimer = window.setTimeout(async () => {
+      pollTimer = undefined
+      await refreshAuth(false, true)
+      connectUpdates()
+    }, 5000)
+  }
+}
+
+function stopUpdates() {
   window.clearTimeout(reconnectTimer)
   window.clearTimeout(refreshTimer)
+  window.clearTimeout(pollTimer)
   reconnectTimer = undefined
   refreshTimer = undefined
+  pollTimer = undefined
   const stream = socket
   socket = undefined
   stream?.close()
@@ -448,19 +482,25 @@ function leaveLogin() {
   replaceLocation(target && target.pathname !== '/login' ? target.href : '/')
 }
 
-function lockConsole() {
-  if (!needsLogin.value) {
-    shellError.value = ''
-    ElMessage.closeAll()
-  }
-  stopEvents()
+function clearPageState() {
   pageRequest?.abort()
   updateAppearance()
   pages.value = []
   catalogReady.value = false
   currentPage.value = undefined
   parentRoute.value = undefined
+  notFound.value = false
   serviceAvailable.value = false
+}
+
+function lockConsole() {
+  if (!needsLogin.value) {
+    shellError.value = ''
+    ElMessage.closeAll()
+  }
+  stopUpdates()
+  clearPageState()
+  principal.value = undefined
   needsLogin.value = true
   mobileNav.value = false
   routeToLogin()
@@ -469,21 +509,36 @@ function lockConsole() {
 function applyAuth(status: AuthStatus) {
   passwordMode.value = status.methods?.password === true
   authRequired.value = status.required
-  if (status.required && !status.authenticated) lockConsole()
-  else {
-    needsLogin.value = false
-    leaveLogin()
+  if (status.required && !status.authenticated) {
+    lockConsole()
+    return false
   }
+  const previous = principal.value
+  const changed = previous?.role !== status.principal?.role || previous?.userId !== status.principal?.userId
+  if (changed) {
+    stopUpdates()
+    clearPageState()
+  }
+  principal.value = status.principal
+  needsLogin.value = false
+  leaveLogin()
+  return changed
 }
 
-async function refreshAuth(reconnect = true) {
+async function refreshAuth(reconnect = true, refreshPage = false) {
+  if (signingIn.value || signingOut.value) return
+  const request = ++authVersion
   try {
     const before = needsLogin.value
-    applyAuth(await authStatus())
-    if (before && !needsLogin.value) await loadPages()
-    if (!needsLogin.value && reconnect) connectEvents()
+    const status = await authStatus()
+    if (request !== authVersion || disposed) return
+    const changed = applyAuth(status)
+    if (!needsLogin.value && (before || changed || refreshPage && !pageRequest)) await loadPages()
+    if (reconnect) connectUpdates()
   } catch (error) {
-    if (needsLogin.value) shellError.value = errorMessage(error)
+    if (request !== authVersion || disposed) return
+    if (needsLogin.value || refreshPage) shellError.value = errorMessage(error)
+    if (refreshPage) serviceAvailable.value = false
   }
 }
 
@@ -493,13 +548,16 @@ function requireLogin() {
 }
 
 async function initialize() {
+  const request = ++authVersion
   pending.value = true
   shellError.value = ''
   try {
-    applyAuth(await authStatus())
+    const status = await authStatus()
+    if (request !== authVersion || disposed) return
+    applyAuth(status)
     if (needsLogin.value) return
     await loadPages()
-    connectEvents()
+    connectUpdates()
   } catch (error) {
     shellError.value = errorMessage(error)
   } finally {
@@ -511,6 +569,7 @@ async function initialize() {
 async function signIn() {
   if (!canSignIn.value || signingIn.value) return
   signingIn.value = true
+  authVersion++
   shellError.value = ''
   try {
     const result = await authenticate(passwordMode.value ? { username: username.value.trim(), password: password.value } : { token: token.value })
@@ -519,7 +578,7 @@ async function signIn() {
     applyAuth(result)
     if (needsLogin.value) return
     await loadPages()
-    connectEvents()
+    connectUpdates()
   } catch (error) {
     shellError.value = errorMessage(error)
   } finally {
@@ -530,6 +589,7 @@ async function signIn() {
 async function handleSignOut() {
   if (signingOut.value) return
   signingOut.value = true
+  authVersion++
   try {
     applyAuth(await signOut())
   } catch (error) {
@@ -550,6 +610,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  disposed = true
   tableLayout.removeEventListener('change', changeTableLayout)
   systemColor.removeEventListener('change', changeSystemColor)
   window.removeEventListener('hashchange', changeLocation)
@@ -557,7 +618,7 @@ onUnmounted(() => {
   window.removeEventListener('keydown', closeMenu)
   window.removeEventListener('cordis-auth-required', requireLogin)
   pageRequest?.abort()
-  stopEvents()
+  stopUpdates()
   applyTheme(resolveTheme(undefined, undefined, false))
   restoreFavicon()
 })

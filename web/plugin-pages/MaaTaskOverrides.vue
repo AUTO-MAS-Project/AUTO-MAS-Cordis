@@ -8,7 +8,7 @@ type Task = { key: string; label: string; fields: TaskField[]; note?: string }
 type TaskSettings = { tasks: Task[]; legacy?: boolean }
 type Settings = Record<string, Record<string, FieldValue>>
 
-const props = defineProps<{ scriptId: string; accountId?: string; modelValue?: string }>()
+const props = defineProps<{ scriptId: string; accountId?: string; businessOnly?: boolean; modelValue?: string }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const settings = ref<TaskSettings>()
@@ -42,7 +42,7 @@ function readSettings(value?: string): Settings | null {
   return null
 }
 
-watch(() => [props.scriptId, props.accountId] as const, async ([scriptId, accountId], _, onCleanup) => {
+watch(() => [props.scriptId, props.accountId, props.businessOnly] as const, async ([scriptId, accountId, businessOnly], _, onCleanup) => {
   const request = new AbortController()
   onCleanup(() => request.abort())
   settings.value = undefined
@@ -50,7 +50,7 @@ watch(() => [props.scriptId, props.accountId] as const, async ([scriptId, accoun
   loading.value = true
   saved = draft.value ?? {}
   try {
-    const result = await query('maa.task.settings', { scriptId, accountId }, request.signal)
+    const result = await query('maa.task.settings', { scriptId, accountId, businessOnly: businessOnly === true }, request.signal)
     if (request.signal.aborted) return
     if (!isRecord(result) || !Array.isArray(result.tasks)) {
       error.value = '无法读取 MAA 任务设置。'

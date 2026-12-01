@@ -6,10 +6,21 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
+import type { AccessPrincipal, AccessRequirement } from './access.ts'
 
 export type Input = Record<string, unknown>
-type Handler = (input: Input) => unknown | Promise<unknown>
+type Handler = (input: Input, actor?: AccessPrincipal, isCurrent?: () => boolean) => unknown | Promise<unknown>
 type Registration = [Map<string, unknown>, string, unknown]
+export type UiGuard<T> = AccessRequirement | ((input: T) => AccessRequirement | undefined)
+export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean }
+export type DelegatedRoute = { id: string; path: string; title: string }
+type ScopeAccess = {
+  page?: AccessRequirement
+  queries?: Record<string, UiGuard<Input>>
+  actions?: Record<string, UiGuard<Input>>
+}
+type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
+type ResolverAccess = { match: (path: string) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
 export type Field = { key: string; label: string; kind?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
 export type TableColumn = { key: string; label: string; toggle?: string }
@@ -37,18 +48,25 @@ const assets = new Map(Object.entries({
 }))
 const assetSegment = /^[\w-][\w.-]*$/
 const viewId = /^(?:builtin:)?[\w-][\w.-]*$/u
-type ClientView = { root: string; entry: string; revision: string }
+type ClientView = { root: string; entry: string; revision: string; access?: AccessRequirement }
 
 export { DownloadFile } from './download.ts'
 
 export class UiRegistry {
+  readonly supportsDelegatedAccess = true
   pages = new Map<string, Page>()
   queries = new Map<string, Handler>()
   actions = new Map<string, Handler>()
-  downloads = new Map<string, (params: URLSearchParams) => unknown>()
+  downloads = new Map<string, (params: URLSearchParams, actor?: AccessPrincipal) => unknown>()
   panels = new Map<string, Component[]>()
-  routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input) => Promise<void>>()
-  private resolvers = new Set<(path: string) => Page | undefined>()
+  routes = new Map<string, (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>>()
+  private resolvers = new Map<PageResolver, ResolverAccess | undefined>()
+  private readonly pageAccess = new Map<string, AccessRequirement>()
+  private readonly queryAccess = new Map<string, UiGuard<Input>>()
+  private readonly actionAccess = new Map<string, UiGuard<Input>>()
+  private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
+  private readonly routeAccess = new Map<string, UiGuard<Input>>()
+  private readonly delegated = new Map<string, DelegatedRoute>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
   private readonly changed: () => void
@@ -58,7 +76,7 @@ export class UiRegistry {
   }
 
   /** Register the browser bundle for a page's view id for this Cordis scope. */
-  client(ctx: Context, id: string, options: { root: string; entry: string }) {
+  client(ctx: Context, id: string, options: { root: string; entry: string; access?: AccessRequirement }) {
     if (!viewId.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
       || !clientModules.has(extname(options.entry)) || /\.d\.m?ts$/u.test(options.entry)) throw new Error('页面客户端注册无效')
     ctx.effect(() => {
@@ -93,7 +111,7 @@ export class UiRegistry {
   }
 
   /** Publish one image owned by a plugin for the lifetime of its scope. */
-  image(ctx: Context, id: string, file: string) {
+  image(ctx: Context, id: string, file: string, access?: AccessRequirement) {
     const entry = basename(file)
     if (!viewId.test(id) || !isAbsolute(file) || !assetSegment.test(entry) || !assets.get(extname(entry))?.startsWith('image/')) {
       throw new Error('插件图标声明无效')
@@ -101,23 +119,25 @@ export class UiRegistry {
     const revision = randomUUID()
     ctx.effect(() => {
       if (this.images.has(id) || this.clients.has(id)) throw new Error(`重复注册插件图标: ${id}`)
-      this.images.set(id, { entry, root: realpathSync(dirname(file)), revision })
+      this.images.set(id, { entry, root: realpathSync(dirname(file)), revision, access })
       return () => { this.images.delete(id) }
     })
     return `${viewAssetPrefix}${id}/${revision}/${entry}`
   }
 
-  describePage(page: Page) {
+  describePage(page: Page, access?: UiAccess) {
     const client = page.view && this.clients.get(page.view)
-    return { ...page, viewModule: client ? `${viewAssetPrefix}${page.view}/${client.revision}/${client.entry}` : undefined }
+    return { ...page, viewModule: client && this.allows(access, client.access)
+      ? `${viewAssetPrefix}${page.view}/${client.revision}/${client.entry}` : undefined }
   }
 
-  async viewAsset(pathname: string) {
+  async viewAsset(pathname: string, access?: UiAccess) {
     const [id, revision, ...parts] = pathname.slice(viewAssetPrefix.length).split('/')
     const image = this.images.get(id)
     if (image && (parts.length !== 1 || parts[0] !== image.entry)) return
     const client = image ?? this.clients.get(id)
-    if (!client || client.revision !== revision || !parts.length || !parts.every(part => assetSegment.test(part))) return
+    if (!client || !this.allows(access, client.access) || client.revision !== revision
+      || !parts.length || !parts.every(part => assetSegment.test(part))) return
     const entry = parts.at(-1)!
     const extension = extname(entry)
     const type = assets.get(extension)
@@ -141,45 +161,101 @@ export class UiRegistry {
     return describeSchema(schema)
   }
 
-  resolve(path: string): Page | undefined {
-    for (const page of this.pages.values()) {
-      if ((page.path ?? `/${page.id}`) === path || `/${page.id}` === path) return page
+  visiblePages(access: UiAccess) {
+    const visible = new Map([...this.pages.values()]
+      .filter(page => this.allows(access, this.pageAccess.get(page.id))).map(page => [page.id, page]))
+    for (const route of this.delegated.values()) {
+      if (!this.allows(access, { routeId: route.id })) continue
+      const page = this.resolve(route.path, access)
+      if (page && !visible.has(page.id)) visible.set(page.id, page)
     }
-    for (const resolve of this.resolvers) {
-      const page = resolve(path)
+    return [...visible.values()]
+  }
+
+  delegatedRoutes() {
+    return [...this.delegated.values()].map(route => ({ ...route }))
+  }
+
+  allowsHandler(access: UiAccess, mutation: boolean, id: string, input: Input) {
+    return this.allows(access, (mutation ? this.actionAccess : this.queryAccess).get(id), input)
+  }
+
+  allowsDownload(access: UiAccess, id: string, params: URLSearchParams) {
+    return this.allows(access, this.downloadAccess.get(id), params)
+  }
+
+  allowsRoute(access: UiAccess, path: string, input: Input) {
+    return this.allows(access, this.routeAccess.get(path), input)
+  }
+
+  private allows<T>(access: UiAccess | undefined, guard: UiGuard<T> | undefined, input?: T) {
+    if (!access || access.actor.role === 'admin') return true
+    const requirement = typeof guard === 'function' ? guard(input as T) : guard
+    return !!requirement && (!requirement.routeId || this.delegated.has(requirement.routeId)) && access.allows(requirement)
+  }
+
+  resolve(path: string, access?: UiAccess): Page | undefined {
+    for (const page of this.pages.values()) {
+      const canonical = page.path ?? `/${page.id}`
+      if (canonical === path || (access?.actor.role !== 'user' && `/${page.id}` === path)) {
+        return this.allows(access, this.pageAccess.get(page.id)) ? page : undefined
+      }
+    }
+    for (const [resolve, rules] of this.resolvers) {
+      if (access?.actor.role === 'user' && (!rules || !this.allows(access, rules.match(path)))) continue
+      const page = resolve(path, access?.actor)
       if (page) return page
     }
   }
 
-  pageRoutes(ctx: Context, resolve: (path: string) => Page | undefined) {
+  pageRoutes(ctx: Context, resolve: PageResolver, access?: ResolverAccess) {
     ctx.effect(() => {
-      this.resolvers.add(resolve)
-      return () => { this.resolvers.delete(resolve) }
+      const routes = access?.routes ?? []
+      const routeIds = new Set<string>()
+      for (const route of routes) {
+        if (this.delegated.has(route.id) || routeIds.has(route.id)) throw new Error(`重复注册授权路由: ${route.id}`)
+        routeIds.add(route.id)
+      }
+      this.resolvers.set(resolve, access)
+      for (const route of routes) this.delegated.set(route.id, route)
+      return () => {
+        this.resolvers.delete(resolve)
+        for (const route of routes) this.delegated.delete(route.id)
+      }
     })
   }
 
-  route(ctx: Context, path: string, handler: (request: IncomingMessage, response: ServerResponse, data?: Input) => Promise<void>) {
-    ctx.effect(() => {
-      if (this.routes.has(path)) throw new Error(`重复注册路由: ${path}`)
-      this.routes.set(path, handler)
-      return () => { this.routes.delete(path) }
-    })
+  route(ctx: Context, path: string, handler: (request: IncomingMessage, response: ServerResponse, data?: Input, actor?: AccessPrincipal) => Promise<void>,
+    access?: UiGuard<Input>) {
+    const entries: Registration[] = [[this.routes, path, handler]]
+    if (access) entries.push([this.routeAccess, path, access])
+    this.register(ctx, entries, {}, {})
   }
 
-  download(ctx: Context, id: string, handler: (params: URLSearchParams) => unknown) {
-    ctx.effect(() => {
-      if (this.downloads.has(id)) throw new Error(`重复注册下载: ${id}`)
-      this.downloads.set(id, handler)
-      return () => { this.downloads.delete(id) }
-    })
+  download(ctx: Context, id: string, handler: (params: URLSearchParams, actor?: AccessPrincipal) => unknown, access?: UiGuard<URLSearchParams>) {
+    const entries: Registration[] = [[this.downloads, id, handler]]
+    if (access) entries.push([this.downloadAccess, id, access])
+    this.register(ctx, entries, {}, {})
   }
 
   panel(ctx: Context, pluginId: string, components: Component[], queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}) {
     this.register(ctx, [[this.panels, pluginId, components]], queries, actions)
   }
 
-  scope(ctx: Context, page: Page | undefined, queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}) {
-    this.register(ctx, page ? [[this.pages, page.id, page]] : [], queries, actions)
+  scope(ctx: Context, page: Page | undefined, queries: Record<string, Handler> = {}, actions: Record<string, Handler> = {}, access?: ScopeAccess) {
+    const entries: Registration[] = page ? [[this.pages, page.id, page]] : []
+    if (page && access?.page) {
+      entries.push([this.pageAccess, page.id, access.page])
+      const routeId = access.page.routeId
+      if (routeId) entries.push([this.delegated, routeId, { id: routeId, path: page.path ?? `/${page.id}`, title: page.title }])
+    }
+    for (const [id, guard] of Object.entries(access?.queries ?? {})) {
+      if (Object.hasOwn(queries, id)) entries.push([this.queryAccess, id, guard])
+    }
+    for (const [id, guard] of Object.entries(access?.actions ?? {})) {
+      if (Object.hasOwn(actions, id)) entries.push([this.actionAccess, id, guard])
+    }
+    this.register(ctx, entries, queries, actions)
   }
 
   private register(ctx: Context, entries: Registration[], queries: Record<string, Handler>, actions: Record<string, Handler>) {

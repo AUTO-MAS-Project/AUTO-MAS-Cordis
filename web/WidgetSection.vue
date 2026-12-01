@@ -535,7 +535,8 @@ onUnmounted(() => {
           </template>
           <template v-else-if="field.kind === 'maa-task-settings'">
             <MaaTaskSettings v-if="sourceText('scriptId')" :script-id="sourceText('scriptId')!"
-              :account-id="widget.action === 'accounts.create' ? sourceText('id') : undefined" :model-value="inputText(field)"
+              :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
+              :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)"
               @update:model-value="setField(field, $event)" />
           </template>
           <el-input-number v-else-if="field.kind === 'number'" :model-value="inputNumber(field)" controls-position="right" @update:model-value="setField(field, $event)" />

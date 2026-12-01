@@ -3,6 +3,7 @@ import type { Context } from 'cordis'
 import type { DesktopSession } from './desktop-session.ts'
 import { optionalText, textList } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
+import { manualScriptQueue, startManualRun } from './manual-run.ts'
 import { queueItems, queueTriggers, readQueueItems, readQueueTriggers, type Queue } from './queue-config.ts'
 import { Scheduler, type QueueIssue, type QueueResult, type RunScope } from './scheduler.ts'
 import { Store, type Row } from './storage.ts'
@@ -50,7 +51,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
   function runSelection(input: Record<string, unknown>): { queue: Queue; scope: RunScope } {
     const id = optionalText(input.targetId ?? input.id)
     const script = input.kind === 'script' ? getScript(id) : undefined
-    const queue = script ? { id: `manual:${script.id}`, name: script.name, items: [{ id: script.id, scriptId: script.id }] }
+    const queue = script ? manualScriptQueue(script)
       : input.kind === undefined || input.kind === 'queue' ? getQueue(id) : undefined
     if (!queue) throw new Error('执行目标不存在')
     const scriptIds = input.scriptIds === undefined ? undefined : textList(input.scriptIds)
@@ -206,12 +207,7 @@ export function runPages(ctx: Context, engine: Scheduler) {
     },
     'runs.start': input => {
       const { queue, scope } = runSelection(input)
-      if (queue.executionTarget === 'desktop-session') {
-        const session = desktop()
-        if (!session) throw new Error('请先启用 Windows 桌面分身插件')
-        return session.startAfterConnect(queue.id, () => engine.start(queue, scope))
-      }
-      return engine.start(queue, scope)
+      return startManualRun(ctx, engine, queue, scope)
     },
   })
 
