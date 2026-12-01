@@ -5,10 +5,17 @@ import { parse } from 'yaml'
 import type { AdapterSpec } from '../adapters.ts'
 import type { Script } from '../execution.ts'
 import type { Input } from '../ui.ts'
-import { executableField, existingPath, nativeAdapter, prepareExecutable, windowsOnly } from './native.ts'
+import { executableField, existingPath, nativeAdapter, optionalText, prepareExecutable, windowsOnly } from './native.ts'
 import { profileOption } from './profile-options.ts'
 
-const zenlessProgram = (input: Input) => prepareExecutable(input, 'OneDragon-RuntimeLauncher.exe', ['onedragon-runtimelauncher.exe'])
+const zenlessProgram = (input: Input) => prepareExecutable(input, 'OneDragon 启动器', ['onedragon-runtimelauncher.exe', 'onedragon-launcher.exe'])
+const afterDoneOptions = [{ value: 'none', label: '保留游戏' }, { value: 'close-game', label: '关闭游戏' }]
+
+function afterDone(config: Input, account: Input = {}) {
+  const value = optionalText(account, 'afterDone') || optionalText(config, 'afterDone') || 'close-game'
+  if (!afterDoneOptions.some(option => option.value === value)) throw new Error('一条龙结束后操作无效')
+  return value
+}
 
 function instanceIndex(value: unknown) {
   const instance = typeof value === 'string' && /^\d+$/u.test(value) ? Number(value) : value
@@ -52,12 +59,13 @@ async function prepareZenless(input: Input, override?: unknown) {
   const paths = await zenlessProgram(input)
   const instance = instanceIndex(override ?? input.instance ?? 1)
   await checkInstance(paths.installRoot, instance)
-  return { ...paths, instance }
+  return { ...paths, instance, afterDone: afterDone(input) }
 }
 
 export async function zenlessLaunch(config: Input, account: Input) {
   const { command, installRoot: cwd, instance } = await prepareZenless(config, account.instance)
-  return { command, cwd, args: ['-o', '-c', '-i', String(instance)], logs: {
+  const close = afterDone(config, account) === 'close-game'
+  return { command, cwd, args: ['-o', ...(close ? ['-c'] : []), '-i', String(instance)], logs: {
     directory: join(cwd, '.log'), filenames: /^log\.txt(?:\.\d{4}-\d{2}-\d{2})?$/u,
     success: /\[\s*一条龙\s*\]\s*执行成功\s+返回状态\s+全部结束\s*$/u,
     failure: /\[\s*一条龙\s*\]\s*执行失败\s+返回状态/u,
@@ -103,9 +111,16 @@ const runZenless = nativeAdapter(zenlessLaunch)
 
 export const zenless: AdapterSpec = {
   id: 'zenless', title: '绝区零 · 原生一条龙', group: '游戏专项', supports: windowsOnly,
-  description: '使用 OneDragon 集成启动器运行指定实例，结束后由一条龙关闭游戏。',
-  scriptFields: [executableField('OneDragon-RuntimeLauncher.exe'), { ...profileOption('instance', '默认一条龙实例', 'zenless.instances', 'command', true), default: 1 }],
-  accountFields: [profileOption('instance', '一条龙实例覆盖（可选）', 'zenless.instances', 'scriptId')],
+  description: '使用 OneDragon 启动器运行指定实例，并按配置处理运行后的游戏窗口。',
+  scriptFields: [
+    executableField('OneDragon 启动器（集成或原始）'),
+    { ...profileOption('instance', '默认一条龙实例', 'zenless.instances', 'command', true), default: 1 },
+    { key: 'afterDone', label: '结束后操作', kind: 'select', default: 'close-game', required: true, options: afterDoneOptions },
+  ],
+  accountFields: [
+    profileOption('instance', '一条龙实例覆盖（可选）', 'zenless.instances', 'scriptId'),
+    { key: 'afterDone', label: '结束后操作覆盖（可选）', kind: 'select', options: afterDoneOptions, hint: '留空时沿用托管设置。' },
+  ],
   prepare: prepareZenless,
   validateRun: validateZenlessRun,
   async run(script, options) {

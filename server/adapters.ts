@@ -6,6 +6,7 @@ import type { Feature } from './features.ts'
 import { Runner, runProcess, type Adapter, type Script } from './execution.ts'
 import { generalResultRules, withGeneralResult } from './general-result.ts'
 import type { Component, Field, Input, UiRegistry } from './ui.ts'
+import { applyMaaAccountSettings, maaAccountFields } from './maa/account-settings.ts'
 import type { MaaRunInput } from './maa/project.ts'
 
 export type AdapterSpec = {
@@ -145,19 +146,32 @@ export async function prepareMaa(input: Input) {
     adbPath: optionalText(input.adbPath) || undefined, windowHandle: input.windowHandle ? Number(input.windowHandle) : undefined }
 }
 
+export function maaRunInput(config: Input, plannedTasks?: unknown): MaaRunInput {
+  const tasks = textList(plannedTasks ?? config.tasks)
+  return {
+    projectPath: optionalText(config.projectPath), controller: optionalText(config.controller) || undefined,
+    resource: optionalText(config.resource) || undefined, preset: optionalText(config.preset) || undefined, tasks: tasks.length ? tasks : undefined,
+    adbPath: optionalText(config.adbPath) || undefined, address: optionalText(config.address) || undefined,
+    adbServerPort: typeof config.adbServerPort === 'number' ? config.adbServerPort : undefined, agentPython: optionalText(config.agentPython) || undefined,
+    agentNodeRoot: optionalText(config.agentNodeRoot) || undefined,
+    nativePython: optionalText(config.nativePython) || undefined, nativeLibraries: optionalText(config.nativeLibraries) || undefined,
+    windowHandle: config.windowHandle as number, options: config.projectOptions as MaaRunInput['options'],
+  }
+}
+
 const runMaaProject: Adapter = async (script, config) => {
   const { runMaaSelected } = await import('./maa/native-runtime.ts')
-  const tasks = script.tasks as string[] | undefined
-  await runMaaSelected({ projectPath: optionalText(script.projectPath), controller: optionalText(script.controller) || undefined,
-    resource: optionalText(script.resource) || undefined, preset: optionalText(script.preset) || undefined, tasks: tasks?.length ? tasks : undefined,
-    adbPath: optionalText(script.adbPath) || undefined, address: optionalText(script.address) || undefined,
-    adbServerPort: typeof script.adbServerPort === 'number' ? script.adbServerPort : undefined, agentPython: optionalText(script.agentPython) || undefined,
-    agentNodeRoot: optionalText(script.agentNodeRoot) || undefined,
-    nativePython: optionalText(script.nativePython) || undefined, nativeLibraries: optionalText(script.nativeLibraries) || undefined,
-    windowHandle: script.windowHandle as number, options: script.projectOptions as MaaRunInput['options'] }, config)
+  const input = applyMaaAccountSettings(maaRunInput(script), script.accountConfig as Input ?? {})
+  await runMaaSelected(input, config)
 }
 
 export const runtimeAdapters: AdapterSpec[] = [general, {
   id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
-  scriptFields: maaFields, usesPlan: true, prepare: prepareMaa, run: runMaaProject,
+  scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: prepareMaa, run: runMaaProject,
+  async validateAccount(script, account) {
+    if (!Object.keys(account).length) return
+    const input = applyMaaAccountSettings(maaRunInput(script), account)
+    const { loadProject, planRun } = await import('./maa/project.ts')
+    planRun(await loadProject(input.projectPath), input)
+  },
 }]

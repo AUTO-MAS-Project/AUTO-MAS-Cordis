@@ -1,3 +1,4 @@
+import { migrateOkwwOptions } from '../game-plugins/okww-settings.ts'
 import { realpath, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { parse } from 'yaml'
@@ -107,6 +108,19 @@ function maaLoginAccount(info: LegacyRecord): string {
     ? `${login.slice(0, 3)}****${login.slice(-4)}` : login
 }
 
+function accountOptions(type: string, data: LegacyRecord): LegacyRecord {
+  if (type === 'OkwwUserConfig') return migrateOkwwOptions(data)
+  if (type === 'OkNteUserConfig') {
+    const task = record(data.Task)
+    const index = String(task.TaskIndex ?? '')
+    return {
+      ...(/^([1-9]|1[0-9])$/u.test(index) ? { taskIndex: index } : {}),
+      ...(typeof task.ExitOnFinish === 'boolean' ? { exitOnFinish: task.ExitOnFinish } : {}),
+    }
+  }
+  return {}
+}
+
 function accounts(scripts: LegacyEntry[], plans: LegacyEntry[], warnings: string[]): LegacyRecord[] {
   const planIds = new Set<unknown>(plans.map(plan => plan.id))
   const seen = new Set<string>()
@@ -120,12 +134,13 @@ function accounts(scripts: LegacyEntry[], plans: LegacyEntry[], warnings: string
       seen.add(id)
       const info = record(data.Info)
       const loginAccount = type === 'MaaUserConfig' ? maaLoginAccount(info) : ''
+      const accountConfig = accountOptions(type, data)
       const planId = [info.PlanMode, info.SanityMode, info.StageMode, record(data.Stage).StageMode]
         .find(value => planIds.has(value))
       result.push({
         id, scriptId: script.id, name: text(info.Name, id), args: [], enabled: false,
         ...(loginAccount ? { loginAccount } : {}),
-        ...(planId ? { planId } : {}), legacy: { type, config: scrub(data) },
+        ...(planId ? { planId } : {}), ...(Object.keys(accountConfig).length ? { accountConfig } : {}), legacy: { type, config: scrub(data) },
       })
     }
   }

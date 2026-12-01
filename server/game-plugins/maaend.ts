@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { AdapterSpec } from '../adapters.ts'
 import { loadProject } from '../maa/project.ts'
@@ -18,16 +19,11 @@ function object(value: unknown): Input | undefined {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Input : undefined
 }
 
-async function savedInstances(root: string) {
-  let config: { instances?: unknown }
-  try {
-    const raw = await readNativeConfigurationFile({ root, ...configuration(root) })
-    config = JSON.parse(raw.replace(/^\uFEFF/u, ''))
-  }
-  catch (error) { throw new Error('无法读取 MaaEnd 原生配置。请先在 MaaEnd 中建立实例并保存。', { cause: error }) }
-  if (!Array.isArray(config?.instances)) throw new Error('MaaEnd 原生配置缺少实例列表')
+function decodeInstances(raw: string) {
+  const config = object(JSON.parse(raw.replace(/^\uFEFF/u, '')))
+  if (!config || !Array.isArray(config.instances)) throw new Error('MaaEnd 原生配置缺少实例列表')
   const names = new Set<string>()
-  return config.instances.map(value => {
+  const instances = config.instances.map(value => {
     const item = object(value)
     const name = item?.name
     if (!item || typeof name !== 'string' || !name.trim() || /[\u0000-\u001f]/u.test(name)) throw new Error('MaaEnd 实例名称无效')
@@ -37,6 +33,48 @@ async function savedInstances(root: string) {
     const label = typeof customName === 'string' && customName.trim() ? `${customName}（${name}）` : name
     return { value: name, label, item }
   })
+  return { config, instances }
+}
+
+async function savedInstances(root: string) {
+  try { return decodeInstances(await readNativeConfigurationFile({ root, ...configuration(root) })).instances }
+  catch (error) { throw new Error('无法读取 MaaEnd 原生配置。请先在 MaaEnd 中建立实例并保存。', { cause: error }) }
+}
+
+function nativeTasks(raw: string, name: unknown) {
+  const { config, instances } = decodeInstances(raw)
+  const item = instances.find(instance => instance.value === name)?.item
+  if (!item || !Array.isArray(item.tasks) || item.tasks.length > 1000) throw new Error('所选 MaaEnd 实例的任务列表无法读取')
+  const controller = typeof item.controllerName === 'string' && item.controllerName ? item.controllerName : undefined
+  const tasks = item.tasks.map((value, index) => {
+    const task = object(value)
+    if (!task || typeof task.taskName !== 'string' || !task.taskName.trim() || typeof task.enabled !== 'boolean') {
+      throw new Error('MaaEnd 原生任务格式无效')
+    }
+    return { task, index, enabled: task.enabled, label: displayName(task.customName) ?? displayName(task.taskName)! }
+  })
+  const revision = createHash('sha256').update(JSON.stringify([name, raw])).digest('hex')
+  return { config, controller, tasks, revision }
+}
+
+export function maaEndTaskChoices(raw: string, name: string) {
+  const { tasks, revision } = nativeTasks(raw, name)
+  return tasks.map(({ index, label, enabled }) => ({
+    value: `${revision}:${index}`, label: `${index + 1}. ${label} · ${enabled ? '已启用' : '已停用'}`,
+  }))
+}
+
+export function updateMaaEndTask(raw: string, input: Input) {
+  const { config, controller, tasks, revision } = nativeTasks(raw, input.instance)
+  if (input.taskEnabled !== 'on' && input.taskEnabled !== 'off') throw new Error('请选择 MaaEnd 任务的新状态')
+  const choice = typeof input.task === 'string' && /^([a-f0-9]{64}):(\d{1,4})$/u.exec(input.task)
+  if (!choice || choice[1] !== revision) throw new Error('MaaEnd 原生任务已变化，请刷新后保存')
+  const entry = tasks[Number(choice[2])]
+  if (!entry) throw new Error('所选 MaaEnd 原生任务不存在')
+  const enabled = input.taskEnabled === 'on'
+  entry.task.enabled = enabled
+  if (controller) entry.task.enabledByController = { ...object(entry.task.enabledByController), [controller]: enabled }
+  return JSON.stringify(config, null, 2) + '\n'
 }
 
 export async function maaEndInstances(installRoot: string) {
@@ -83,7 +121,7 @@ export async function maaEndNativePlan(config: Input, instance?: string) {
     if (selected !== undefined && typeof selected !== 'boolean') throw new Error(`MaaEnd 第 ${index + 1} 项任务勾选状态无效`)
     return {
       instance: label, type: `任务 ${index + 1}`, name: displayName(task.customName) ?? displayName(titles.get(task.taskName)) ?? displayName(task.taskName),
-      status: (selected ?? task.enabled) ? '已勾选' : '未勾选', details: controller,
+      status: task.enabled ? '已勾选' : '未勾选', details: controller,
     }
   })
   const schedules = policies.map((value, index) => {
@@ -146,6 +184,16 @@ export const maaend: AdapterSpec = {
     fields: [{ key: 'instance', label: 'MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId' }],
     columns: [{ key: 'instance', label: '实例' }, { key: 'type', label: '计划项' }, { key: 'name', label: '名称' },
       { key: 'status', label: '已保存状态' }, { key: 'details', label: '控制器或执行时间' }],
+  }, {
+    type: 'form', title: '编辑 MaaEnd 原生任务', action: 'maaend.native.edit', fixed: { scriptId: script.id },
+    initial: { instance: (script.adapterConfig as Input | undefined)?.instance }, submitLabel: '保存原生任务状态',
+    fields: [
+      { key: 'instance', label: '要编辑的 MaaEnd 实例', kind: 'select', source: 'maaend.instances', sourceBy: 'scriptId', required: true },
+      { key: 'task', label: '实例中的任务', kind: 'select', source: 'maaend.native.tasks', sourceBy: 'instance', sourceInputs: ['scriptId'], required: true },
+      { key: 'taskEnabled', label: '当前控制器的任务状态', kind: 'select', required: true,
+        options: [{ value: 'on', label: '启用' }, { value: 'off', label: '停用' }] },
+      { key: 'confirmed', label: '确认修改此原生实例', kind: 'boolean', hint: '使用该实例的账号下次运行时会采用此设置。' },
+    ],
   }, ...nativeConfigurationComponents('maaend', script)],
   prepare: async input => {
     const launch = await maaEndLaunch(input, {})

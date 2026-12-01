@@ -1,6 +1,7 @@
 import type { Context } from 'cordis'
 import { text, ui } from '../features.ts'
 import type { SchemaNode } from '../schema.ts'
+import type { ScriptManager } from '../script-manager.ts'
 import type { Input } from '../ui.ts'
 import { inspectProject } from './project.ts'
 
@@ -15,13 +16,14 @@ function selected(project: ProjectPreview, input: Input, allowWin32Only: boolean
   return { controllers, controller, resources, resource }
 }
 
-export async function maaChoices(input: Input, kind: ChoiceKind, allowWin32Only = false) {
+export async function maaChoices(input: Input, kind: ChoiceKind, allowWin32Only = false, supportsTask?: (entry: string) => boolean) {
   const project = await inspectProject(text(input, 'projectPath', '项目目录'))
   const { controllers, controller, resources, resource } = selected(project, input, allowWin32Only)
   if (kind === 'controllers') return controllers.map(item => ({ label: `${item.label} · ${item.type}`, value: item.name }))
   if (kind === 'resources') return resources.map(item => ({ label: item.label, value: item.name }))
   if (!controller || !resource) return []
-  return project[kind].filter(item => (!item.controllers || item.controllers.includes(controller.name)) && (!item.resources || item.resources.includes(resource.name)))
+  const choices = kind === 'tasks' && supportsTask ? project.tasks.filter(task => supportsTask(task.entry)) : project[kind]
+  return choices.filter(item => (!item.controllers || item.controllers.includes(controller.name)) && (!item.resources || item.resources.includes(resource.name)))
     .map(item => ({ label: item.label, value: item.name }))
 }
 
@@ -48,12 +50,41 @@ export async function maaOptionSchema(input: Input, allowWin32Only = false): Pro
   return { type: 'object', dict }
 }
 
-export function registerMaaChoices(ctx: Context, id: string) {
+export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask?: (entry: string) => boolean) {
+  const kinds: ChoiceKind[] = ['controllers', 'resources', 'tasks', 'presets']
   ctx.inject(['mas.ui'], scope => {
-    const kinds: ChoiceKind[] = ['controllers', 'resources', 'tasks', 'presets']
     ui(scope).scope(scope, undefined, {
       ...Object.fromEntries(kinds.map(kind => [`${id}.${kind}`, (input: Input) => maaChoices(input, kind, id === 'mss')])),
       [`${id}.options`]: input => maaOptionSchema(input, id === 'mss'),
     })
   })
+  ctx.inject(['mas.ui', 'mas.scripts'], scope => {
+    const scripts = scope.get('mas.scripts') as ScriptManager
+    const accountInput = (input: Input) => {
+      const script = scripts.get(text(input, 'scriptId', '托管 ID'))
+      if (!script || script.adapter !== id) throw new Error('未找到对应的 MaaFramework 托管')
+      const saved = { ...script, ...(script.adapterConfig as Input | undefined) }
+      return {
+        ...saved,
+        controller: typeof input.controller === 'string' && input.controller ? input.controller : saved.controller,
+        resource: typeof input.resource === 'string' && input.resource ? input.resource : saved.resource,
+      }
+    }
+    ui(scope).scope(scope, undefined, {
+      ...Object.fromEntries(kinds.map(kind => [`${id}.account.${kind}`, (input: Input) => maaChoices(accountInput(input), kind, id === 'mss', supportsAccountTask)])),
+      [`${id}.account.options`]: input => maaOptionSchema(accountInput(input), id === 'mss'),
+      ...(id === 'mss' && { 'mss.account.tribulation-stages': input => maaTribulationStages(accountInput(input)) }),
+    })
+  })
+}
+
+async function maaTribulationStages(input: Input) {
+  const project = await inspectProject(text(input, 'projectPath', '项目目录'))
+  const { controller, resource } = selected(project, input, true)
+  if (!controller || !resource) return []
+  const applicable = (item: { controllers?: string[]; resources?: string[] }) =>
+    (!item.controllers || item.controllers.includes(controller.name)) && (!item.resources || item.resources.includes(resource.name))
+  if (!project.tasks.some(task => task.entry === '战斗_入口' && task.options?.includes('悬赏试炼关卡') && applicable(task))) return []
+  const option = project.options.find(item => item.name === '悬赏试炼关卡' && item.type === 'select' && applicable(item))
+  return option?.cases.map(item => ({ label: item.label, value: item.name })) ?? []
 }

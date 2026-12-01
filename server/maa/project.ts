@@ -13,6 +13,7 @@ export type MaaRunInput = {
   preset?: string;
   tasks?: string[];
   options?: Record<string, MaaOptionValue>;
+  requiredOptions?: string[];
   adbPath?: string;
   address?: string;
   adbServerPort?: number;
@@ -461,6 +462,15 @@ export function planRun(project: Project, input: MaaRunInput) {
   for (const key of overrides.keys()) {
     if (!project.options.has(key)) throw new Error(`ProjectInterface has unknown option "${key}".`);
   }
+  const unapplied = new Set(input.requiredOptions);
+  for (const key of unapplied) {
+    const option = project.options.get(key);
+    const value = object(overrides.get(key));
+    if (option?.type === 'input' && value && namedObjects(option.inputs, `option ${key}.inputs`)
+      .some(field => field.password === true && Object.hasOwn(value, field.name))) {
+      throw new Error('当前版本无法安全保存 MaaFramework 密码选项');
+    }
+  }
   const controller = input.controller === undefined
     ? project.controllers.find((item) => supportsController(item.type))
     : project.controllers.find((item) => item.name === input.controller);
@@ -494,28 +504,35 @@ export function planRun(project: Project, input: MaaRunInput) {
     presetOptions.set(task.name, entries);
   }
   const withPreset = (options?: JsonObject) => options ? new Map(Object.entries(merge(options, specified))) : overrides;
+  function resolveApplied(keys: string[], values: ReadonlyMap<string, unknown>) {
+    const resolved = resolveOptions(project, selection, keys, values);
+    for (const name of Object.keys(resolved.selected)) unapplied.delete(name);
+    return resolved;
+  }
   const sharedKeys = [...project.globalOptions, ...resource.option ?? [], ...controller.option ?? []];
-  const sharedOptions = resolveOptions(project, selection, sharedKeys, overrides).override;
+  const sharedOptions = resolveApplied(sharedKeys, overrides).override;
   const tasks = names.map((name) => {
     const task = tasksByName.get(name);
     if (!task) throw new Error(`Unknown ProjectInterface task "${name}".`);
     if (!matches(task, selection)) throw new Error(`Task "${name}" cannot run with controller "${controller.name}" and resource "${resource.name}".`);
-    const taskOptions = resolveOptions(project, selection, task.option ?? [], withPreset(presetOptions.get(name)?.shift())).override;
+    const taskOptions = resolveApplied(task.option ?? [], withPreset(presetOptions.get(name)?.shift())).override;
     return { name: task.name, entry: task.entry, override: merge(merge(pipeline(task.pipeline_override, `task ${name}`), sharedOptions), taskOptions) };
   });
   const presetPretasks = preset?.pretask && new Map(preset.pretask.map(item => [item.name, item]));
+  const pretasks = project.pretasks.filter(item => matches(item, selection)
+    && (!presetPretasks || item.name && presetPretasks.get(item.name)?.enabled)).map((item) => ({
+    ...item,
+    optionArgument: item.option?.length
+      ? JSON.stringify(resolveApplied(item.option, withPreset(item.name ? presetPretasks?.get(item.name)?.option : undefined)).selected)
+      : undefined,
+  }));
+  if (unapplied.size) throw new Error(`账号选项不适用于当前任务、控制器或资源：${[...unapplied].join('、')}`);
   return {
     controller, resource, tasks,
     resourcePaths: resource.path.map((path) => projectPath(project.directory, path)),
     attachedPaths: (controller.attach_resource_path ?? []).map((path) => projectPath(project.directory, path)),
     agents: project.agents,
-    pretasks: project.pretasks.filter(item => matches(item, selection)
-      && (!presetPretasks || item.name && presetPretasks.get(item.name)?.enabled)).map((item) => ({
-      ...item,
-      optionArgument: item.option?.length
-        ? JSON.stringify(resolveOptions(project, selection, item.option, withPreset(item.name ? presetPretasks?.get(item.name)?.option : undefined)).selected)
-        : undefined,
-    })),
+    pretasks,
     agentEnvironment: {
       PI_INTERFACE_VERSION: 'v2.8.1',
       PI_CLIENT_NAME: 'Cordis MAS',

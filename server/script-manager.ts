@@ -238,7 +238,8 @@ export class ScriptManager {
     const spec = this.adapters.get(script.adapter)
     if (!spec) return this.store.put<Account>('accounts', shared)
     const planId = spec.usesPlan ? optionalText(input.planId) : ''
-    if (planId && !this.store.get('plans', planId)) throw new Error('任务计划不存在')
+    const plan = planId ? this.store.get('plans', planId) : undefined
+    if (planId && !plan) throw new Error('任务计划不存在')
     const accountConfig = pickFields(input, spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? [])
     const emulatorId = supportsAccountEmulator(script.adapter)
       ? this.linkedId(input, 'emulatorId', account?.emulatorId, this.associations.emulators?.(), '模拟器')
@@ -253,11 +254,12 @@ export class ScriptManager {
     }
     const args = script.adapter === 'general' ? textList(accountConfig.args) : []
     const save = () => this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig, emulatorId, emulatorInstance })
-    const validation = spec.validateAccount?.(script, accountConfig)
+    const validation = spec.validateAccount?.(plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script, accountConfig)
     if (!validation) return save()
     return validation.then(() => {
-      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account)) {
-        throw new Error('托管或账号已变化，请重新加载后保存')
+      if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account) ||
+          (planId && JSON.stringify(this.store.get('plans', planId)) !== JSON.stringify(plan))) {
+        throw new Error('托管、账号或计划已变化，请重新加载后保存')
       }
       return save()
     })

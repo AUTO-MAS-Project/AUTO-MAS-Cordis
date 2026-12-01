@@ -15,14 +15,14 @@ export function mssInput(project: MaaProject, input: MaaRunInput, account: Input
   if (!project.controllers.some(item => item.name === controller && item.type === 'Win32')) {
     throw new Error('MSS 专项需要 Win32 桌面控制器')
   }
-  const selection = planRun(project, { ...input, controller })
+  const selection = planRun(project, { ...input, controller, requiredOptions: undefined })
   const tasks = [...selection.tasks]
   const options = { ...input.options }
   const stage = optionalText(account, 'tribulationStage')
   if (stage) {
     const task = taskForEntry(project, selection, bounty)
     const option = project.options.get(stageOption)
-    if (!task?.option?.includes(stageOption) || option?.type !== 'select' || !matchesSelection(option, selection) ||
+    if (!task?.option?.includes(stageOption) || !option || (option.type ?? 'select') !== 'select' || !matchesSelection(option, selection) ||
       !Array.isArray(option.cases) || !option.cases.some(item => item?.name === stage)) {
       throw new Error('当前 MSS 项目与资源中不存在所选悬赏试炼关卡')
     }
@@ -46,6 +46,8 @@ export function mssInput(project: MaaProject, input: MaaRunInput, account: Input
 export const mss: AdapterSpec = {
   id: 'mss', title: '星塔旅人 · MaaStellaSora', group: '游戏专项', supports: windowsOnly,
   description: '接管已打开的 Windows 游戏窗口。选中的活动任务排在悬赏试炼之前，爬塔排在队尾。',
-  accountFields: [{ key: 'tribulationStage', label: '悬赏试炼关卡覆盖（可选）', hint: '填写上游 ProjectInterface 的关卡选项值，保存后每次运行都会应用。' }],
-  ...maaFlavorRuntime('mss', mssInput),
+  ...maaFlavorRuntime('mss', mssInput, [
+    { key: 'tribulationStage', label: '悬赏试炼关卡覆盖（可选）', kind: 'select',
+      source: 'mss.account.tribulation-stages', sourceBy: 'scriptId', sourceInputs: ['controller', 'resource'] },
+  ]),
 }

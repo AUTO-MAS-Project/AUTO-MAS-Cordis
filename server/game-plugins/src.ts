@@ -4,12 +4,13 @@ import type { AdapterSpec } from '../adapters.ts'
 import type { Input } from '../ui.ts'
 import { assertWindowsProgramIdle, executableField, prepareExecutable, runObservedProcess, windowsOnly, type NativeObservation } from './native.ts'
 import { nativeConfigurationComponents, readNativeConfigurationFile, type NativeConfigurationSource } from './native-config.ts'
+import { srcSettingsFields } from './src-settings.ts'
 
 export const srcProgram = (input: Input) => prepareExecutable(input, 'SRC Windows 发行版', ['src.exe'])
 
 export async function srcNativeConfiguration(input: Input): Promise<NativeConfigurationSource> {
   const { command, installRoot: root } = await srcProgram(input)
-  return { root, directory: join(root, 'config'), files: ['src.json', 'deploy.yaml'], command, open: false }
+  return { root, directory: join(root, 'config'), file: 'src.json', files: ['src.json', 'deploy.yaml'], command, open: false }
 }
 
 function object(value: unknown): Input {
@@ -94,6 +95,11 @@ export const src: AdapterSpec = {
   scriptFields: [executableField('Windows 安装目录中的 src.exe')],
   detailComponents: script => [{
     type: 'metrics', title: 'SRC 原生运行配置', query: 'src.native.preview', queryInput: { scriptId: script.id },
+  }, {
+    type: 'form', title: '编辑 SRC 原生任务配置', action: 'src.native.edit', fixed: { scriptId: script.id },
+    fields: [...srcSettingsFields,
+      { key: 'confirmed', label: '确认修改当前 SRC 原生档案', kind: 'boolean', hint: '使用此安装的账号下次运行时会采用保存的设置。' }],
+    submitLabel: '保存 SRC 原生配置',
   }, ...nativeConfigurationComponents('src', script, { open: false })],
   prepare: async input => {
     const program = await srcLaunch(input)

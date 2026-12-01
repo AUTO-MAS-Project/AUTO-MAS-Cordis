@@ -9,6 +9,10 @@ const needsNavigation = new Set(['8bit', 'CritterCrash', 'MusesBoxStartParty', '
 const redeem = '自定义兑换码'
 const redeemInput = '兑换码'
 
+export function m9aAccountTask(entry: string) {
+  return !lifecycle.has(entry) && !needsNavigation.has(entry)
+}
+
 function declaredInput(project: MaaProject, option: string, input: string) {
   const definition = project.options.get(option)
   if (definition?.type !== 'input' || !Array.isArray(definition.inputs)) return undefined
@@ -17,8 +21,11 @@ function declaredInput(project: MaaProject, option: string, input: string) {
 
 export function m9aInput(project: MaaProject, input: MaaRunInput, account: Input, managedGame = false): MaaRunInput {
   if (project.name.toLowerCase() !== 'm9a') throw new Error('请选择 M9A 官方项目的 ProjectInterface V2 文件')
-  const selection = planRun(project, input)
-  const tasks = selection.tasks.filter(task => !lifecycle.has(task.entry) && !needsNavigation.has(task.entry))
+  const selection = planRun(project, { ...input, requiredOptions: undefined })
+  const tasks = selection.tasks.filter(task => m9aAccountTask(task.entry))
+  if (Array.isArray(account.tasks) && account.tasks.length && tasks.length !== selection.tasks.length) {
+    throw new Error('M9A 账号队列包含由专项自动安排或需要交互的任务')
+  }
   if (!tasks.length) throw new Error('M9A 队列没有可执行任务，请添加至少一个支持无人值守的上游任务')
   const selected = tasks.map(task => task.name)
   const options = { ...input.options }
@@ -56,6 +63,7 @@ export function m9aInput(project: MaaProject, input: MaaRunInput, account: Input
 export const m9a: AdapterSpec = {
   id: 'm9a', title: '重返未来：1999 · M9A', group: '游戏专项',
   description: '运行 M9A 项目，按上游控制方式安排启动、官服切号与关闭任务。PC 端需先打开游戏。',
-  accountFields: [{ key: 'officialAccount', label: '官服切换目标账号（可选）', hint: '填 M9A 原生切号任务使用的账号名。此项仅用于官服资源。' }],
-  ...maaFlavorRuntime('m9a', m9aInput),
+  ...maaFlavorRuntime('m9a', m9aInput, [
+    { key: 'officialAccount', label: '官服切换目标账号（可选）', hint: '填 M9A 原生切号任务使用的账号名。此项仅用于官服资源。' },
+  ]),
 }

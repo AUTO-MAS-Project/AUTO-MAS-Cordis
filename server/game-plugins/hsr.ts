@@ -25,6 +25,13 @@ const sraModules = [
   { value: 'sra:full', label: 'SRA · 完整运行所选档案' },
 ]
 const modules = [...m7aModules, ...sraModules]
+const sraTasks = sraModules.map(({ value, label }) => ({ value: value.slice(4), label: label.slice(6) }))
+
+export function hsrAccountChoices(config: Input, engine: 'm7a' | 'sra' | 'combined') {
+  if ((config.engine || 'm7a') !== engine) return null
+  if (engine === 'm7a') return tasks
+  return engine === 'sra' ? sraTasks : modules
+}
 const runIdPattern = /^\d{8}-\d{6}-[0-9a-f]{4}$/u
 const exitMessages: Record<number, string> = {
   1: '任务失败', 2: '启动参数无效', 3: '需先在三月七图形界面确认首次使用',
@@ -181,6 +188,24 @@ export function hsrCombinedSteps(value: unknown) {
   return steps
 }
 
+function accountExecution(config: Input, account: Input) {
+  const engine = config.engine || 'm7a'
+  if (engine === 'combined') {
+    const steps = hsrCombinedSteps(account.steps === undefined ? config.steps : account.steps)
+    return { engine, steps } as const
+  }
+  if (engine === 'sra') {
+    const sraTask = optionalText(account, 'sraTask') || 'full'
+    if (sraTask !== 'full' && sraTask !== 'start' && sraTask !== 'power' && sraTask !== 'reward') {
+      throw new Error('请选择 SRA 支持的任务')
+    }
+    return { engine, sraTask } as const
+  }
+  const task = optionalText(account, 'task') || optionalText(config, 'task') || 'daily'
+  if (!tasks.some(entry => entry.value === task)) throw new Error('请选择三月七支持的任务')
+  return { engine: 'm7a', task } as const
+}
+
 function sraConfig(config: Input): Input {
   return config.engine === 'combined' ? { ...config, command: config.sraCommand } : config
 }
@@ -193,8 +218,7 @@ async function runMarch(script: Script, task: string, options: RunOptions) {
   await runM7a(commandAt(command, cwd), waitRecord, { task, uid: optionalText(account, 'uid') }, options.signal, options.log, options.started)
 }
 
-async function runCombined(script: Script, config: Input, options: RunOptions) {
-  const steps = hsrCombinedSteps(config.steps)
+async function runCombined(script: Script, config: Input, steps: string[], options: RunOptions) {
   const linkedSra = { ...script, adapterConfig: sraConfig(config) }
   let started = false
   const moduleOptions: RunOptions = { ...options, started(message) {
@@ -222,7 +246,12 @@ export const hsr: AdapterSpec = {
   { key: 'sraProfile', label: 'SRA 原生配置', kind: 'select', source: 'hsr.sra-profiles', sourceBy: 'engine', sourceInputs: ['command', 'sraCommand'] },
   { key: 'steps', label: '双引擎任务顺序', kind: 'multiselect', options: modules, visibleWhen: { key: 'engine', equals: 'combined' } }],
   accountFields: [{ key: 'uid', label: '三月七原生账号 UID（可选）', hint: '使用三月七引擎时生效。留空使用当前登录身份。' },
-    profileOption('sraProfile', 'SRA 原生配置覆盖（可选）', 'hsr.sra-profiles', 'scriptId')],
+    profileOption('sraProfile', 'SRA 原生配置覆盖（可选）', 'hsr.sra-profiles', 'scriptId'),
+    { ...profileOption('task', '本账号三月七任务', 'hsr.account.m7a', 'scriptId'), hint: '留空沿用托管任务。' },
+    { ...profileOption('sraTask', '本账号 SRA 任务', 'hsr.account.sra', 'scriptId'), hint: '留空运行所选档案的完整流程。' },
+    { key: 'steps', label: '本账号双引擎任务顺序', kind: 'multiselect', source: 'hsr.account.combined', sourceBy: 'scriptId', hint: '留空沿用托管顺序。' },
+  ],
+  validateAccount(script, account) { accountExecution(script.adapterConfig as Input ?? {}, account) },
   prepare: async input => {
     const engine = optionalText(input, 'engine') || 'm7a'
     if (engine === 'sra') {
@@ -242,12 +271,16 @@ export const hsr: AdapterSpec = {
   },
   async validateRun(script) {
     const config = script.adapterConfig as Input ?? {}
-    if (config.engine === 'sra' || config.engine === 'combined') await sraLaunch(sraConfig(config), script.accountConfig as Input ?? {})
+    const account = script.accountConfig as Input ?? {}
+    const execution = accountExecution(config, account)
+    if (execution.engine === 'sra') await sraLaunch(config, account, execution.sraTask)
+    if (execution.engine === 'combined') await sraLaunch(sraConfig(config), account)
   },
   run: async (script, options) => {
     const config = script.adapterConfig as Input ?? {}
-    if (config.engine === 'sra') return runSra(script, options)
-    if (config.engine === 'combined') return runCombined(script, config, options)
-    await runMarch(script, requiredText(config, 'task', '三月七任务'), options)
+    const execution = accountExecution(config, script.accountConfig as Input ?? {})
+    if (execution.engine === 'sra') return runSra(script, options, execution.sraTask)
+    if (execution.engine === 'combined') return runCombined(script, config, execution.steps, options)
+    await runMarch(script, execution.task, options)
   },
 }

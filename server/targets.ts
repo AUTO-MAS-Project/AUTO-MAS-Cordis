@@ -504,7 +504,7 @@ async function starwardWindow(script: Script, game: GameProfile | undefined) {
   if (!projectPath) return false
   const { loadProject, supportsController } = await import('./maa/project.ts')
   const project = await loadProject(projectPath)
-  const name = optionalText(script.controller || record(script.adapterConfig).controller)
+  const name = optionalText(record(script.accountConfig).controller || script.controller || record(script.adapterConfig).controller)
   const controller = name ? project.controllers.find(item => item.name === name)
     : project.controllers.find(item => supportsController(item.type))
   return controller?.type.toLowerCase() === 'win32'
