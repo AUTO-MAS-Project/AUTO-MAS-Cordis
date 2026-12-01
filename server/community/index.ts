@@ -6,6 +6,8 @@ import { Schema } from '../schema.ts'
 import type { Row, Store } from '../storage.ts'
 import { cloudGenshinProvider } from './cloud-genshin.ts'
 import { ArknightsGacha } from './arknights-gacha.ts'
+import { GachaArchive } from './gacha-archive.ts'
+import { fetchGachaLink } from './gacha-links.ts'
 import { discoverJiaojiaojiaoRoles, jiaojiaojiaoProviders, jiaojiaojiaoSmsProvider } from './jiaojiaojiao.ts'
 import { MiyousheMissions, type MissionResult } from './miyoushe-missions.ts'
 import { createMiyousheQrLogin, pollMiyousheQrLogin, type MiyousheQrChallenge } from './miyoushe-qr.ts'
@@ -117,8 +119,10 @@ export class CommunitySignIn {
   private readonly reading = new Map<string, Promise<ActivityRecord>>()
   private readonly qrSessions = new Map<string, QrSession>()
   readonly sms: CommunitySmsLogin
+  readonly archive: GachaArchive
   private readonly missions = new MiyousheMissions()
   private readonly missionRuns = new Map<string, Promise<MissionResult>>()
+  private archiveFetch?: Promise<unknown>
   private readonly passwordLogins = new Map<string, Promise<unknown>>()
   private sweeping?: Promise<boolean>
   private manualBatch?: Promise<BatchRow[]>
@@ -133,6 +137,7 @@ export class CommunitySignIn {
     this.request = request
     this.clock = clock
     this.pause = pause
+    this.archive = new GachaArchive(store)
     this.sms = new CommunitySmsLogin(() => this.providerContext(), (channelId, target, credential, signal) => {
       if (target.id && this.credentialRecord(target.id).channelId !== channelId) throw new Error('该凭据已更换社区渠道')
       return this.saveCredential({ ...target, channelId, credential }, signal)
@@ -314,6 +319,21 @@ export class CommunitySignIn {
     if (!role.enabled) throw new Error('该游戏角色已停用')
     if (!this.gacha.busy(id)) this.mutable(id)
     return this.gacha.sync(role, () => this.reveal(this.targetRecord(role.account)), this.providerContext())
+  }
+
+  async syncGachaLink(game: string, source: string, uid: string, timezone: number, pages: number) {
+    if (!Number.isInteger(timezone) || timezone < -12 || timezone > 14 || !Number.isInteger(pages) || pages < 1 || pages > 50) {
+      throw new Error('请填写有效时区和 1 至 50 的分页上限')
+    }
+    if (this.archiveFetch) throw new Error('正在读取另一份抽卡记录，请稍后重试')
+    const task = fetchGachaLink(game, source, uid, timezone, pages, this.providerContext())
+    this.archiveFetch = task
+    try {
+      const result = await task
+      this.abort.signal.throwIfAborted()
+      if (!result.rows.length && result.warnings.length) throw new Error('未读取到有效记录，请核对链接是否完整有效')
+      return { ...this.archive.merge(result.rows), warnings: result.warnings }
+    } finally { this.archiveFetch = undefined }
   }
 
   private pruneQrSessions(nowMs = this.clock().getTime()) {
@@ -871,7 +891,7 @@ export class CommunitySignIn {
     const qrPolls = [...this.qrSessions.values()].map(session => session.polling).filter(Boolean)
     this.qrSessions.clear()
     await Promise.allSettled([...this.running.values(), ...this.reading.values(), this.sweeping, this.manualBatch,
-      this.gacha.settle(), this.sms.close(),
+      this.gacha.settle(), this.sms.close(), this.archiveFetch,
       ...this.passwordLogins.values(), ...this.missionRuns.values(), ...qrPolls])
   }
 }

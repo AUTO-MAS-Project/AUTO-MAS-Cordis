@@ -20,4 +20,5 @@ export const pluginViews = new Map<string, Component>([
   ['builtin:community', defineAsyncComponent(() => import('./plugin-pages/CommunityPage.vue'))],
   ['builtin:community-qr', defineAsyncComponent(() => import('./plugin-pages/CommunityQrPage.vue'))],
   ['builtin:community-sms', defineAsyncComponent(() => import('./plugin-pages/CommunitySmsPage.vue'))],
+  ['builtin:community-archives', defineAsyncComponent(() => import('./plugin-pages/CommunityArchivesPage.vue'))],
 ])

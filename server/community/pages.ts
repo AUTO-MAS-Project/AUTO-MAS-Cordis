@@ -3,6 +3,7 @@ import { columns, field, text, ui } from '../features.ts'
 import type { Component, Field, Input, Page } from '../ui.ts'
 import { defaultCredentialName, defaultRoleName, defaultUserName } from './display-names.ts'
 import type { CommunitySignIn } from './index.ts'
+import { archiveGames } from './gacha-archive.ts'
 import { signLabels, type CommunityMetric, type CommunityProvider } from './provider.ts'
 
 const root = '/community'
@@ -314,10 +315,14 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
     id: 'community', path: root, title, icon: 'community',
     description: '按平台凭据管理名下多游戏与多区服角色，集中查看每日签到与实时便笺。',
     view: 'builtin:community',
-    links: [{ label: '添加用户', href: `${userBase}/new` }],
+    links: [{ label: '抽卡档案', href: `${root}/archives` }, { label: '添加用户', href: `${userBase}/new` }],
     components: [],
   }, {
     'community.workbench': workbench,
+    'community.archive.games': () => [...archiveGames].map(([id, label]) => ({ id, label })),
+    'community.archive.list': input => community.archive.list(text(input, 'game', '游戏'), text(input, 'uid', '角色 UID', false),
+      text(input, 'pool', '卡池', false), Math.max(1, Number.isInteger(input.page) ? Number(input.page) : 1)),
+    'community.archive.export': input => community.archive.export(text(input, 'game', '游戏'), text(input, 'uid', '角色 UID', false)),
     'community.list': () => community.list(),
     'community.users': () => community.users().map(user => ({ ...user, providerSummary: user.providers.join('、') })),
     'community.credentials': input => community.credentials(text(input, 'userId', '用户 ID', false) || undefined),
@@ -381,6 +386,12 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
       username: text(input, 'username', '账号'),
       password: typeof input.password === 'string' ? input.password : '',
     }),
+    'community.archive.import': input => community.archive.import(text(input, 'payload', '抽卡 JSON'), text(input, 'game', '游戏')),
+    'community.archive.heybox': input => community.archive.importHeybox(text(input, 'payload', '小黑盒响应'),
+      text(input, 'boxId', '小黑盒 ID'), text(input, 'uid', '终末地角色 UID')),
+    'community.archive.heybox-revoke': input => community.archive.revokeHeybox(text(input, 'uid', '终末地角色 UID')),
+    'community.archive.fetch': input => community.syncGachaLink(text(input, 'game', '游戏'), text(input, 'source', '官方抽卡链接'),
+      text(input, 'uid', '角色 UID', false), Number(input.timezone ?? 8), Number(input.pages ?? 20)),
     'community.credential.sync-roles': async input => {
       const result = await community.syncCredentialRoles(text(input, 'id', '凭据 ID'))
       if (result.added > 0 || result.updated > 0) publish()
@@ -459,6 +470,11 @@ export function communityPages(ctx: Context, community: CommunitySignIn, publish
   })
 
   registry.pageRoutes(ctx, path => {
+    if (path === `${root}/archives`) return {
+      id: 'community-archives', path, nav: false, parent: root, title: '抽卡档案', icon: 'community',
+      view: 'builtin:community-archives', components: [],
+      links: community.gachaEnabled ? [{ label: '明日方舟寻访记录', href: `${root}/gacha` }] : [],
+    }
     if (path === credentialsPath) return {
       id: 'community-credentials', path, nav: false, parent: root, title: '账号与凭据', icon: 'community',
       description: '管理社区用户、扫码或手动绑定的渠道凭据，并同步游戏角色。',
