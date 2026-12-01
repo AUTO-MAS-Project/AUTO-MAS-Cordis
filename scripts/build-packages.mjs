@@ -74,16 +74,18 @@ async function copyGraph(entries, destination) {
 }
 
 async function buildClient(id, pages, destination) {
-  const entry = join(root, 'dist', 'package-clients', `${id}.mjs`)
+  const entry = join(root, 'dist', 'package-clients', `${id}.ts`)
   const imports = Object.entries(pages).map(([name, page], index) =>
     `import View${index} from ${JSON.stringify(portable(join(root, 'web', 'plugin-pages', `${page}.vue`)))};`)
   const views = Object.keys(pages).map((name, index) => `${JSON.stringify(`builtin:${name}`)}: View${index}`)
-  await write(entry, `import { createApp, h, shallowRef } from 'vue';
+  await write(entry, `import { createApp, h, shallowRef, type Component } from 'vue';
         import ElementPlus from 'element-plus';
+        import type { Page } from '../../web/api';
         ${imports.join('\n')}
-        const views = {${views.join(',')}};
-        export function mount(element, context) {
-          const View = views[context.page.view];
+        const views: Record<string, Component> = {${views.join(',')}};
+        type PageContext = { page: Page; refresh: number; changed(): void; navigate(href: string): void };
+        export function mount(element: HTMLElement, context: PageContext) {
+          const View = context.page.view && views[context.page.view];
           if (!View) throw new Error('插件客户端不支持当前页面');
           const revision = shallowRef(context.refresh);
           const link = document.createElement('link');

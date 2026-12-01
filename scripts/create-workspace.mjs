@@ -52,9 +52,9 @@ npm run dev
 npm run plugin:new -- hello
 \`\`\`
 
-在终端给出的 WebUI 中打开「插件配置 → 本地插件管理 → 登记本地插件」，选择 \`.mas-data/plugins/dev/plugin-hello/index.mjs\`，信任并登记后启用。正在运行开发后端时，也可以在创建插件的命令中加 \`--register <本机 WebUI URL>\`。登记成功后在 WebUI 中启用即可。令牌模式可通过环境变量 \`MAS_TOKEN\` 身份验证。
+在终端给出的 WebUI 中打开「插件配置 → 加载插件」，选择 \`auto-mas-plugin-hello\` 并确认信任。正在运行开发后端时，也可以在创建插件的命令中加 \`--register <本机 WebUI URL>\`，随后在 WebUI 启用已登记的插件。令牌模式可通过环境变量 \`MAS_TOKEN\` 身份验证。
 
-修改插件后端入口、浏览器模块或 CSS，然后观察开发控制台。后端用 Cordis HMR 重载，当前插件页面会在客户端文件变更后重新挂载。样例使用原生 ES 模块，无需单独安装依赖。
+修改插件后端入口、浏览器模块或 CSS，然后观察开发控制台。后端用 Cordis HMR 重载，当前插件页面会在客户端文件变更后重新挂载。样例 TypeScript 源码可直接加载。准备打包时，安装插件的开发依赖并运行 \`npm pack\`，打包前会编译源码并复制浏览器样式表。
 
 插件源码位于 \`.mas-data/plugins/dev/\`。该目录是工作区的一部分。SQLite、运行记录、市场包以及当前机器的宿主路径由 Git 忽略。用 \`npm start\` 运行常规模式前，先在宿主源码目录执行 \`npm run build\`。
 
@@ -83,7 +83,7 @@ async function main() {
   const files = {
     'package.json': localConfig({
       name: 'auto-mas-plugin-workspace', version: '0.1.0', private: true, type: 'module', engines: { node: '>=24' }, packageManager: `yarn@${workspaceYarnVersion}`,
-      scripts: { dev: 'node scripts/run.mjs dev', start: 'node --expose-internals --disable-warning=ExperimentalWarning scripts/run.mjs start',
+      scripts: { dev: 'node scripts/run.mjs dev', start: 'node --expose-internals --experimental-transform-types --disable-warning=ExperimentalWarning scripts/run.mjs start',
         'plugin:new': 'node scripts/create-plugin.mjs' },
       workspaces: ['.mas-data/plugins/dev/*'],
     }),

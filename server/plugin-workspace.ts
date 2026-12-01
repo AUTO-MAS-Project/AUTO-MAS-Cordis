@@ -30,7 +30,7 @@ function rootExport(value: unknown, depth = 0): string | undefined {
   const exports = value as Record<string, unknown>
   if (Object.hasOwn(exports, '.')) return rootExport(exports['.'], depth + 1)
   for (const [condition, target] of Object.entries(exports)) {
-    if (condition !== 'node' && condition !== 'import' && condition !== 'default') continue
+    if (condition !== 'mas-development' && condition !== 'node' && condition !== 'import' && condition !== 'default') continue
     const entry = rootExport(target, depth + 1)
     if (entry) return entry
   }
@@ -49,11 +49,14 @@ export async function readWorkspacePlugin(root: string, folder: string) {
     if (!manifestInfo.isFile() || manifestInfo.size > 512 * 1024) return
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as Record<string, unknown> | null
     if (typeof manifest?.name !== 'string' || !manifest.name.trim()) return
-    const entrypoint = rootExport(manifest.exports) ?? (typeof manifest.main === 'string' ? manifest.main : 'index.js')
-    if (isAbsolute(entrypoint) || /^[a-z]:/iu.test(entrypoint)) return
-    const entry = await realpath(resolve(directory, entrypoint))
-    if (!pathInWorkspace(directory, entry) || !isPluginModuleEntry(entry) || !(await stat(entry)).isFile()) return
-    return { folder: canonicalFolder, name: manifest.name, directory, entry }
+    const declaredEntry = rootExport(manifest.exports) ?? (typeof manifest.main === 'string' ? manifest.main : undefined)
+    const entrypoints = declaredEntry === undefined ? ['index.ts', 'index.mts', 'index.js', 'index.mjs'] : [declaredEntry]
+    for (const entrypoint of entrypoints) {
+      if (isAbsolute(entrypoint) || /^[a-z]:/iu.test(entrypoint)) continue
+      const entry = await realpath(resolve(directory, entrypoint)).catch(() => undefined)
+      if (!entry || !pathInWorkspace(directory, entry) || !isPluginModuleEntry(entry) || !(await stat(entry)).isFile()) continue
+      return { folder: canonicalFolder, name: manifest.name, directory, entry }
+    }
   } catch {
     return
   }

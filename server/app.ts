@@ -1027,6 +1027,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
         response.writeHead(200, { 'content-type': asset.type, 'content-length': asset.size, 'cache-control': 'no-store',
           'content-security-policy': 'sandbox', 'x-content-type-options': 'nosniff' })
         if (method === 'HEAD') response.end()
+        else if ('body' in asset && asset.body) response.end(asset.body)
         else createReadStream(asset.path).on('error', error => response.destroy(error)).pipe(response)
         return
       }

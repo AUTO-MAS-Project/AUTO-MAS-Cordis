@@ -116,16 +116,33 @@ export async function writeProject(target, files, prepare) {
   }
 }
 
-function pluginFiles({ packageName, id, title, description }, fromDataDirectory) {
+function pluginFiles({ packageName, id, title, description }) {
   const json = JSON.stringify
+  const main = './dist/index.js'
   return {
     'package.json': json({
-      name: packageName, version: '0.1.0', description, type: 'module', main: './index.mjs', exports: './index.mjs',
-      files: ['index.mjs', 'client'], keywords: [keyword], engines: { node: '>=24' },
+      name: packageName, version: '0.1.0', description, type: 'module', main,
+      exports: { 'mas-development': './index.ts', types: './dist/index.d.ts', default: main },
+      files: ['dist'], keywords: [keyword], engines: { node: '>=24' },
+      scripts: { build: 'tsc && node scripts/copy-assets.mjs', prepack: 'npm run build' },
+      devDependencies: { '@types/node': '^24.0.0', typescript: '^6.0.2' },
       mas: {
-        hidden: false, status: 'developing', description: description && { zh: description }, locales: description ? ['zh'] : [],
+        hidden: false, status: 'developing', category: '', description: description && { zh: description }, locales: description ? ['zh'] : [],
       },
     }, null, 2) + '\n',
+    'tsconfig.json': json({
+      compilerOptions: {
+        target: 'ES2024', module: 'NodeNext', lib: ['ES2024', 'DOM'], types: ['node'],
+        rootDir: '.', outDir: 'dist', declaration: true,
+        strict: true, skipLibCheck: true, noEmitOnError: true, verbatimModuleSyntax: true,
+        rewriteRelativeImportExtensions: true,
+      },
+      include: ['index.ts', 'client/**/*.ts'],
+    }, null, 2) + '\n',
+    'scripts/copy-assets.mjs': `import { copyFile } from 'node:fs/promises'
+
+await copyFile(new URL('../client/style.css', import.meta.url), new URL('../dist/client/style.css', import.meta.url))
+`,
     '.gitignore': `node_modules/
 dist/
 *.log
@@ -133,17 +150,35 @@ dist/
 .env.*
 !.env.example
 `,
-    'index.mjs': `import { fileURLToPath } from 'node:url'
+    'index.ts': `import { fileURLToPath } from 'node:url'
+
+type CounterHandler = () => { count: number }
+type CounterPage = {
+  id: string
+  path: string
+  title: string
+  icon: string
+  view: string
+  components: []
+}
+
+type PluginContext = {
+  get(service: 'mas.ui'): {
+    client(ctx: PluginContext, id: string, options: { root: string; entry: string }): void
+    scope(ctx: PluginContext, page: CounterPage, queries: Record<string, CounterHandler>, actions: Record<string, CounterHandler>): void
+  }
+  logger(name: string): { info(message: string): void }
+}
 
 export default {
   name: ${json(packageName)},
   inject: ['mas.ui'],
-  apply(ctx) {
+  apply(ctx: PluginContext) {
     const ui = ctx.get('mas.ui')
     let count = 0
     ui.client(ctx, ${json(id)}, {
       root: fileURLToPath(new URL('./client/', import.meta.url)),
-      entry: 'index.mjs',
+      entry: new URL(import.meta.url).pathname.endsWith('.ts') ? 'index.ts' : 'index.js',
     })
     ui.scope(ctx, {
       id: ${json(id)},
@@ -161,7 +196,11 @@ export default {
   },
 }
 `,
-    'client/index.mjs': `export async function mount(element, { query, act, signal }) {
+    'client/index.ts': `type Counter = { count: number }
+type Request = <T>(id: string, input?: unknown) => Promise<T>
+type ViewContext = { query: Request; act: Request; signal: AbortSignal }
+
+export async function mount(element: HTMLElement, { query, act, signal }: ViewContext) {
   const count = document.createElement('p')
   count.setAttribute('role', 'status')
   const increase = document.createElement('button')
@@ -178,14 +217,14 @@ export default {
   panel.append(count, increase, error)
   element.replaceChildren(style, panel)
 
-  const render = result => { if (!signal.aborted) count.textContent = '当前计数 ' + result.count }
-  async function update() { render(await query(${json(id + '.count')})) }
+  const render = (result: Counter) => { if (!signal.aborted) count.textContent = '当前计数 ' + result.count }
+  async function update() { render(await query<Counter>(${json(id + '.count')})) }
   increase.addEventListener('click', async () => {
     if (increase.disabled) return
     increase.disabled = true
     error.textContent = ''
     try {
-      render(await act(${json(id + '.increment')}))
+      render(await act<Counter>(${json(id + '.increment')}))
     } catch (cause) {
       if (!signal.aborted) error.textContent = cause instanceof Error ? cause.message : '操作失败'
     } finally {
@@ -219,18 +258,7 @@ export default {
 .masc-plugin-sample [role="alert"] { color: var(--mas-danger); }
 .masc-plugin-sample [role="alert"]:empty { display: none; }
 `,
-    'README.md': `# ${packageName}
-
-这是一个可直接运行的 AUTO-MAS 插件。后端入口为 \`index.mjs\`，浏览器入口为 \`client/index.mjs\`。
-
-${fromDataDirectory
-    ? '使用同一数据目录启动开发版 AUTO-MAS，在「插件配置 → 本地插件管理 → 登记本地插件」选择后端入口并启用。'
-    : `在宿主目录运行 \`npm run dev\`，在「插件配置 → 本地插件管理 → 登记工作区插件」选择 \`external/${id}\` 中的插件并启用。`}侧栏出现「${title}」后，可在 WebUI 中读取及修改示例计数。
-
-- 保存后端模块时由 Cordis HMR 重新应用插件。编辑客户端模块或 CSS 后，当前业务页面会重新挂载。
-- 普通配置通过 Schemastery 的 \`Config\` 导出声明。这个示例不需要安装依赖。业务页面需要额外浏览器依赖时，先构建为可以直接加载的 ES 模块。
-- 准备上传 npm 前运行 \`npm pack --dry-run\` 检查发布文件。市场按 \`${prefix}<名称>\` 包名前缀发现插件，可使用 npm 作用域，同时建议保留 \`${keyword}\` 关键词。发布包需要有效的 JavaScript 入口及所需的运行时依赖。
-`,
+    'README.md': `# ${packageName}\n`,
   }
 }
 
@@ -266,16 +294,16 @@ async function main() {
   if (!plugin) return
   const workspaceData = await isWorkspace() ? join(projectRoot, '.mas-data') : undefined
   const data = values['data-dir'] === undefined ? workspaceData : resolve(values['data-dir'])
-  const source = `dev/${plugin.id}/index.mjs`
+  const source = `dev/${plugin.id}/index.ts`
   const target = data ? join(data, 'plugins', 'dev', plugin.id) : join(projectRoot, 'external', plugin.id)
   const prepare = !data && !values['no-git'] ? directory => initializeGit(directory, '插件') : undefined
-  const directory = await writeProject(target, pluginFiles(plugin, Boolean(data)), prepare)
+  const directory = await writeProject(target, pluginFiles(plugin), prepare)
   console.log(`已创建 ${plugin.packageName}（${directory}）`)
   if (workspaceData && data === workspaceData && !await linkYarnWorkspace(projectRoot)) {
     console.log('使用 Yarn 操作新插件包前，请在工作区运行 corepack yarn install。')
   }
-  const registrationHelp = data ? `在同一数据目录运行的 WebUI 登记 ${source}，然后启用插件。`
-    : `运行 npm run dev，在本地插件管理中登记工作区插件 ${plugin.id}，然后启用插件。`
+  const registrationHelp = data ? `在使用同一数据目录的 WebUI 打开「插件配置 → 加载插件」，选择 ${plugin.packageName}。`
+    : `运行 npm run dev，在「插件配置 → 加载插件」中选择 ${plugin.packageName}。`
   if (!origin) {
     console.log(registrationHelp)
     return

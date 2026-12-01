@@ -7,7 +7,7 @@ const workspaceFlag = '--plugin-workspace'
 const viteCli = fileURLToPath(new URL('./bin/vite.js', import.meta.resolve('vite/package.json')))
 const backend = fork(fileURLToPath(new URL('../server/main.ts', import.meta.url)), ['--hmr', ...args.filter(arg => arg === workspaceFlag)], {
   env: { ...process.env, MAS_HOST: host, MAS_PORT: process.env.MAS_PORT ?? '0', MAS_HEADLESS: '0' },
-  execArgv: ['--expose-internals', '--disable-warning=ExperimentalWarning'],
+  execArgv: ['--expose-internals', '--experimental-transform-types', '--disable-warning=ExperimentalWarning'],
   stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
 })
 let frontend

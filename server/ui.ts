@@ -1,8 +1,9 @@
 import { type Context } from 'cordis'
 import { randomUUID } from 'node:crypto'
 import { realpathSync, watch } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { stripTypeScriptTypes } from 'node:module'
 import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { describeSchema, parseConfig, type SchemaNode, type Schema } from './schema.ts'
 
@@ -25,8 +26,11 @@ export type PageTab = { id: string; label: string; href: string }
 export type Page = { id: string; title: string; icon?: string; themeIcon?: string; description?: string; path?: string; nav?: boolean; parent?: string; view?: string; links?: { label: string; href: string; primary?: boolean; external?: boolean }[]; tabs?: PageTab[]; activeTab?: string; components: Component[] }
 
 export const viewAssetPrefix = '/api/ui/v1/views/'
+const typeScriptModules = new Set(['.ts', '.mts'])
+const clientModules = new Set(['.js', '.mjs', ...typeScriptModules])
 const assets = new Map(Object.entries({
-  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  ...Object.fromEntries([...clientModules].map(extension => [extension, 'text/javascript; charset=utf-8'])),
+  '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp',
   '.gif': 'image/gif', '.cur': 'image/x-icon',
   '.woff': 'font/woff', '.woff2': 'font/woff2',
@@ -56,7 +60,7 @@ export class UiRegistry {
   /** Register the browser bundle for a page's view id for this Cordis scope. */
   client(ctx: Context, id: string, options: { root: string; entry: string }) {
     if (!viewId.test(id) || !isAbsolute(options.root) || !options.entry.split('/').every(part => assetSegment.test(part))
-      || !['.js', '.mjs'].includes(extname(options.entry))) throw new Error('页面客户端注册无效')
+      || !clientModules.has(extname(options.entry)) || /\.d\.m?ts$/u.test(options.entry)) throw new Error('页面客户端注册无效')
     ctx.effect(() => {
       if (this.clients.has(id) || this.images.has(id)) throw new Error(`重复注册页面客户端: ${id}`)
       this.clients.set(id, { ...options, root: realpathSync(options.root), revision: randomUUID() })
@@ -114,14 +118,22 @@ export class UiRegistry {
     if (image && (parts.length !== 1 || parts[0] !== image.entry)) return
     const client = image ?? this.clients.get(id)
     if (!client || client.revision !== revision || !parts.length || !parts.every(part => assetSegment.test(part))) return
-    const type = assets.get(extname(parts.at(-1)!))
-    if (!type) return
+    const entry = parts.at(-1)!
+    const extension = extname(entry)
+    const type = assets.get(extension)
+    if (!type || /\.d\.m?ts$/u.test(entry)) return
     const path = await realpath(resolve(client.root, ...parts)).catch(() => undefined)
     if (!path) return
     const inside = relative(client.root, path)
     if (!inside || inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return
     const info = await stat(path).catch(() => undefined)
-    if (info?.isFile()) return { path, type, size: info.size }
+    if (!info?.isFile()) return
+    if (typeScriptModules.has(extension)) {
+      const source = await readFile(path, 'utf8')
+      const body = Buffer.from(stripTypeScriptTypes(source, { mode: 'transform' }))
+      return { path, type, size: body.length, body }
+    }
+    return { path, type, size: info.size }
   }
 
   schemaForm<C extends Schema>(ctx: Context, action: string, schema: C, onSubmit: (config: ReturnType<C>, context: Input) => unknown): SchemaNode {
