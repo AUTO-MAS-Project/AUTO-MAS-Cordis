@@ -604,7 +604,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       const schema = schemas.get(id)
       const wire = schema ? describeSchema(schema) : database.get('plugin-schema', id)?.schema as SchemaNode | undefined
       const featureLinks: Record<string, string> = { home: '/', scripts: '/scripts', 'script-manager': '/scripts', scheduler: '/scheduler', plans: '/plans', history: '/history',
-        settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games', blockly: '/blockly' }
+        market: '/market', settings: '/settings', 'theme-suzuran': '/settings', logger: '/logs', community: '/community', emulators: '/emulators', games: '/games', blockly: '/blockly' }
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const profiles = schema && id !== 'auth' && id !== 'setup' ? publicPluginProfiles(readPluginProfiles(database, id)) : undefined

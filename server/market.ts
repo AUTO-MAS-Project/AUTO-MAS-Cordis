@@ -145,19 +145,21 @@ function descriptionText(value: unknown) {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, descriptionLimit) : undefined
 }
 
-async function readMarketItem(candidate: SearchCandidate, request: typeof fetch, signal: AbortSignal): Promise<MarketItem | undefined> {
-  const manifest = await npmVersionManifest(publicNpmRegistry, candidate.name, candidate.version, request, signal)
+export function describeMarketPackage(manifest: JsonRecord, fallback?: string) {
   const metadata = object(manifest.mas)
-  if (metadata.hidden === true) return undefined
-
   const descriptions = object(metadata.description)
   const description = ['zh-CN', 'zh', 'cn', 'en'].map(locale => descriptionText(descriptions[locale])).find(Boolean)
     ?? descriptionText(manifest.description) ?? Object.values(descriptions).map(descriptionText).find(Boolean)
-    ?? descriptionText(candidate.description) ?? ''
-  const item: MarketItem = { ...candidate, description }
-  if (typeof metadata.status === 'string') item.status = statusLabels.get(metadata.status) ?? '其他'
-  if (typeof metadata.category === 'string') item.category = categoryLabels.get(metadata.category) ?? '其他'
-  return item
+    ?? descriptionText(fallback) ?? ''
+  return { description,
+    ...(typeof metadata.category === 'string' && { category: categoryLabels.get(metadata.category) ?? '其他' }),
+    ...(typeof metadata.status === 'string' && { status: statusLabels.get(metadata.status) ?? '其他' }) }
+}
+
+async function readMarketItem(candidate: SearchCandidate, request: typeof fetch, signal: AbortSignal): Promise<MarketItem | undefined> {
+  const manifest = await npmVersionManifest(publicNpmRegistry, candidate.name, candidate.version, request, signal)
+  if (object(manifest.mas).hidden === true) return undefined
+  return { ...candidate, ...describeMarketPackage(manifest, candidate.description) }
 }
 
 export async function searchMarket(search = '', request: typeof fetch = fetch): Promise<MarketItem[]> {
@@ -427,30 +429,35 @@ export function createMarketFeature(dataDir: string): Feature {
         searches.set(term, { until: now + 30000, items })
         return items
       }
-      ui.panel(ctx, 'market', [
-        { type: 'table', title: '探索插件', query: 'market.search', submitLabel: '搜索', fields: [{ key: 'search', label: '搜索词' }], columns: [
-          { key: 'name', label: '包名' }, { key: 'version', label: '版本' }, { key: 'category', label: '分类' },
-          { key: 'status', label: '发布状态' }, { key: 'description', label: '说明' },
-          { key: 'publisher', label: '发布者' }, { key: 'updated', label: '更新日期' },
-        ] },
-        { type: 'text', title: '审核第三方插件', text: '安装后可在插件配置页审核。启用插件会以 AUTO-MASC 后端的账户权限执行第三方代码。' },
-        { type: 'form', title: '安装指定版本', action: 'market.install', result: true, fields: [
-          { key: 'name', label: 'npm 包名', required: true, hint: `例如 @auto-mas/${pluginPackagePrefix}adapter-maaend` },
-          { key: 'version', label: '完整版本号（例如 1.2.3）', required: true },
-          { key: 'confirmed', label: '确认下载并登记此版本', kind: 'boolean' },
-        ] },
-        { type: 'form', title: '从文件更换内置插件', action: 'market.install-local', result: true, fields: [
-          { key: 'name', label: '完整 npm 包名', required: true }, { key: 'version', label: '完整版本号', required: true },
-          { key: 'archive', label: '插件归档', kind: 'archive', required: true },
-          { key: 'confirmed', label: '信任此归档并选择该版本', kind: 'boolean' },
-        ] },
-        { type: 'form', title: '回退插件版本', action: 'market.reset-release', result: true, fields: [
-          { key: 'name', label: '完整 npm 包名', required: true },
-          { key: 'confirmed', label: '重启后使用上一版本或随发行版提供的版本', kind: 'boolean' },
-        ] },
-        { type: 'form', title: '为精简发行保留随包插件', action: 'market.retain-bundle', result: true,
-          fields: [{ key: 'confirmed', label: '将兼容发行附带的可选插件复制到当前数据目录', kind: 'boolean' }] },
-      ], {
+      ui.scope(ctx, {
+        id: 'market', path: '/market', title: '插件市场', icon: 'market',
+        description: '搜索、安装和管理 npm 插件版本',
+        links: [{ label: '打开插件配置', href: '/plugins' }],
+        components: [
+          { type: 'table', title: '探索插件', query: 'market.search', submitLabel: '搜索', fields: [{ key: 'search', label: '搜索词' }], columns: [
+            { key: 'name', label: '包名' }, { key: 'version', label: '版本' }, { key: 'category', label: '分类' },
+            { key: 'status', label: '发布状态' }, { key: 'description', label: '说明' },
+            { key: 'publisher', label: '发布者' }, { key: 'updated', label: '更新日期' },
+          ] },
+          { type: 'text', title: '审核第三方插件', text: '安装后可在插件配置页审核。启用插件会以 AUTO-MASC 后端的账户权限执行第三方代码。' },
+          { type: 'form', title: '安装指定版本', action: 'market.install', result: true, fields: [
+            { key: 'name', label: 'npm 包名', required: true, hint: `例如 @auto-mas/${pluginPackagePrefix}adapter-maaend` },
+            { key: 'version', label: '完整版本号（例如 1.2.3）', required: true },
+            { key: 'confirmed', label: '确认下载并登记此版本', kind: 'boolean' },
+          ] },
+          { type: 'form', title: '从文件更换内置插件', action: 'market.install-local', result: true, fields: [
+            { key: 'name', label: '完整 npm 包名', required: true }, { key: 'version', label: '完整版本号', required: true },
+            { key: 'archive', label: '插件归档', kind: 'archive', required: true },
+            { key: 'confirmed', label: '信任此归档并选择该版本', kind: 'boolean' },
+          ] },
+          { type: 'form', title: '回退插件版本', action: 'market.reset-release', result: true, fields: [
+            { key: 'name', label: '完整 npm 包名', required: true },
+            { key: 'confirmed', label: '重启后使用上一版本或随发行版提供的版本', kind: 'boolean' },
+          ] },
+          { type: 'form', title: '为精简发行保留随包插件', action: 'market.retain-bundle', result: true,
+            fields: [{ key: 'confirmed', label: '将兼容发行附带的可选插件复制到当前数据目录', kind: 'boolean' }] },
+        ],
+      }, {
         'market.browse': browseMarket,
         'market.search': browseMarket,
       }, {

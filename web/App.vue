@@ -68,7 +68,7 @@ function externalHttps(href: string) {
 }
 const groups = computed(() => {
   const workbench = ['dashboard', 'scripts', 'emulators', 'games', 'queues', 'scheduler', 'plans', 'history']
-  const system = ['plugins', 'logger', 'settings']
+  const system = ['plugins', 'market', 'logger', 'settings']
   return [
     { title: '工作区', pages: workbench.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
     { title: '系统', pages: system.flatMap(id => navigationPages.value.filter(page => page.id === id)) },
@@ -211,7 +211,7 @@ function matchesPage(page: Page, idOrPath: string) {
 }
 
 const movedPages = new Map([
-  ['devices', 'devices'], ['maafw', 'maafw-projects'], ['market', 'market'], ['updates', 'updates'],
+  ['devices', 'devices'], ['maafw', 'maafw-projects'], ['updates', 'updates'],
 ])
 function canonicalPluginRoute(url: URL) {
   const old = url.pathname === '/' ? url.hash.slice(1) : url.pathname.replace(/^\/|\/$/g, '')
