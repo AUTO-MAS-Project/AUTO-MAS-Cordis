@@ -31,7 +31,7 @@ corepack yarn build:packages
 corepack yarn pack:plugins
 ```
 
-Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。游戏专项、MaaFramework、雷电、ModAVD、社区和通知发送渠道可从市场按需安装。Windows 安装包和便携版由桌面项目生成。
+Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
 
 `pack:plugins` 将 `@auto-mas/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。官方插件命名为 `@auto-mas/auto-mas-plugin-<名称>`，版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-mas/auto-mas-plugin-scheduler pack`，或在具有 `@auto-mas` 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-mas/runtime`。
 
@@ -45,7 +45,7 @@ Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、�
 
 初始化插件的「是否初始化」默认为关闭。首次打开控制台时，向导依次引导用户同意许可、安装必要组件、选择主题与显示模式，以及决定是否导入旧 MAS 配置。完成后，插件保存已初始化状态并自动停用，控制台进入工作台。已有安装升级后也以该状态为准，已安装的插件可直接复用。
 
-桌面安装包和 npm 运行时都携带同一份 `auto-mas.yml`。初始化第二步会直接显示默认清单，可选择 npm 源，再勾选要安装的组件。浏览器版还可上传自定义 YAML。默认清单包含官方游戏专项、MaaFramework、雷电、ModAVD 和铃兰主题。
+桌面安装包和 npm 运行时都携带同一份 `auto-mas.yml`。初始化第二步会直接显示默认清单，可选择 npm 源，再勾选要安装的组件。浏览器版还可上传自定义 YAML。默认清单包含官方游戏专项、MaaFramework、MuMu、雷电、ModAVD 和铃兰主题。
 
 ```yaml
 format: 1

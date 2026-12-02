@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-emulators",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -17,13 +17,13 @@
   "publishConfig": {
     "access": "public"
   },
-  "description": "AUTO-MAS emulators Cordis component",
+  "description": "Generic ADB emulator support and manager registry for AUTO-MAS",
   "mas": {
     "hidden": false,
     "category": "game-management",
     "description": {
-      "zh": "集中管理模拟器实例与连接配置",
-      "en": "Manage emulator instances and connection settings"
+      "zh": "通用模拟器，支持 ADB 连接和前台程序启动",
+      "en": "Generic emulator support with ADB connections and executable launch"
     }
   },
   "autoMas": {

@@ -85,7 +85,7 @@ async function packagedSetupAssets(): Promise<SetupAssets | undefined> {
 }
 
 const windowsSetupPlugins = new Set(['baah', 'bettergi', 'zenless', 'okww', 'oknte', 'whimbox', 'mss', 'hsr', 'maaend', 'src',
-  'emulator-ldplayer', 'emulator-modavd'])
+  'emulator-mumu', 'emulator-ldplayer', 'emulator-modavd'])
 
 function setupPlatformIssue(id: string, desktopHost?: DesktopHost) {
   if (windowsSetupPlugins.has(id) && process.platform !== 'win32') return '此插件需要 Windows 主机'

@@ -155,6 +155,12 @@ __metadata:
   languageName: unknown
   linkType: soft
 
+"@auto-mas/auto-mas-plugin-emulator-mumu@workspace:packages/plugins/emulator-mumu":
+  version: 0.0.0-use.local
+  resolution: "@auto-mas/auto-mas-plugin-emulator-mumu@workspace:packages/plugins/emulator-mumu"
+  languageName: unknown
+  linkType: soft
+
 "@auto-mas/auto-mas-plugin-emulators@workspace:*, @auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators":
   version: 0.0.0-use.local
   resolution: "@auto-mas/auto-mas-plugin-emulators@workspace:packages/plugins/emulators"

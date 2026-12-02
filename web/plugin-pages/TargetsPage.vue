@@ -52,7 +52,7 @@ function mode(entry: TargetEntry) {
     if (entry.kind === 'mumu') return 'MuMu 多开器'
     if (entry.kind === 'ldplayer') return '雷电模拟器'
     if (entry.kind === 'modavd') return 'ModAVD'
-    return entry.command ? '前台程序 / ADB' : 'ADB 设备'
+    return '通用模拟器'
   }
   if (entry.kind === 'starward') return 'Starward'
   return entry.kind === 'desktop' ? '桌面' : '安卓'

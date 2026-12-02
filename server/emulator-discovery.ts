@@ -17,7 +17,7 @@ export type DiscoveredEmulator = {
   status: string
 }
 
-type Drivers = (kind: Exclude<Kind, 'adb'>, command: string, signal: AbortSignal) => Promise<Omit<DiscoveredEmulator, 'id' | 'kind' | 'command' | 'source'>[]>
+type Drivers = (kind: Exclude<Kind, 'adb'>, command: string, signal: AbortSignal) => Promise<Omit<DiscoveredEmulator, 'id' | 'kind' | 'command' | 'source'>[] | null>
 
 export function emulatorIdentity(profile: Pick<EmulatorProfile, 'kind' | 'command' | 'address' | 'instanceIndex'>) {
   const kind = profile.kind ?? 'adb'
@@ -101,6 +101,11 @@ export async function discoverEmulators(host: TargetHost, drivers: Drivers, sign
   await Promise.all([...installed.values()].slice(0, 40).map(async ({ kind, command, source }) => {
     try {
       const instances = await drivers(kind, command, signal)
+      if (!instances) {
+        const row = candidate({ kind, command, source, name: dirname(command), status: '需要启用插件' })
+        rows.set(row.id, row)
+        return
+      }
       for (const instance of instances) {
         const row = candidate({ kind, command, source, ...instance })
         rows.set(row.id, row)

@@ -3,6 +3,8 @@
 format: 1
 registry: https://registry.npmjs.org/
 plugins:
+  - name: "@auto-mas/auto-mas-plugin-emulator-mumu"
+    disabled: false
   - name: "@auto-mas/auto-mas-plugin-emulator-ldplayer"
     disabled: false
   - name: "@auto-mas/auto-mas-plugin-emulator-modavd"
