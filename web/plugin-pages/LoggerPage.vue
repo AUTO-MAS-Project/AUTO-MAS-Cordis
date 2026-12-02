@@ -116,7 +116,7 @@ onScopeDispose(stopRequest)
     </div>
 
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon>
-      <el-button type="danger" link @click="readEntries">重试</el-button>
+      <el-button type="danger" plain size="small" @click="readEntries">重试</el-button>
     </el-alert>
 
     <section class="logger-console" aria-labelledby="logger-output-title">

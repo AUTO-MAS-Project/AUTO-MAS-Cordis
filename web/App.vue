@@ -770,10 +770,11 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               <h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1>
               <p v-if="currentPage.description">{{ currentPage.description }}</p>
               <div v-if="pageLinks.length" class="hero-links">
-                <a v-for="link in pageLinks" :key="link.href" class="hero-link" :href="link.href"
+                <el-button v-for="link in pageLinks" :key="link.href" tag="a" class="console-action" :href="link.href"
+                  :icon="link.external ? TopRight : ArrowRight"
                   :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
-                  {{ link.label }}<component :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
-                </a>
+                  {{ tr(link.label) }}
+                </el-button>
               </div>
             </div>
             <div class="hero-graphic" aria-hidden="true">
@@ -792,10 +793,11 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
               <div><h1 ref="pageTitle" tabindex="-1">{{ tr(currentPage.title) }}</h1><p v-if="currentPage.description">{{ tr(currentPage.description) }}</p></div>
             </div>
             <div v-if="pageLinks.length" class="page-links">
-              <a v-for="link in pageLinks" :key="link.href" :href="link.href" class="page-link" :class="{ 'page-link-primary': link.primary }"
+              <el-button v-for="link in pageLinks" :key="link.href" tag="a" :href="link.href" :type="link.primary ? 'primary' : undefined"
+                :icon="link.external ? TopRight : link.primary ? ArrowRight : undefined"
                 :target="link.external ? '_blank' : undefined" :rel="link.external ? 'noopener noreferrer' : undefined">
-                {{ tr(link.label) }}<component v-if="link.external || link.primary" :is="link.external ? TopRight : ArrowRight" aria-hidden="true" />
-              </a>
+                {{ tr(link.label) }}
+              </el-button>
             </div>
             <SettingsTabs v-if="currentPage.tabs?.length" :tabs="currentPage.tabs" :active="currentPage.activeTab"
               :label="currentPage.id === 'settings' ? tr('设置分类') : `${currentPage.title}标签`" />
@@ -842,7 +844,7 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
           <span class="error-icon"><Warning aria-hidden="true" /></span>
           <h1>{{ shellError ? '服务连接中断' : notFound ? '找不到页面' : '暂无可用页面' }}</h1>
           <p v-if="shellError">{{ shellError }}</p>
-          <a v-if="notFound && !shellError && homePage" class="page-link page-link-primary" :href="pageHref(homePage)">返回控制台</a>
+          <el-button v-if="notFound && !shellError && homePage" tag="a" type="primary" :href="pageHref(homePage)">返回控制台</el-button>
           <el-button v-else type="primary" :icon="Refresh" @click="initialize">重新连接</el-button>
         </section>
       </main>

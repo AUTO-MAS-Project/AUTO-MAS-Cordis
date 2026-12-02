@@ -114,9 +114,6 @@ button.account-row:hover, .account-focused { background: var(--mas-selected); }
 .console-heading { border-color: var(--mas-console-border); }
 .console-heading h2 { color: var(--mas-console-text); }
 .console-heading svg { color: var(--mas-console-accent); }
-.run-details { display: inline-flex; align-items: center; gap: 4px; color: var(--mas-console-accent); font-size: 12px; }
-.run-details:hover { color: var(--mas-console-text); }
-.run-details svg { font-size: 11px; }
 .console-toolbar, .console-current { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--mas-console-border); }
 .console-toolbar { background: var(--mas-console-chrome); }
 .console-modes { display: flex; gap: 3px; padding: 2px; border-radius: 7px; background: var(--mas-console); white-space: nowrap; }

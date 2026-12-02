@@ -26,8 +26,8 @@ const actions = computed(() => props.actions.flatMap(action => {
 <template>
   <div v-if="actions.length" class="action-buttons">
     <template v-for="action in actions" :key="action.href ?? action.id">
-      <a v-if="action.href" :href="action.href" class="row-link">{{ tr(action.label) }}</a>
-      <el-button v-else type="primary" link :loading="busy === action.id" :disabled="disabled" @click="emit('execute', action)">
+      <el-button v-if="action.href" tag="a" size="small" :href="action.href">{{ tr(action.label) }}</el-button>
+      <el-button v-else type="primary" plain size="small" :loading="busy === action.id" :disabled="disabled" @click="emit('execute', action)">
         {{ tr(action.label) }}
       </el-button>
     </template>

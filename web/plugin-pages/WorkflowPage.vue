@@ -104,7 +104,7 @@ async function startWorkflow(id: string) {
           <h2>工作流列表</h2>
           <span v-if="definitions.rows.value.length" class="management-count">{{ definitions.rows.value.length }} 项</span>
         </div>
-        <a class="management-action management-action-primary" :href="`${workflowRoot}/new`"><CirclePlus aria-hidden="true" />新建工作流</a>
+        <el-button tag="a" type="primary" :icon="CirclePlus" :href="`${workflowRoot}/new`">新建工作流</el-button>
       </header>
       <el-alert v-if="definitions.error.value" :title="definitions.error.value" type="error" :closable="false" class="management-error" />
       <ul v-if="definitions.rows.value.length" class="workflow-list">
@@ -120,7 +120,7 @@ async function startWorkflow(id: string) {
             </div>
           </div>
           <div class="management-actions">
-            <a class="management-action" :href="workflowHref(item.id)">编辑</a>
+            <el-button tag="a" size="small" :href="workflowHref(item.id)">编辑</el-button>
             <el-button size="small" type="primary" plain :icon="VideoPlay" :loading="startingId === item.id" :disabled="running.has(item.id)" @click="startWorkflow(item.id)">
               {{ running.has(item.id) ? '运行中' : '运行' }}
             </el-button>
@@ -143,7 +143,7 @@ async function startWorkflow(id: string) {
           </div>
           <div class="management-actions">
             <el-tag :type="workflowStates[run.status].type" size="small">{{ workflowStates[run.status].label }}</el-tag>
-            <a :href="workflowRunHref(run.id)" class="management-action">查看运行<ArrowRight aria-hidden="true" /></a>
+            <el-button tag="a" size="small" :icon="ArrowRight" :href="workflowRunHref(run.id)">查看运行</el-button>
           </div>
         </li>
       </ul>

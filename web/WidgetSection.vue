@@ -522,8 +522,8 @@ onUnmounted(() => {
             <ol v-if="field.kind === 'multiselect' && field.ordered !== false && orderedSelection(field).length" class="ordered-selection">
               <li v-for="(value, index) in orderedSelection(field)" :key="`${typeof value}:${value}`">
                 <span>{{ optionsFor(field).find(option => option.value === value)?.label ?? value }}</span>
-                <el-button :icon="ArrowUp" link :disabled="index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="moveSelection(field, index, -1)" />
-                <el-button :icon="ArrowDown" link :disabled="index === orderedSelection(field).length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="moveSelection(field, index, 1)" />
+                <el-button :icon="ArrowUp" size="small" :disabled="index === 0" :aria-label="`上移第 ${index + 1} 项`" @click="moveSelection(field, index, -1)" />
+                <el-button :icon="ArrowDown" size="small" :disabled="index === orderedSelection(field).length - 1" :aria-label="`下移第 ${index + 1} 项`" @click="moveSelection(field, index, 1)" />
               </li>
             </ol>
           </template>
@@ -531,7 +531,7 @@ onUnmounted(() => {
             <SchemaEditor v-if="useSchema(field)" :schema="useSchema(field)!" :model-value="objectValue(field)"
               @update:model-value="setField(field, JSON.stringify($event, null, 2))" @validity="objectValid[field.key] = $event" />
             <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
-            <el-button v-if="hasSchema(field)" link native-type="button" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
+            <el-button v-if="hasSchema(field)" size="small" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
           </template>
           <template v-else-if="field.kind === 'maa-task-settings'">
             <MaaTaskSettings v-if="sourceText('scriptId')" :script-id="sourceText('scriptId')!"
@@ -637,8 +637,8 @@ onUnmounted(() => {
 
     <div v-else-if="widget.type === 'text'" class="widget-text">
       <p v-if="widget.text || data !== undefined">{{ widget.text ?? display(data) }}</p>
-      <el-button v-if="download && desktop?.saveFile && !widget.binaryDownload" class="download-link" type="primary" link :icon="Download" :loading="savingDownload" @click="saveDownload">下载</el-button>
-      <a v-else-if="download" class="download-link" :href="download" download><Download aria-hidden="true" />下载</a>
+      <el-button v-if="download && desktop?.saveFile && !widget.binaryDownload" class="download-action" :icon="Download" :loading="savingDownload" @click="saveDownload">下载</el-button>
+      <el-button v-else-if="download" tag="a" class="download-action" :icon="Download" :href="download" download>下载</el-button>
     </div>
   </section>
 </template>

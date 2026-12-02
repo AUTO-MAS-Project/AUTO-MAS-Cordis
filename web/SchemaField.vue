@@ -297,10 +297,10 @@ function updateDate(value: string) {
         </p>
         <a v-if="link" :href="link" target="_blank" rel="noreferrer">说明 ↗</a>
       </div>
-      <button v-if="meta.collapse" type="button" class="s-button" :aria-expanded="!collapse" @click="collapse = !collapse">{{ collapse ? '展开' : '收起' }}</button>
+      <el-button v-if="meta.collapse" size="small" :aria-expanded="!collapse" @click="collapse = !collapse">{{ collapse ? '展开' : '收起' }}</el-button>
     </div>
     <div v-show="!collapse" class="s-control">
-      <button v-if="recursive" type="button" class="s-button" :disabled="disabled" @click="update(initial(node))">添加{{ label || '配置' }}</button>
+      <el-button v-if="recursive" size="small" :disabled="disabled" @click="update(initial(node))">添加{{ label || '配置' }}</el-button>
       <div v-else-if="node.type === 'object'" class="s-object">
         <SchemaField v-for="[key, child] in entries" :key="key" :node="child" :model-value="record(actual)[key]" :label="key"
           :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="objectValue(key, $event)" />
@@ -326,9 +326,9 @@ function updateDate(value: string) {
               </td>
               <td>
                 <div class="s-operations">
-                  <button v-if="!dictTable" type="button" class="s-button" :aria-label="`上移第 ${Number(rowKey) + 1} 行`" :disabled="disabled || rowKey === '0'" @click="move(Number(rowKey), -1)">↑</button>
-                  <button v-if="!dictTable" type="button" class="s-button" :aria-label="`下移第 ${Number(rowKey) + 1} 行`" :disabled="disabled || Number(rowKey) === tableRows.length - 1" @click="move(Number(rowKey), 1)">↓</button>
-                  <button type="button" class="s-button" :disabled="disabled" @click="dictTable ? objectValue(rowKey, undefined) : removeItem(Number(rowKey))">删除</button>
+                  <el-button v-if="!dictTable" size="small" :aria-label="`上移第 ${Number(rowKey) + 1} 行`" :disabled="disabled || rowKey === '0'" @click="move(Number(rowKey), -1)">↑</el-button>
+                  <el-button v-if="!dictTable" size="small" :aria-label="`下移第 ${Number(rowKey) + 1} 行`" :disabled="disabled || Number(rowKey) === tableRows.length - 1" @click="move(Number(rowKey), 1)">↓</el-button>
+                  <el-button size="small" type="danger" plain :disabled="disabled" @click="dictTable ? objectValue(rowKey, undefined) : removeItem(Number(rowKey))">删除</el-button>
                 </div>
               </td>
             </tr></tbody>
@@ -340,9 +340,9 @@ function updateDate(value: string) {
             <option v-for="(item, index) in keyOptions" :key="index" :value="item.value" :disabled="Object.hasOwn(record(actual), text(item.value))">{{ branchLabel(item, index) }}</option>
           </select>
           <input v-else v-model="newKey" aria-label="键名" placeholder="新键名" @keydown.enter.prevent="addKey" />
-          <button type="button" class="s-button" @click="addKey">添加项</button>
+          <el-button size="small" @click="addKey">添加项</el-button>
         </div>
-        <button v-else-if="!dictTable" type="button" class="s-button" :disabled="!canAddRow" @click="addItem">添加行</button>
+        <el-button v-else-if="!dictTable" size="small" :disabled="!canAddRow" @click="addItem">添加行</el-button>
       </template>
       <div v-else-if="node.type === 'array' && arrayOptions.length && ['checkbox', 'select'].includes(role)" class="s-stack">
         <el-select v-if="role === 'select'" multiple :model-value="Array.isArray(actual) ? actual : []" :aria-label="label" :disabled="disabled" @update:model-value="update">
@@ -360,13 +360,13 @@ function updateDate(value: string) {
           <div v-for="(item, index) in actual" :key="index" class="s-repeat">
             <SchemaField :node="node.inner" :model-value="item" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="arrayValue(index, $event)" />
             <div class="s-operations">
-              <button type="button" class="s-button" :aria-label="`上移第 ${index + 1} 行`" :disabled="disabled || !index" @click="move(index, -1)">↑</button>
-              <button type="button" class="s-button" :aria-label="`下移第 ${index + 1} 行`" :disabled="disabled || index === actual.length - 1" @click="move(index, 1)">↓</button>
-              <button type="button" class="s-button" :aria-label="`删除第 ${index + 1} 行`" :disabled="disabled" @click="removeItem(index)">删除</button>
+              <el-button size="small" :aria-label="`上移第 ${index + 1} 行`" :disabled="disabled || !index" @click="move(index, -1)">↑</el-button>
+              <el-button size="small" :aria-label="`下移第 ${index + 1} 行`" :disabled="disabled || index === actual.length - 1" @click="move(index, 1)">↓</el-button>
+              <el-button size="small" type="danger" plain :aria-label="`删除第 ${index + 1} 行`" :disabled="disabled" @click="removeItem(index)">删除</el-button>
             </div>
           </div>
         </div>
-        <button type="button" class="s-button" :disabled="disabled || (typeof meta.max === 'number' && (Array.isArray(actual) ? actual.length : 0) >= meta.max)" @click="addItem">添加行</button>
+        <el-button size="small" :disabled="disabled || (typeof meta.max === 'number' && (Array.isArray(actual) ? actual.length : 0) >= meta.max)" @click="addItem">添加行</el-button>
       </template>
       <div v-else-if="node.type === 'tuple'" class="s-tuple">
         <SchemaField v-for="(item, index) in values" :key="index" :node="item" :model-value="Array.isArray(actual) ? actual[index] : undefined"
@@ -376,7 +376,7 @@ function updateDate(value: string) {
         <div class="s-stack">
           <div v-for="(item, key) in record(actual)" :key="key" class="s-repeat">
             <SchemaField :node="node.inner" :model-value="item" :label="key" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="objectValue(key, $event)" />
-            <button type="button" class="s-button" :disabled="disabled" :aria-label="`删除 ${key}`" @click="objectValue(key, undefined)">删除</button>
+            <el-button size="small" type="danger" plain :disabled="disabled" :aria-label="`删除 ${key}`" @click="objectValue(key, undefined)">删除</el-button>
           </div>
           <div v-if="canAddRow" class="s-add">
             <select v-if="keyOptions.length" v-model="newKey" aria-label="键名">
@@ -384,7 +384,7 @@ function updateDate(value: string) {
               <option v-for="(item, index) in keyOptions" :key="index" :value="item.value" :disabled="Object.hasOwn(record(actual), text(item.value))">{{ branchLabel(item, index) }}</option>
             </select>
             <input v-else v-model="newKey" aria-label="键名" placeholder="新键名" @keydown.enter.prevent="addKey" />
-            <button type="button" class="s-button" @click="addKey">添加项</button>
+            <el-button size="small" @click="addKey">添加项</el-button>
           </div>
         </div>
       </template>
@@ -428,8 +428,8 @@ function updateDate(value: string) {
         <div v-else-if="password || role === 'link'" class="s-input-with-action">
           <input :type="password && !showPassword ? 'password' : 'text'" :aria-label="label" :disabled="disabled" :autocomplete="password ? 'new-password' : undefined"
             :placeholder="password ? '留空保留已有值' : undefined" :value="password ? text(modelValue) : text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
-          <button v-if="password" type="button" class="s-button" :disabled="disabled" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</button>
-          <a v-else-if="safeLink(actual)" class="s-button" :href="safeLink(actual)" target="_blank" rel="noreferrer">打开链接 ↗</a>
+          <el-button v-if="password" size="small" :disabled="disabled" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</el-button>
+          <el-button tag="a" size="small" v-else-if="safeLink(actual)" :href="safeLink(actual)" target="_blank" rel="noreferrer">打开链接 ↗</el-button>
         </div>
         <input v-else :type="role === 'color' ? 'color' : 'text'" :aria-label="label" :disabled="disabled"
           :placeholder="typeof meta.default === 'string' ? meta.default : undefined" :value="text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
@@ -457,15 +457,15 @@ function updateDate(value: string) {
 .s-control > input:not([type='radio']):not([type='checkbox']),.s-control > textarea,.s-control > select,.s-add > input,.s-add > select,.s-input-with-action > input { width: 100%; max-width: 100%; min-width: 0; min-height: 36px; padding: 7px 10px; border: 1px solid var(--schema-border); border-radius: 7px; background: var(--mas-surface); color: inherit; font: inherit; }
 .s-control > input[type='color'],.s-control > input[type='date'],.s-control > input[type='time'],.s-control > input[type='datetime-local'] { width: auto; justify-self: start; }
 .s-input-with-action { display: flex; align-items: center; gap: 6px; }
-.s-input-with-action a { text-decoration: none; }
 .s-control > textarea { min-height: 82px; resize: vertical; }
-.s-control > .el-input-number,.s-control > .el-switch,.s-control > .s-button { justify-self: start; }
+.s-control > .el-input-number,.s-control > .el-switch,.s-control > .el-button { justify-self: start; }
 .s-structure .s-object,.s-intersect { padding-inline-start: 12px; border-inline-start: 1px solid var(--schema-border); }
 .masc-schema > .s-node > .s-control > .s-object { border: none; padding: 0; }
 .s-stack,.s-intersect { display: grid; gap: 10px; }
 .s-intersect > :deep(.s-node) { border-block-end: 1px solid var(--schema-border); padding-block-end: 9px; }
 .s-repeat { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: start; padding: 7px; border-radius: 8px; background: var(--mas-subtle); }
 .s-operations,.s-add,.s-range { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.s-operations .el-button,.s-add .el-button { margin: 0; }
 .s-add > input,.s-add > select { flex: 1 1 10rem; width: auto; min-width: 0; }
 .s-table-scroll { max-width: 100%; overflow-x: auto; }
 .s-table { width: 100%; border-collapse: collapse; font-size: .9rem; }
@@ -474,8 +474,6 @@ function updateDate(value: string) {
 .s-table td { min-width: 8rem; }
 .s-tuple { display: flex; flex-wrap: wrap; gap: 10px; }
 .s-tuple > .s-node { flex: 1 1 8rem; }
-.s-button { color: var(--schema-accent); border: 1px solid var(--schema-border); background: var(--mas-surface); padding: 5px 9px; border-radius: 6px; cursor: pointer; white-space: nowrap; }
-.s-button:disabled { color: var(--mas-muted); cursor: default; opacity: .65; }
 .s-range input { flex: 0 1 22rem; min-width: 0; accent-color: var(--schema-accent); }
 .s-radio { display: flex; align-items: center; gap: 8px; font-size: .9rem; }
 .s-radio input { accent-color: var(--schema-accent); }

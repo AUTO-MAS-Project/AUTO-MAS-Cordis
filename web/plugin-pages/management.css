@@ -27,24 +27,6 @@
   gap: 8px 14px;
 }
 .management-actions .el-button { margin-left: 0; }
-.management-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  min-height: 32px;
-  color: var(--el-color-primary);
-  font-size: 13px;
-  font-weight: 600;
-}
-.management-action:hover { color: var(--el-color-primary-dark-2); text-decoration: underline; }
-.management-action-primary {
-  padding: 0 11px;
-  border-radius: 7px;
-  color: var(--mas-on-primary);
-  background: var(--el-color-primary);
-}
-.management-action-primary:hover { color: var(--mas-on-primary); background: var(--el-color-primary-dark-2); text-decoration: none; }
 .management-status { flex: none; }
 .management-log {
   max-height: 65vh;
@@ -72,5 +54,5 @@
 @media (max-width: 560px) {
   .management-heading { padding-inline: 13px; }
   .management-heading .el-input { width: 100%; }
-  .management-actions .management-action, .management-actions .el-button { min-height: 40px; }
+  .management-actions .el-button { min-height: 40px; }
 }

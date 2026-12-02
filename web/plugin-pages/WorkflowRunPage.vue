@@ -69,7 +69,7 @@ async function stopRun() {
             <el-tag :type="workflowStates[run.status].type">{{ workflowStates[run.status].label }}</el-tag>
           </div>
           <div class="management-actions">
-            <a :href="workflowHref(run.workflowId)" class="management-action">打开工作流</a>
+            <el-button tag="a" size="small" :href="workflowHref(run.workflowId)">打开工作流</el-button>
             <el-button v-if="run.status === 'running'" type="danger" plain :icon="VideoPause" :loading="stopping" @click="stopRun">
               {{ stopping ? '正在停止' : '停止工作流' }}
             </el-button>
@@ -101,7 +101,7 @@ async function stopRun() {
         <section class="management-panel workflow-result-detail" aria-label="节点详情">
           <header class="management-heading">
             <h2>{{ inspected?.label ?? '节点详情' }}</h2>
-            <a v-if="inspected?.runId" class="management-action" :href="`/history/run/${encodeURIComponent(inspected.runId)}`">查看任务记录</a>
+            <el-button v-if="inspected?.runId" tag="a" size="small" :href="`/history/run/${encodeURIComponent(inspected.runId)}`">查看任务记录</el-button>
           </header>
           <template v-if="inspected">
             <p v-if="inspected.error" class="workflow-run-error">{{ inspected.error }}</p>

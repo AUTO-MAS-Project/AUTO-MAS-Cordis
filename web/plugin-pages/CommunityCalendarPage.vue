@@ -82,13 +82,13 @@ watch(game, load)
       <span v-if="data?.version">{{ data.version }} {{ data.versionName }}</span>
     </div>
     <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
-    <el-button v-if="error && games.length" text @click="load">重试</el-button>
+    <el-button v-if="error && games.length" size="small" @click="load">重试</el-button>
     <el-alert v-if="data?.stale" title="活动源暂不可用，显示上次缓存" type="warning" :closable="false" show-icon />
     <div class="calendar-toolbar">
       <el-button :icon="ArrowLeft" title="上个月" aria-label="上个月" @click="moveMonth(-1)" />
       <strong>{{ month }}</strong>
       <el-button :icon="ArrowRight" title="下个月" aria-label="下个月" @click="moveMonth(1)" />
-      <el-button text @click="selectDay(today)">今天</el-button>
+      <el-button size="small" @click="selectDay(today)">今天</el-button>
     </div>
     <div class="calendar-grid" :aria-busy="loading">
       <span v-for="weekday in '一二三四五六日'" :key="weekday" class="weekday">{{ weekday }}</span>

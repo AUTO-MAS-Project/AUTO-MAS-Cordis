@@ -64,10 +64,8 @@ function connect(connection: Connection) {
       </template>
     </VueFlow>
     <div v-if="!nodes.length" class="workflow-canvas-empty">添加节点后即可编辑执行顺序。</div>
-    <button v-else type="button" class="workflow-fit-button" aria-label="适应画布"
-      title="适应画布" @click="instance?.fitView({ padding: .2 })">
-      <FullScreen aria-hidden="true" />
-    </button>
+    <el-button v-else class="workflow-fit-button" :icon="FullScreen" aria-label="适应画布"
+      title="适应画布" @click="instance?.fitView({ padding: .2 })" />
   </section>
 </template>
 
@@ -105,7 +103,6 @@ function connect(connection: Connection) {
 .workflow-canvas-node :deep(.workflow-handle-success) { background: var(--mas-success); }
 .workflow-canvas-node :deep(.workflow-handle-failure) { background: var(--mas-danger); }
 .workflow-canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 12px; color: var(--mas-muted); font-size: 13px; pointer-events: none; }
-.workflow-fit-button { position: absolute; right: 9px; bottom: 9px; display: grid; place-items: center; width: 35px; height: 35px; border: 1px solid var(--mas-border); border-radius: 7px; background: var(--mas-surface); color: var(--mas-text); cursor: pointer; }
-.workflow-fit-button:hover { background: var(--mas-hover); }
+.workflow-fit-button { position: absolute; right: 9px; bottom: 9px; width: 35px; height: 35px; padding: 0; }
 @media (max-width: 540px) { .workflow-canvas { height: 290px; } }
 </style>

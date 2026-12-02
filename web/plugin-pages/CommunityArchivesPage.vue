@@ -178,8 +178,8 @@ onBeforeUnmount(() => { disposed = true; loadRequest?.abort(); gamesRequest?.abo
       <div class="heybox-form">
         <p>先在小黑盒更新抽卡分析，然后粘贴浏览器网络面板里 overview 请求的响应。补录会标记四星占位和五星补名。</p>
         <el-input v-model="heyboxId" aria-label="小黑盒 ID" placeholder="小黑盒 ID" :disabled="busy" />
-        <a v-if="/^\d{4,12}$/.test(heyboxId)" :href="`https://www.xiaoheihe.cn/game/endfield/card_statistic?user_id=${heyboxId}`"
-          target="_blank" rel="noopener noreferrer">打开小黑盒抽卡分析</a>
+        <el-button v-if="/^\d{4,12}$/.test(heyboxId)" tag="a" :href="`https://www.xiaoheihe.cn/game/endfield/card_statistic?user_id=${heyboxId}`"
+          target="_blank" rel="noopener noreferrer">打开小黑盒抽卡分析</el-button>
         <el-input v-model="heyboxUid" aria-label="终末地角色 UID" placeholder="终末地角色 UID" :disabled="busy" />
         <el-input v-model="heyboxPayload" type="textarea" :rows="6" aria-label="小黑盒 overview 响应" placeholder="粘贴 overview JSON" :disabled="busy" />
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
@@ -201,4 +201,5 @@ onBeforeUnmount(() => { disposed = true; loadRequest?.abort(); gamesRequest?.abo
 .archive-link .el-input { width: auto; flex: 1 1 190px; }
 .archive-warnings { margin: 0; color: var(--mas-muted); }
 .heybox-form { display: grid; gap: 10px; }
+.heybox-form > .el-button { justify-self: start; }
 </style>

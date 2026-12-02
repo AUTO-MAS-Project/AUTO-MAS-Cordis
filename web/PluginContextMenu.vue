@@ -66,10 +66,8 @@ watch(() => props.anchor, place)
       @keydown.stop="keydown" @contextmenu.prevent>
       <template v-for="item in items" :key="item.id">
         <div v-if="item.separator" class="plugin-context-separator" role="separator" />
-        <button type="button" role="menuitem" tabindex="-1" :disabled="item.disabled" :class="{ 'plugin-context-danger': item.danger }"
-          @click="emit('action', item.id)">
-          <component :is="item.icon" aria-hidden="true" />{{ item.label }}
-        </button>
+        <el-button text role="menuitem" tabindex="-1" :icon="item.icon" :disabled="item.disabled" :type="item.danger ? 'danger' : undefined"
+          @click="emit('action', item.id)">{{ item.label }}</el-button>
       </template>
     </div>
   </Teleport>

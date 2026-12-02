@@ -153,12 +153,12 @@ async function setParticipation(account: AccountEntry, value: unknown) {
           </div>
           <el-tag class="management-status" :type="group.state.tone" size="small">{{ group.state.label }}</el-tag>
           <div class="management-actions script-group-actions">
-            <a :href="scriptHref(group.script.id)" class="management-action">打开</a>
-            <a v-if="group.script.canEdit" :href="`${scriptHref(group.script.id)}/edit`" class="management-action">配置</a>
-            <a v-if="group.script.canReconfigure" :href="`${scriptHref(group.script.id)}/reconfigure`" class="management-action">配置执行插件</a>
-            <a :href="`${scriptHref(group.script.id)}/accounts/new`" class="management-action">添加账号</a>
-            <a v-if="group.state.runnable" :href="`/queues/new-run/script/${encodeURIComponent(group.script.id)}`"
-              class="management-action management-action-primary"><VideoPlay aria-hidden="true" />运行</a>
+            <el-button tag="a" size="small" :href="scriptHref(group.script.id)">打开</el-button>
+            <el-button v-if="group.script.canEdit" tag="a" size="small" :href="`${scriptHref(group.script.id)}/edit`">配置</el-button>
+            <el-button v-if="group.script.canReconfigure" tag="a" size="small" :href="`${scriptHref(group.script.id)}/reconfigure`">配置执行插件</el-button>
+            <el-button tag="a" size="small" :href="`${scriptHref(group.script.id)}/accounts/new`">添加账号</el-button>
+            <el-button v-if="group.state.runnable" tag="a" size="small" type="primary" :icon="VideoPlay"
+              :href="`/queues/new-run/script/${encodeURIComponent(group.script.id)}`">运行</el-button>
           </div>
         </header>
         <div v-show="isExpanded(group)" :id="accountsId(group.script.id)" class="script-accounts">
@@ -171,7 +171,7 @@ async function setParticipation(account: AccountEntry, value: unknown) {
                 <el-switch :model-value="isParticipating(account)" :loading="saving.has(account.id)"
                   :aria-label="`参与调度 ${account.name}`" @change="setParticipation(account, $event)" />
               </div>
-              <a :href="accountHref(group.script.id, account.id)" class="management-action">编辑</a>
+              <el-button tag="a" size="small" :href="accountHref(group.script.id, account.id)">编辑</el-button>
               <p v-if="accountErrors.has(account.id)" class="account-error" role="alert">{{ accountErrors.get(account.id) }}</p>
             </li>
           </ul>

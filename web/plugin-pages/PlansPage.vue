@@ -25,7 +25,7 @@ const { rows: plans, loading, error } = usePageList<Plan>(() => 'plans.list', ()
             <h3>{{ plan.name }}</h3>
             <p v-if="plan.description">{{ plan.description }}</p>
           </div>
-          <a :href="`/plans/${encodeURIComponent(plan.id)}/edit`" class="management-action">编辑</a>
+          <el-button tag="a" size="small" :href="`/plans/${encodeURIComponent(plan.id)}/edit`">编辑</el-button>
         </header>
         <details v-if="plan.tasks?.length" class="plan-tasks">
           <summary>{{ plan.tasks.length }} 项任务 · 查看执行顺序</summary>
@@ -47,7 +47,6 @@ const { rows: plans, loading, error } = usePageList<Plan>(() => 'plans.list', ()
 .plan-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .plan-name h3 { margin: 0 0 4px; font-size: 14px; line-height: 1.45; }
 .plan-name p { color: var(--muted); font-size: 13px; white-space: pre-line; }
-.plan-heading .management-action { align-self: center; padding: 0 8px; }
 .plan-no-tasks, .plan-tasks { margin: 9px 0 0 52px; color: var(--muted); font-size: 13px; }
 .plan-tasks summary { cursor: pointer; width: fit-content; line-height: 1.6; }
 .plan-tasks summary:hover { color: var(--el-color-primary); }

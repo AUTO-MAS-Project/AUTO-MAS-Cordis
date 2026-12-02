@@ -122,7 +122,7 @@ const detailHref = (id: string) => `/history/run/${encodeURIComponent(id)}`
               </th>
               <td><el-tag size="small" :type="runStatuses[run.status]?.type ?? 'info'">{{ runStatuses[run.status]?.label ?? run.status }}</el-tag></td>
               <td class="history-date"><time :datetime="run.started">{{ formatRunTime(run.started) }}</time></td>
-              <td class="history-actions"><a :href="detailHref(run.id)" class="management-action">查看详情</a></td>
+              <td class="history-actions"><el-button tag="a" size="small" :href="detailHref(run.id)">查看详情</el-button></td>
             </tr>
           </tbody>
         </table>

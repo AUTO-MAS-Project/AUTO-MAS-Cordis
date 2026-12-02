@@ -875,7 +875,7 @@ async function removeEmptyUser(user: UserInfo) {
             class="community-search"
           />
           <el-button :icon="User" @click="userDialogOpen = true">用户管理 ({{ workbench.users.length }})</el-button>
-          <a v-if="workbench.gachaEnabled" href="/community/gacha" class="management-action">寻访记录</a>
+          <el-button v-if="workbench.gachaEnabled" tag="a" href="/community/gacha">寻访记录</el-button>
           <el-button v-if="workbench.credentials.some(credential => credential.roles.some(role => role.canSign))"
             :loading="isBusy('sign:all')" @click="runAllSign">一键签到</el-button>
           <el-button type="primary" :icon="Plus" @click="openCreateCredential()">添加凭据</el-button>
@@ -887,8 +887,8 @@ async function removeEmptyUser(user: UserInfo) {
           共 <strong>{{ workbench.credentials.length }}</strong> 组平台凭据 · <strong>{{ totalRoles }}</strong> 个绑定游戏角色
         </span>
         <div class="summary-expand-btns">
-          <el-button size="small" text @click="expandAll(true)">全部展开</el-button>
-          <el-button size="small" text @click="expandAll(false)">全部收起</el-button>
+          <el-button size="small" @click="expandAll(true)">全部展开</el-button>
+          <el-button size="small" @click="expandAll(false)">全部收起</el-button>
         </div>
       </div>
     </div>
@@ -1049,7 +1049,7 @@ async function removeEmptyUser(user: UserInfo) {
                 <div class="role-section-head">
                   <span class="section-label">每日签到</span>
                   <div class="section-controls">
-                    <el-button size="small" text :icon="Clock" @click="openScheduleDialog(role)">
+                    <el-button size="small" :icon="Clock" @click="openScheduleDialog(role)">
                       {{ role.dailyAt ? `每日 ${role.dailyAt}` : '设定时' }}
                     </el-button>
                     <el-button
@@ -1118,11 +1118,11 @@ async function removeEmptyUser(user: UserInfo) {
 
               <!-- Role Footer -->
               <div class="role-card-footer">
-                <el-button size="small" text :icon="Edit" @click="openEditRole(cred, role)">编辑角色</el-button>
+                <el-button size="small" :icon="Edit" @click="openEditRole(cred, role)">编辑角色</el-button>
                 <el-button
                   size="small"
-                  text
                   type="danger"
+                  plain
                   :icon="Delete"
                   :loading="isBusy(`del-role:${role.id}`)"
                   @click="deleteRole(role)"
@@ -1147,7 +1147,7 @@ async function removeEmptyUser(user: UserInfo) {
         <el-table-column prop="credentialCount" label="凭据数量" min-width="92" />
         <el-table-column label="操作" min-width="100">
           <template #default="{ row }">
-            <a class="management-action" :href="`/community/users/${encodeURIComponent(row.id)}`">管理凭据</a>
+            <el-button tag="a" size="small" :href="`/community/users/${encodeURIComponent(row.id)}`">管理凭据</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -1282,15 +1282,16 @@ async function removeEmptyUser(user: UserInfo) {
                 :placeholder="credentialMode === 'edit' ? '留空将保留当前已加密保存的凭据' : activeCredChannel?.credentialHint"
               />
               <p class="dialog-hint">{{ activeCredChannel?.credentialHint }}</p>
-              <a
+              <el-button
                 v-if="activeCredChannel?.officialLoginUrl"
+                tag="a"
+                size="small"
                 :href="activeCredChannel.officialLoginUrl"
                 target="_blank"
                 rel="noopener noreferrer"
-                class="official-link"
               >
                 打开{{ activeCredChannel.title }}官方登录页
-              </a>
+              </el-button>
             </div>
           </template>
 
@@ -1407,7 +1408,7 @@ async function removeEmptyUser(user: UserInfo) {
                 v-if="user.credentialCount === 0"
                 size="small"
                 type="danger"
-                text
+                plain
                 @click="removeEmptyUser(user)"
               >
                 删除
@@ -1947,15 +1948,8 @@ async function removeEmptyUser(user: UserInfo) {
   line-height: 1.55;
 }
 
-.official-link {
-  display: inline-block;
-  font-size: 12px;
-  color: var(--mas-primary);
-  font-weight: 600;
-}
-
-.official-link:hover {
-  text-decoration: underline;
+.dialog-field > .el-button {
+  justify-self: start;
 }
 
 .qr-dialog-actions {

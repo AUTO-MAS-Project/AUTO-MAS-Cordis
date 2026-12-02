@@ -187,7 +187,7 @@ onScopeDispose(() => {
         <el-button :icon="Plus" :disabled="!!busy || !editor" @click="openDraft()">新建草稿</el-button>
       </header>
       <el-alert v-if="libraryError" :title="libraryError" type="error" :closable="false" class="blockly-library-error">
-        <el-button type="danger" link @click="loadLibrary">重新加载</el-button>
+        <el-button type="danger" plain size="small" @click="loadLibrary">重新加载</el-button>
       </el-alert>
       <ul v-else-if="projects.length" class="blockly-project-list">
         <li v-for="project in projects" :key="project.id">

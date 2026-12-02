@@ -231,9 +231,9 @@ onBeforeUnmount(closeDialog)
         <el-button v-if="!hint && host?.nextOffset !== undefined" :disabled="hostBusy" @click="browseHost(host.path, host.nextOffset)">加载更多</el-button>
         <el-button v-if="!hint && allowCreate && host?.path && !creating" :disabled="hostBusy" @click="creating = true">新建目录</el-button>
         <el-button v-if="!hint && chooseFolders && host?.path && !selection" :disabled="hostBusy" @click="selectCurrentDirectory">选中此目录</el-button>
-        <el-button v-if="chooseFiles" text :disabled="nativeBusy || writing" @click="chooseNative(false)">{{ desktop?.pickFile ? '桌面选择文件' : '按文件名查找' }}</el-button>
-        <el-button v-if="chooseFolders" text :disabled="nativeBusy || writing" @click="chooseNative(true)">{{ desktop?.pickFile ? '桌面选择目录' : '按目录名查找' }}</el-button>
-        <el-button v-if="error && !desktop?.pickFile" text :disabled="nativeBusy || writing" @click="chooseNative(Boolean(directory), true)">兼容选择器</el-button>
+        <el-button v-if="chooseFiles" size="small" :disabled="nativeBusy || writing" @click="chooseNative(false)">{{ desktop?.pickFile ? '桌面选择文件' : '按文件名查找' }}</el-button>
+        <el-button v-if="chooseFolders" size="small" :disabled="nativeBusy || writing" @click="chooseNative(true)">{{ desktop?.pickFile ? '桌面选择目录' : '按目录名查找' }}</el-button>
+        <el-button v-if="error && !desktop?.pickFile" size="small" :disabled="nativeBusy || writing" @click="chooseNative(Boolean(directory), true)">兼容选择器</el-button>
       </div>
 
       <div v-if="selection" class="selected-path">

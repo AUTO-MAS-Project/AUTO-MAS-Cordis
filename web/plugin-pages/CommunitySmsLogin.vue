@@ -160,12 +160,12 @@ onBeforeUnmount(() => {
       <el-button :disabled="!validPhone || !name.trim() || !!nonce || !!wait || busy" @click="startVerification">
         {{ wait ? `${wait} 秒后可重发` : sent ? '重新发送验证码' : '获取短信验证码' }}
       </el-button>
-      <el-button v-if="session" text :disabled="busy" @click="cancelSession">更换手机号</el-button>
+      <el-button v-if="session" :disabled="busy" @click="cancelSession">更换手机号</el-button>
     </div>
     <div v-if="frameUrl" class="community-sms-verification" data-mas-surface="inset">
       <iframe :key="nonce" ref="frame" :src="frameUrl" :title="`${channel}人机验证`"
         :sandbox="isJiao ? 'allow-scripts' : 'allow-scripts allow-popups'" referrerpolicy="no-referrer" />
-      <el-button text @click="closeVerification">取消验证</el-button>
+      <el-button @click="closeVerification">取消验证</el-button>
     </div>
     <div class="dialog-field">
       <label class="dialog-label" :for="`${fieldsId}-code`">短信验证码</label>

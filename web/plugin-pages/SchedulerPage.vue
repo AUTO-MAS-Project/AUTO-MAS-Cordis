@@ -275,8 +275,8 @@ function dateLabel(value: string, timeOnly = false) {
       <h2>还没有运行目标</h2>
       <p>创建托管后即可单独运行，也可以将多个托管加入同一队列。</p>
       <div class="empty-links">
-        <a class="page-link page-link-primary" href="/scripts/new">新建托管</a>
-        <a class="page-link" :href="createQueueHref">新建队列</a>
+        <el-button tag="a" type="primary" href="/scripts/new">新建托管</el-button>
+        <el-button tag="a" :href="createQueueHref">新建队列</el-button>
       </div>
     </div>
     <template v-else>
@@ -354,7 +354,8 @@ function dateLabel(value: string, timeOnly = false) {
         <section class="console-panel" aria-labelledby="scheduler-output">
           <header class="console-heading">
             <div><Tickets aria-hidden="true" /><h2 id="scheduler-output">运行输出</h2></div>
-            <a v-if="currentRunId" :href="`/history/run/${encodeURIComponent(currentRunId)}`" class="run-details">查看详情<ArrowRight aria-hidden="true" /></a>
+            <el-button v-if="currentRunId" tag="a" size="small" class="console-action" :icon="ArrowRight"
+              :href="`/history/run/${encodeURIComponent(currentRunId)}`">查看详情</el-button>
           </header>
           <div class="console-toolbar">
             <div class="console-modes" role="group" aria-label="输出类型">

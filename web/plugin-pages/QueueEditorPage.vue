@@ -264,7 +264,7 @@ async function deleteQueue() {
       </label>
       <div class="queue-editor-actions">
         <el-button type="primary" native-type="submit" :loading="pending">保存队列</el-button>
-        <a class="management-action" href="/queues/manage">取消</a>
+        <el-button tag="a" href="/queues/manage">取消</el-button>
         <el-button v-if="id" type="danger" plain :disabled="saved?.running" @click="deleteQueue">删除队列</el-button>
       </div>
     </form>

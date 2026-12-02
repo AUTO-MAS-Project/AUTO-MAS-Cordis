@@ -137,9 +137,9 @@ async function discovered() {
           :disabled="!!busy" :loading="busy === entry.id && !removalOpen"
           @change="value => typeof value === 'boolean' && update(entry, { value })" />
         <div class="management-actions target-actions">
-          <el-button v-if="entry.kind === 'ldplayer' || entry.kind === 'modavd'" link @click="managing = entry">管理实例</el-button>
-          <a :href="editHref(entry)" class="management-action">编辑</a>
-          <el-button link type="danger" :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
+          <el-button v-if="entry.kind === 'ldplayer' || entry.kind === 'modavd'" size="small" @click="managing = entry">管理实例</el-button>
+          <el-button tag="a" size="small" :href="editHref(entry)">编辑</el-button>
+          <el-button size="small" type="danger" plain :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
         </div>
       </li>
     </ul>

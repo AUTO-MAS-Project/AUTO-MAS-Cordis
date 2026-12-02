@@ -729,7 +729,7 @@ onUnmounted(() => {
 
     <div class="plugin-detail" :aria-busy="detailLoading">
       <div v-if="mobileDetail" class="plugin-mobile-back">
-        <el-button :icon="ArrowLeft" link @click="showList(true)">返回插件列表</el-button>
+        <el-button :icon="ArrowLeft" size="small" @click="showList(true)">返回插件列表</el-button>
       </div>
 
       <div v-if="detailLoading && !detail" class="plugin-detail-state" role="status">
@@ -751,7 +751,7 @@ onUnmounted(() => {
             </div>
           </div>
           <div class="plugin-detail-actions">
-            <a v-if="relatedPage" :href="relatedPage" class="page-link plugin-feature-link">打开功能页<ArrowRight aria-hidden="true" /></a>
+            <el-button v-if="relatedPage" tag="a" :href="relatedPage" :icon="ArrowRight">打开功能页</el-button>
             <el-button v-if="detail.canInspect" :loading="activeOperation === 'inspect'" :disabled="Boolean(operation)"
               @click="changePlugin('inspect')">读取配置声明</el-button>
             <el-tag v-if="detail.id === 'setup'" type="info">由初始化向导管理</el-tag>
@@ -854,7 +854,7 @@ onUnmounted(() => {
       <el-alert v-if="loader.error" class="plugin-detail-alert" type="error" :title="loader.error" :closable="false" show-icon />
       <template #footer>
         <div class="plugin-load-actions">
-          <el-button link :icon="loader.manual ? ArrowLeft : FolderOpened" :disabled="loader.busy" @click="showManualLoad(!loader.manual)">
+          <el-button :icon="loader.manual ? ArrowLeft : FolderOpened" :disabled="loader.busy" @click="showManualLoad(!loader.manual)">
             {{ loader.manual ? '返回插件列表' : '选择本地文件' }}
           </el-button>
           <div>
@@ -885,9 +885,9 @@ onUnmounted(() => {
             <strong>{{ profile.name }}</strong>
             <el-tag v-if="profile.id === detail.profiles.active" size="small">当前配置</el-tag>
             <div class="plugin-profile-actions">
-              <el-button v-if="profile.id !== detail.profiles.active" link type="primary" :disabled="layoutBusy" @click="editProfile('switch', profile)">使用此配置</el-button>
-              <el-button link :disabled="layoutBusy" @click="editProfile('rename', profile)">重命名</el-button>
-              <el-button v-if="profile.id !== detail.profiles.active" link type="danger" :disabled="layoutBusy" @click="editProfile('remove', profile)">删除</el-button>
+              <el-button v-if="profile.id !== detail.profiles.active" size="small" type="primary" plain :disabled="layoutBusy" @click="editProfile('switch', profile)">使用此配置</el-button>
+              <el-button size="small" :disabled="layoutBusy" @click="editProfile('rename', profile)">重命名</el-button>
+              <el-button v-if="profile.id !== detail.profiles.active" size="small" type="danger" plain :disabled="layoutBusy" @click="editProfile('remove', profile)">删除</el-button>
             </div>
           </li>
         </ul>

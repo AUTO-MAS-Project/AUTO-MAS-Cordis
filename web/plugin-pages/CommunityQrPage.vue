@@ -277,7 +277,7 @@ onBeforeUnmount(() => {
             </el-button>
             <el-button v-else-if="status === 'loading'" type="primary" loading disabled>正在生成二维码…</el-button>
             <el-button v-else-if="active" @click="cancelQr">取消扫码</el-button>
-            <a v-if="savedHref" :href="savedHref" class="management-action">前往凭据详情</a>
+            <el-button v-if="savedHref" tag="a" :href="savedHref">前往凭据详情</el-button>
           </div>
         </div>
 
