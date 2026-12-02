@@ -21,7 +21,7 @@ function scriptRequirement(input: Input): AccessRequirement | undefined {
 
 export function registerHostedAccess(ctx: Context) {
   const ui = ctx.get('mas.ui') as UiRegistry
-  const store = ctx.get('mas.store') as Store
+  const store = ctx.get('mas.storage-core') as Store
   const scripts = ctx.get('mas.scripts') as ScriptManager
   const access = ctx.get('mas.access') as AccessService
   const scheduler = () => {

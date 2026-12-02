@@ -294,6 +294,68 @@ export default async function run({ input, signal, log }) {
 - 插件启用时可通过 `/mcp` 查询已配置的托管、队列、运行历史和日志，并启动或停止已有任务。配置 `MAS_TOKEN` 的实例使用 Bearer 令牌。
 - 基线功能的逐项实现及验证范围见 [功能对照](parity.md)。
 
+## 数据库存储
+
+默认使用数据目录下的 `mas.db`。MySQL、PostgreSQL 和 MongoDB 由可选的 `storage-mysql`、`storage-postgres` 和 `storage-mongodb` 驱动插件提供。驱动包自带客户端依赖。MongoDB 需要支持事务的副本集或分片集群。
+
+切换时，在 `MAS_DATA_DIR/storage.yml` 选择目标连接，然后重启 Runtime。例如：
+
+```yaml
+target: server-pg
+profiles:
+  server-pg:
+    backend: postgres
+    options:
+      host: 127.0.0.1
+      port: 5432
+      database: cordis
+      user: cordis
+      passwordEnv: CORDIS_PG_PASSWORD
+      namespace: instance-a
+```
+
+MySQL 使用相同的连接字段，默认端口为 3306。MySQL 和 PostgreSQL 支持 `ssl: true`，也可使用 `userEnv` 引用用户名。MongoDB 使用 `backend: mongodb`，连接参数为 `uriEnv`、`database` 和可选的 `namespace`。每个后端进程需要能读取配置引用的环境变量。切回本地时使用 `target: sqlite`。
+
+- 「全局设置 → 服务与访问 → 数据库与迁移」显示当前后端、目标和最近一次启动的迁移结果。
+- 目标命名空间已有 MAS 数据时，把该页面显示的覆盖确认值填入顶层 `confirmOverwrite` 后重启。MAS 会在目标内建立新的数据版本。源数据与目标旧版本会保留，重复切换应重新核对确认值。
+- 恢复旧数据时，把 `target` 设为保留版本所在的配置，在顶层设置 `restoreGeneration: <版本 ID>` 后重启。使用「数据库与迁移」或启动日志提供的确认值再重启一次。恢复会把指定旧版本复制到一个新版本，当前数据仍保留。完成后可删除 `restoreGeneration` 和 `confirmOverwrite`。历次切换保留的版本信息在 `storage-snapshots/`。
+- 迁移按集合校验记录数量和 SHA-256 摘要，再提交本地的 `storage-state.json`。目标连接或校验失败时，Runtime 继续使用上次成功的数据库。已生效的数据库无法连接时，Runtime 会报告启动失败。切回 SQLite 时，新数据版本存放于同一数据目录。
+- 数据目录中的加密密钥和数据库状态文件应和数据库一起备份。保持源、目标配置引用的环境变量可用，直到迁移完成。
+
+新插件注入 `mas.database`，使用同一组异步方法访问任何后端。集合名建议使用插件标识作为前缀。记录含字符串 `id`，其余字段存放可序列化的 JSON 值。
+
+```js
+export default {
+  inject: ['mas.database'],
+  async apply(ctx) {
+    const db = ctx.get('mas.database')
+    const unregister = await db.registerModel('example.events', {
+      version: 1,
+      fields: { created: 'string', pending: 'boolean', payload: 'json' },
+    })
+    ctx.effect(() => unregister)
+
+    async function processEvents() {
+      return db.transaction(async tx => {
+        const events = await tx.list('example.events', {
+          where: { pending: true },
+          orderBy: { created: 'asc' },
+          limit: 20,
+        })
+        for (const event of events) {
+          await tx.put('example.events', { ...event, pending: false })
+        }
+        return events
+      })
+    }
+
+    // 在插件的任务或请求处理函数中调用 processEvents()。
+  },
+}
+```
+
+服务提供 `get`、`list`、`put`、`update`、`remove` 和 `transaction`。查询支持条件、排序、字段投影、偏移和条数限制。事务内用传入的 `tx` 读写。提交时会检查读过的数据，遇到并发修改会整笔失败，可重新执行事务。外部调用等副作用可以在提交后执行。旧版的 `mas.store` 兼容接口仅在 SQLite 下提供。
+
 ## 应用更新发布源
 
 将 AUTO-MASC 安装包及发行清单放在受信的 HTTPS 地址，在「应用更新」设置清单 URL。清单需要包含 `version` 和 `assets` 数组。每个 `assets` 项包含 `platform`、`arch`、`name`、`url`、`size`（字节）和 `sha256`（64 位十六进制字符）。`platform` 与 Node 的 `process.platform` 一致，如 `win32`、`darwin`、`linux`。`arch` 使用 `x64` 或 `arm64`。检查时会按宿主平台和版本选择安装包，文件大小和摘要核对通过后才提供下载。安装由用户关闭应用后运行对应安装包。

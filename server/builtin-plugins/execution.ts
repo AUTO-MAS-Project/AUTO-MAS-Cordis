@@ -20,8 +20,8 @@ const executionConfig = Schema.object({
   defaultTimeoutSeconds: Schema.natural().min(1).max(86400).default(3600).description('托管未指定超时时使用的默认秒数。'),
 })
 
-export default function createFeature({ publish, isReloading }: FeatureRuntime): Feature {
-  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.store', 'mas.scripts', 'mas.games'], provide: ['mas.runner'], apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
+export default function createFeature({ publish, isReloading, orm, historyQueries }: FeatureRuntime): Feature {
+  return { id: 'execution', name: '任务执行', description: '执行器注册、资源互斥与统一运行阶段', required: true, component: { Config: executionConfig, inject: ['mas.database', 'mas.storage-core', 'mas.scripts', 'mas.games'], provide: ['mas.runner'], async apply(ctx: Context, config: ReturnType<typeof executionConfig>) {
     const scripts = ctx.get('mas.scripts') as ScriptManager
     const games = ctx.get('mas.games') as Games
     const desktop = () => {
@@ -68,21 +68,22 @@ export default function createFeature({ publish, isReloading }: FeatureRuntime):
       before: (script, options) => ctx.serial('mas/before-script', structuredClone(script), options),
       after: (script, options, outcome) => ctx.serial('mas/after-script', structuredClone(script), options, outcome),
       stage: event => { void ctx.parallel('mas/run-stage', event).catch(logEventFailure) },
-    })
+    }, { database: orm, history: historyQueries })
+    await executor.recoverInterrupted()
     ctx.provide('mas.runner', executor)
     ctx.effect(() => () => executor.close())
     ctx.inject(['mas.ui'], nested => {
       ui(nested).scope(nested, undefined, {
-        'runs.logs': input => {
+        'runs.logs': async input => {
           const id = text(input, 'id', '任务 ID', false)
-          return (id ? executor.get(id) : executor.list()[0])?.logs ?? []
+          return (id ? await executor.getAsync(id) : (await executor.listAsync())[0])?.logs ?? []
         },
-        'runs.timeline': input => {
-          const run = executor.get(text(input, 'id', '任务 ID'))
+        'runs.timeline': async input => {
+          const run = await executor.getAsync(text(input, 'id', '任务 ID'))
           return run?.stages?.map(event => ({ ...event, stageLabel: phaseNames[event.stage], statusLabel: phaseStatuses[event.status] })) ?? []
         },
-        'runs.output': input => {
-          const output = executor.get(text(input, 'id', '任务 ID'))?.output
+        'runs.output': async input => {
+          const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output
           return output === undefined ? [] : JSON.stringify(output, null, 2).split('\n')
         },
       }, { 'runs.stop': input => executor.stop(text(input, 'id', '任务 ID')) })

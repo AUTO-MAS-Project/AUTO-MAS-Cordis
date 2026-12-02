@@ -1,5 +1,6 @@
 import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import vue from '@vitejs/plugin-vue'
@@ -13,6 +14,7 @@ const sourceRoot = join(root, 'server')
 const release = join(root, 'dist', 'release')
 const workspace = (id) => join(root, 'packages', 'plugins', id)
 const sources = { ...builtinSources, hmr: './plugin-hmr.ts' }
+const storageClients = { 'storage-mysql': 'mysql2', 'storage-postgres': 'pg', 'storage-mongodb': 'mongodb' }
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 const portable = path => path.replaceAll('\\', '/')
 const relativeTypescript = /(['"])(\.\.?\/[^'"\r\n]+?\.ts)\1/gu
@@ -45,6 +47,46 @@ const clients = {
 async function write(path, contents) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, contents)
+}
+
+async function dependencyDirectory(name, from) {
+  const lookup = createRequire(join(from, 'package.json'))
+  try {
+    return dirname(lookup.resolve(`${name}/package.json`))
+  } catch (error) {
+    if (error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED' && error.code !== 'MODULE_NOT_FOUND') throw error
+    const path = lookup.resolve(name)
+    let directory = dirname(path)
+    while (directory !== dirname(directory)) {
+      try {
+        if ((await readJson(join(directory, 'package.json'))).name === name) return directory
+      } catch (cause) {
+        if (cause.code !== 'ENOENT') throw cause
+      }
+      directory = dirname(directory)
+    }
+    throw new Error(`Cannot find the installed package directory for ${name}`)
+  }
+}
+
+async function vendorDependency(name, from, modules, ancestors = new Set()) {
+  const directory = await dependencyDirectory(name, from)
+  if (ancestors.has(directory)) throw new Error(`Cyclic storage client dependency: ${name}`)
+  const target = join(modules, ...name.split('/'))
+  await cp(directory, target, { recursive: true, dereference: true,
+    filter: source => join(directory, 'node_modules') !== source })
+  const manifest = await readJson(join(directory, 'package.json'))
+  const parents = new Set([...ancestors, directory])
+  for (const dependency of Object.keys(manifest.dependencies ?? {})) {
+    await vendorDependency(dependency, directory, join(target, 'node_modules'), parents)
+  }
+  for (const dependency of Object.keys(manifest.optionalDependencies ?? {})) {
+    // A platform-specific optional package can be absent from the locked installation.
+    const installed = await dependencyDirectory(dependency, directory).catch(error => {
+      if (error.code !== 'MODULE_NOT_FOUND') throw error
+    })
+    if (installed) await vendorDependency(dependency, directory, join(target, 'node_modules'), parents)
+  }
 }
 
 const builtSource = new Map()
@@ -125,7 +167,8 @@ async function buildPlugin(id, source) {
   await copyGraph([resolve(sourceRoot, source)], server)
   const from = `./server/${source.replace(/^\.\//u, '').replace(/\.ts$/u, '.js')}`
   await write(join(dist, 'index.js'), id === 'hmr' ? `export { createHmrFeature } from ${JSON.stringify(from)};\n`
-    : `export { default } from ${JSON.stringify(from)};\n`)
+    : `export { default${storageClients[id] ? ', driver' : ''} } from ${JSON.stringify(from)};\n`)
+  if (storageClients[id]) await vendorDependency(storageClients[id], directory, join(dist, 'server', 'vendor', 'node_modules'))
   const iconPath = join('builtin-plugins', 'icons', `${id}.png`)
   const icon = await readFile(join(sourceRoot, iconPath)).catch(error => {
     if (error.code !== 'ENOENT') throw error
@@ -140,11 +183,12 @@ async function buildPlugin(id, source) {
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))
   if (id === 'blockly') await cp(join(root, 'dist', 'web', 'blockly-media'), join(dist, 'client', 'media'), { recursive: true })
   await cp(license, join(dist, 'LICENSE'))
-  if (defaultPluginIds.has(id) || id === 'desktop' || process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
+  if (defaultPluginIds.has(id) || id === 'desktop' || storageClients[id] || process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
     const target = join(release, 'packages', id)
     await mkdir(target, { recursive: true })
     await cp(dist, join(target, 'dist'), { recursive: true })
     await cp(join(directory, 'package.json'), join(target, 'package.json'))
+    if (storageClients[id]) await cp(target, join(runtimeDir, 'dist', 'packages', id), { recursive: true })
   }
   return { id, name: metadata.name, version: metadata.version, directory }
 }

@@ -905,8 +905,8 @@ export class CommunitySignIn {
 export function createCommunityFeature(dataDir: string, publish: () => void = () => {}, consumeStartup = () => true): Feature {
   return {
     id: 'community', name: '游戏社区', description: '多游戏签到、体力与日常进度',
-    component: { Config, inject: ['mas.ui', 'mas.store'], apply(ctx: Context, config: ReturnType<typeof Config>) {
-      const community = new CommunitySignIn(dataDir, ctx.get('mas.store') as Store, fetch, undefined, undefined, config.arknightsGacha)
+    component: { Config, inject: ['mas.ui', 'mas.storage-core'], apply(ctx: Context, config: ReturnType<typeof Config>) {
+      const community = new CommunitySignIn(dataDir, ctx.get('mas.storage-core') as Store, fetch, undefined, undefined, config.arknightsGacha)
       community.onBatch(notification => {
         void ctx.parallel('mas/community-signed', notification).catch(() => ctx.logger.warn('无法提交游戏社区签到汇总'))
       })

@@ -6,7 +6,7 @@ import { store, ui } from './features.ts'
 import { registerHostedAccess } from './hosted-access.ts'
 
 export function registerAccess(ctx: Context, changed: () => void, lifecycleChanged: () => void) {
-  ctx.inject(['mas.auth', 'mas.store'], scope => {
+  ctx.inject(['mas.auth', 'mas.storage-core'], scope => {
     const auth = scope.get('mas.auth') as WebAuth
     const access = new AccessService(store(scope), auth, changed)
     scope.provide('mas.access', access)
@@ -18,10 +18,10 @@ export function registerAccess(ctx: Context, changed: () => void, lifecycleChang
       }
     })
   })
-  ctx.inject(['mas.auth', 'mas.access', 'mas.ui', 'mas.store'], scope => {
+  ctx.inject(['mas.auth', 'mas.access', 'mas.ui', 'mas.storage-core'], scope => {
     if (ui(scope).supportsDelegatedAccess) registerAccessPages(scope)
   })
-  ctx.inject(['mas.access', 'mas.ui', 'mas.store', 'mas.scripts'], scope => {
+  ctx.inject(['mas.access', 'mas.ui', 'mas.storage-core', 'mas.scripts'], scope => {
     if (ui(scope).supportsDelegatedAccess) registerHostedAccess(scope)
   })
   ctx.inject(['mas.ui'], scope => {

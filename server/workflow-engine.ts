@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
+import type { MasDatabase } from './database.ts'
 import { type Runner, type Script } from './execution.ts'
 import { decodeNodeModuleInput } from './node-module.ts'
+import { isScheduleConflict } from './scheduler.ts'
 import type { ScriptManager } from './script-manager.ts'
 import { type Row, type Store } from './storage.ts'
 import { encodeWorkflowValue, interruptWorkflowRun, readWorkflow, readWorkflowOutput, type Workflow, type WorkflowNode, type WorkflowRun, type WorkflowStep } from './workflow-model.ts'
@@ -12,7 +14,7 @@ export type WorkflowNodeLibrary = {
 
 type ActiveWorkflow = { runId: string; controller: AbortController; done: Promise<void> }
 type DailyReservation = Row & { day: string; times: string[] }
-type WorkflowOptions = { changed: () => void; warn: (error: unknown) => void; library?: () => WorkflowNodeLibrary | undefined }
+type WorkflowOptions = { changed: () => void; warn: (error: unknown) => void; library?: () => WorkflowNodeLibrary | undefined; database?: MasDatabase }
 
 const timestamp = () => new Date().toISOString()
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
@@ -22,7 +24,10 @@ export class WorkflowEngine {
   private readonly runner: Runner
   private readonly scripts: ScriptManager
   private readonly options: WorkflowOptions
+  private readonly database?: MasDatabase
   private active = new Map<string, ActiveWorkflow>()
+  private readonly reserving = new Set<string>()
+  private tickTask?: Promise<void>
   private closing = false
 
   constructor(store: Store, runner: Runner, scripts: ScriptManager, options: WorkflowOptions) {
@@ -30,10 +35,18 @@ export class WorkflowEngine {
     this.runner = runner
     this.scripts = scripts
     this.options = options
-    for (const run of store.list<WorkflowRun>('workflow-runs')) {
-      if (run.status !== 'running') continue
-      store.put('workflow-runs', interruptWorkflowRun(run, '后端在工作流结束前退出'))
+    this.database = options.database
+    if (!this.database) for (const run of store.list<WorkflowRun>('workflow-runs')) {
+      if (run.status === 'running') store.put('workflow-runs', interruptWorkflowRun(run, '后端在工作流结束前退出'))
     }
+  }
+
+  async initialize() {
+    if (!this.database) return
+    await this.database.transaction(async tx => {
+      const unfinished = await tx.list<WorkflowRun>('workflow-runs', { where: { status: 'running' } })
+      for (const run of unfinished) await tx.put('workflow-runs', interruptWorkflowRun(run, '后端在工作流结束前退出'))
+    })
   }
 
   list() { return this.store.list<Workflow>('workflows') }
@@ -48,13 +61,39 @@ export class WorkflowEngine {
     return this.store.list<WorkflowRun>('workflow-runs')
       .filter(run => !workflowId || run.workflowId === workflowId)
       .sort((first, second) => second.started.localeCompare(first.started)).slice(0, 100)
-      .map(({ definition, steps, ...run }) => ({ ...run, steps: steps.map(({ input, output, ...step }) => step) }))
+      .map(run => this.runSummary(run))
   }
 
   run(id: string) {
     const run = this.store.get<WorkflowRun>('workflow-runs', id)
     if (!run) throw new Error('工作流运行记录不存在')
     return run
+  }
+
+  async readAll() { return this.database ? this.database.list<Workflow>('workflows') : this.list() }
+
+  async read(id: string) {
+    const workflow = await (this.database ?? this.store).get<Workflow>('workflows', id)
+    if (!workflow) throw new Error('工作流不存在')
+    return workflow
+  }
+
+  async readRuns(workflowId?: string) {
+    if (!this.database) return this.runs(workflowId)
+    const rows = await this.database.list<WorkflowRun>('workflow-runs', {
+      where: workflowId ? { workflowId } : undefined, orderBy: { started: 'desc' }, limit: 100,
+    })
+    return rows.map(run => this.runSummary(run))
+  }
+
+  async readRun(id: string) {
+    const run = await (this.database ?? this.store).get<WorkflowRun>('workflow-runs', id)
+    if (!run) throw new Error('工作流运行记录不存在')
+    return run
+  }
+
+  private runSummary({ definition, steps, ...run }: WorkflowRun) {
+    return { ...run, steps: steps.map(({ input, output, ...step }) => step) }
   }
 
   sources() {
@@ -72,74 +111,145 @@ export class WorkflowEngine {
 
   async save(input: unknown) {
     const workflow = readWorkflow(input)
-    const nextRevision = () => {
-      const current = workflow.id ? this.get(workflow.id).revision : 0
-      if (current !== workflow.revision) throw new Error('工作流已被修改，请重新打开后再保存')
-      return current + 1
+    const nextRevision = (current: Workflow | undefined) => {
+      if (workflow.id && !current) throw new Error('工作流不存在')
+      const revision = current?.revision ?? 0
+      if (revision !== workflow.revision) throw new Error('工作流已被修改，请重新打开后再保存')
+      return revision + 1
     }
-    nextRevision()
+    nextRevision(workflow.id ? await this.read(workflow.id) : undefined)
     await this.prepare(workflow)
-    const saved = this.store.put('workflows', { ...workflow, id: workflow.id || randomUUID(), revision: nextRevision() })
+    const id = workflow.id || randomUUID()
+    const saved = this.database ? await this.database.transaction(async tx => {
+      const current = workflow.id ? await tx.get<Workflow>('workflows', id) : undefined
+      return tx.put('workflows', { ...workflow, id, revision: nextRevision(current) })
+    }) : this.store.put('workflows', { ...workflow, id, revision: nextRevision(workflow.id ? this.get(id) : undefined) })
     this.options.changed()
     return saved
   }
 
   async start(id: string) {
     if (this.closing || this.runner.startsPaused) throw new Error('调度正在退出或热重载，请稍后重试')
-    if (this.active.has(id)) throw new Error('此工作流正在运行')
-    const workflow = readWorkflow(this.get(id))
-    const run = this.newRun(workflow, 'manual', timestamp())
-    this.store.put('workflow-runs', run)
-    await this.launch(workflow, run)
-    return { id: run.id }
+    if (this.active.has(id) || this.reserving.has(id)) throw new Error('此工作流正在运行')
+    this.reserving.add(id)
+    try {
+      const workflow = readWorkflow(this.database ? await this.read(id) : this.get(id))
+      if (this.closing || this.runner.startsPaused) throw new Error('调度正在退出或热重载，请稍后重试')
+      const run = this.newRun(workflow, 'manual', timestamp())
+      if (this.database) await this.saveRun(run)
+      else this.store.put('workflow-runs', run)
+      if (this.closing || this.runner.startsPaused) {
+        await this.saveRun(interruptWorkflowRun(run, '调度正在退出或热重载'))
+        throw new Error('调度正在退出或热重载，请稍后重试')
+      }
+      await this.launch(workflow, run)
+      return { id: run.id }
+    } finally { this.reserving.delete(id) }
   }
 
-  stop(id: string) {
-    const run = this.run(id)
+  stop(id: string) { return this.stopRun(this.run(id)) }
+
+  async stopSaved(id: string) { return this.stopRun(await this.readRun(id)) }
+
+  private stopRun(run: WorkflowRun) {
+    const { id } = run
     const active = this.active.get(run.workflowId)
     if (run.status !== 'running' || active?.runId !== id) throw new Error('此工作流当前未在运行')
     active.controller.abort()
     return { id }
   }
 
-  busy() { return this.active.size > 0 }
+  busy() { return this.active.size > 0 || this.reserving.size > 0 }
 
   tick(now = new Date()) {
     if (this.closing || this.runner.startsPaused) return
+    if (this.tickTask) return this.tickTask
     const time = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
     const day = `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
+    if (this.database) {
+      const task = this.tickDatabase(this.database, now, day, time).finally(() => { this.tickTask = undefined })
+      this.tickTask = task
+      return task
+    }
     for (const saved of this.list()) {
-      if (!saved.schedule?.times?.includes(time) || saved.schedule.enabled === false ||
-          (saved.schedule.weekdays?.length && !saved.schedule.weekdays.includes(now.getDay()))) continue
+      if (!this.isDue(saved, time, now.getDay())) continue
       try {
         const due = this.store.transaction(() => {
           const reservationId = `${saved.id}:${day}`
           const reservation = this.store.get<DailyReservation>('workflow-schedule', reservationId) ??
             this.store.get<DailyReservation>('workflow-schedule', saved.id)
-          const times = reservation?.day === day ? reservation.times : []
-          if (times.includes(time)) return
-          const run = this.newRun(saved, 'daily', now.toISOString())
-          if (this.active.has(saved.id)) {
-            run.status = 'skipped'
-            run.finished = run.started
-            run.error = '已有同一工作流正在运行'
-            for (const step of run.steps) step.status = 'skipped'
-          }
-          this.store.put('workflow-schedule', { id: reservationId, day, times: [...times, time] })
-          this.store.put('workflow-runs', run)
-          return run
+          const claim = this.dailyRun(saved, now, day, time, reservation, this.active.has(saved.id))
+          if (!claim) return
+          this.store.put('workflow-schedule', claim.reservation)
+          this.store.put('workflow-runs', claim.run)
+          return claim.run
         })
-        if (!due) continue
-        if (due.status === 'running') void this.launch(saved, due).catch(this.options.warn)
-        else this.options.changed()
+        if (due) this.launchScheduled(saved, due)
       } catch (error) { this.options.warn(error) }
     }
+  }
+
+  private isDue(workflow: Workflow, time: string, weekday: number) {
+    const rule = workflow.schedule
+    return !!rule?.times?.includes(time) && rule.enabled !== false && (!rule.weekdays?.length || rule.weekdays.includes(weekday))
+  }
+
+  private dailyRun(workflow: Workflow, now: Date, day: string, time: string, prior: DailyReservation | undefined, running: boolean) {
+    const times = prior?.day === day ? prior.times : []
+    if (times.includes(time)) return
+    const run = this.newRun(workflow, 'daily', now.toISOString())
+    if (running) {
+      run.status = 'skipped'
+      run.finished = run.started
+      run.error = '已有同一工作流正在运行'
+      for (const step of run.steps) step.status = 'skipped'
+    }
+    return { run, reservation: { id: `${workflow.id}:${day}`, day, times: [...times, time] } }
+  }
+
+  private async tickDatabase(database: MasDatabase, now: Date, day: string, time: string) {
+    for (const snapshot of await database.list<Workflow>('workflows')) {
+      if (this.closing || this.runner.startsPaused) return
+      if (!this.isDue(snapshot, time, now.getDay())) continue
+      const { id } = snapshot
+      const wasReserving = this.reserving.has(id)
+      this.reserving.add(id)
+      try {
+        const due = await database.transaction(async tx => {
+          const workflow = await tx.get<Workflow>('workflows', id)
+          if (!workflow || !this.isDue(workflow, time, now.getDay()) || this.closing || this.runner.startsPaused) return
+          const reservationId = `${id}:${day}`
+          const prior = await tx.get<DailyReservation>('workflow-schedule', reservationId) ?? await tx.get<DailyReservation>('workflow-schedule', id)
+          const claim = this.dailyRun(workflow, now, day, time, prior, wasReserving || this.active.has(id))
+          if (!claim) return
+          await tx.put('workflow-schedule', claim.reservation)
+          await tx.put('workflow-runs', claim.run)
+          return { workflow, run: claim.run }
+        })
+        if (!due) continue
+        if (due.run.status === 'running' && (this.closing || this.runner.startsPaused)) {
+          await this.saveRun(interruptWorkflowRun(due.run, '调度正在退出或热重载'))
+          continue
+        }
+        this.launchScheduled(due.workflow, due.run)
+      } catch (error) {
+        if (!isScheduleConflict(error)) this.options.warn(error)
+      } finally {
+        if (!wasReserving) this.reserving.delete(id)
+      }
+    }
+  }
+
+  private launchScheduled(workflow: Workflow, run: WorkflowRun) {
+    if (run.status === 'running') void this.launch(workflow, run).catch(this.options.warn)
+    else this.options.changed()
   }
 
   async close() {
     this.closing = true
     const runs = [...this.active.values()]
     for (const run of runs) run.controller.abort()
+    await this.tickTask?.catch(() => {})
     await Promise.allSettled(runs.map(run => run.done))
   }
 
@@ -213,10 +323,10 @@ export class WorkflowEngine {
       run.status = 'error'
       run.error = message(error)
       this.options.warn(error)
-    }).finally(() => {
+    }).finally(async () => {
       if (controller.signal.aborted) run.status = 'cancelled'
-      this.active.delete(workflow.id)
-      this.finish(run, visited)
+      try { await this.finish(run, visited) } finally { this.active.delete(workflow.id) }
+      this.options.changed()
     })
     this.active.set(workflow.id, { runId: run.id, controller, done })
     void done.catch(this.options.warn)
@@ -245,7 +355,9 @@ export class WorkflowEngine {
         target = { ...target, adapterConfig: { ...target.adapterConfig as object | undefined, nodeInput: encodeWorkflowValue(step.input) } }
       }
       signal.throwIfAborted()
-      const task = this.runner.start({ ...target, workflow })
+      const task = this.database
+        ? await this.runner.startAsync({ ...target, workflow }, () => !this.closing && !signal.aborted)
+        : this.runner.start({ ...target, workflow })
       const stop = () => { if (this.runner.get(task.run.id)?.status === 'running') this.runner.stop(task.run.id) }
       signal.addEventListener('abort', stop, { once: true })
       if (signal.aborted) stop()
@@ -253,7 +365,7 @@ export class WorkflowEngine {
       step.runId = task.run.id
       try {
         try {
-          this.store.put('workflow-runs', run)
+          await this.saveRun(run)
           this.options.changed()
         } catch (error) {
           stop()
@@ -270,11 +382,11 @@ export class WorkflowEngine {
       step.error = message(error)
     }
     step.finished = timestamp()
-    this.store.put('workflow-runs', run)
+    await this.saveRun(run)
     this.options.changed()
   }
 
-  private finish(run: WorkflowRun, visited: WorkflowStep[]) {
+  private async finish(run: WorkflowRun, visited: WorkflowStep[]) {
     for (const step of run.steps) {
       if (step.status === 'pending') step.status = 'skipped'
       if (step.status === 'running') step.status = 'interrupted'
@@ -282,7 +394,11 @@ export class WorkflowEngine {
     const path = new Set(visited)
     run.steps = [...visited, ...run.steps.filter(step => !path.has(step))]
     run.finished = timestamp()
-    this.store.put('workflow-runs', run)
-    this.options.changed()
+    await this.saveRun(run)
+  }
+
+  private saveRun(run: WorkflowRun) {
+    if (this.database) return this.database.put('workflow-runs', run)
+    return this.store.put('workflow-runs', run)
   }
 }

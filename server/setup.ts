@@ -65,6 +65,7 @@ export class SetupCoordinator {
     this.options = options
     const stored = options.store.get<Row & SetupStatus>(collection, marker)
     const { id: _, ...prior } = stored ?? { id: marker, phase: 'idle' as const, prompt: options.fresh, items: [], restartRequired: false }
+    if (options.fresh && prior.phase === 'idle') prior.prompt = true
     this.current = interrupted.has(prior.phase)
       ? { ...prior, phase: 'failed', error: '上一次初始化被中断，请重新安装。' }
       : prior

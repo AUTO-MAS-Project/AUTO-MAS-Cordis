@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context } from 'cordis'
+import { Inject } from 'cordis'
 import { builtinPackageName, builtinPackageNames, builtinSources, defaultPluginIds } from './builtin-sources.ts'
 import type { Feature, FeatureRuntime } from './features.ts'
 import { describeRelease, releaseCollection, selectedRelease, type PackageRelease, type ReleaseSelection } from './plugin-releases.ts'
@@ -83,6 +84,17 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     return [id, `data:text/javascript,${encodeURIComponent(source)}`]
   }))
   function active(id: string) { return selected.get(id) ?? previous.get(id) ?? bundled.get(id) }
+  function withStorageSupport(feature: Feature) {
+    const { id, component } = feature
+    const dependencies = Inject.resolve(component.inject)
+    if (id === 'storage') {
+      const provided = Array.isArray(component.provide) ? component.provide : [component.provide]
+      return provided.includes('mas.storage-core') && provided.includes('mas.database')
+    }
+    if (id === 'execution') return Object.hasOwn(dependencies, 'mas.database')
+    return runtime.storageStatus.backend === 'sqlite' || !Object.hasOwn(dependencies, 'mas.store')
+  }
+
   function rejectStaged(id: string) {
     if (!selected.has(id) && !previous.has(id)) return false
     const reject = selected.has(id) ? selected : previous
@@ -143,7 +155,13 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     async load(id: string): Promise<Feature | undefined> {
       const loaded = await loadRelease(id)
       if (loaded) {
-        try { return clientFeature((loaded.factory as Factory)(runtime, id), loaded.release) }
+        try {
+          const feature = (loaded.factory as Factory)(runtime, id)
+          if (defaultPluginIds.has(id) && !withStorageSupport(feature)) {
+            throw new Error('此版本不支持当前运行时的存储接口')
+          }
+          return clientFeature(feature, loaded.release)
+        }
         catch (error) {
           if (rejectStaged(id)) return this.load(id)
           if (defaultPluginIds.has(id)) throw error

@@ -1,3 +1,4 @@
+import type { MasDatabase } from './database.ts'
 import { forAccount, Runner, targetsFor, type Account, type Script } from './execution.ts'
 import { localTimePattern, queueItems, queueTriggers, runsOnWeekday, type DailySlot, type Queue, type QueueItem } from './queue-config.ts'
 import type { ScriptManager } from './script-manager.ts'
@@ -11,9 +12,11 @@ export type RunScope = {
 }
 export type QueueRunTrigger = 'manual' | 'startup' | 'daily' | 'interval'
 type DispatchContext = { now: Date; triggers: QueueRunTrigger[]; reserve?: () => void }
+type TickContext = { now: Date; previous?: Date; today: string; yesterday: string; startup: boolean }
 
 export type QueueIssue = { kind: 'script' | 'adapter' | 'emulator' | 'game'; message: string; targetId?: string }
 type PlannedScript = { item: QueueItem; name: string; targets: Script[]; issue?: string; skipped?: string }
+type PreparedQueue = { plan: PlannedScript[]; tasks: Array<{ script: Script; result: QueueResult }>; results: QueueResult[] }
 type PreflightStatus = 'ready' | 'blocked' | 'skipped'
 type PreflightRow = { itemId: string; scriptId: string; name: string; status: PreflightStatus; statusLabel: string; reason: string; accountId?: string; accountName?: string }
 export type QueueResult = { itemId?: string; scriptId: string; status: string; id?: string; error?: string; stage?: string; accountId?: string }
@@ -24,6 +27,10 @@ const minute = 60_000
 const timedGrace = 10 * minute
 const localDay = (now: Date) => `${now.getFullYear()}-${now.getMonth() + 1}-${now.getDate()}`
 const wallTime = (now: Date) => Date.UTC(now.getFullYear(), now.getMonth(), now.getDate(), now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds())
+
+export function isScheduleConflict(error: unknown) {
+  return error instanceof Error && 'code' in error && error.code === 'MAS_STORAGE_CONFLICT'
+}
 
 function dueDailySlots(slots: DailySlot[], now: Date, previous: Date | undefined, consumed: string[]): string[] {
   const current = wallTime(now)
@@ -54,6 +61,7 @@ class QueuePreflightError extends Error {
 export class Scheduler {
   readonly supportsGuardedManualStart = true
   private store: Store
+  private readonly database?: MasDatabase
   private runner: Runner
   private scripts?: ScriptManager
   private readonly validateTarget?: (script: Script) => void
@@ -64,11 +72,15 @@ export class Scheduler {
   private startup: boolean
   private startupExclusions: Set<string>
   private previousTick?: Date
+  private tickTask?: Promise<void>
+  private readonly reservedStartups = new Set<string>()
+  private readonly reserving = new Set<string>()
   private readonly changed: () => void
 
   constructor(store: Store, runner: Runner, options: { startupQueues?: 'enabled' | 'skip'; excludedStartupQueues?: string[]; scripts?: ScriptManager; changed?: () => void;
-    validateTarget?: (script: Script) => void; deferStartup?: Scheduler['deferStartup'] } = {}) {
+    validateTarget?: (script: Script) => void; deferStartup?: Scheduler['deferStartup']; database?: MasDatabase } = {}) {
     this.store = store
+    this.database = options.database
     this.runner = runner
     this.scripts = options.scripts
     this.validateTarget = options.validateTarget
@@ -168,11 +180,7 @@ export class Scheduler {
     return { id: queue.id }
   }
 
-  private dispatch(queue: Queue, scope: RunScope, { now, triggers, reserve }: DispatchContext = { now: new Date(), triggers: ['manual'] },
-    mayStart?: () => boolean): Promise<void> {
-    if (this.closing) throw new Error('调度正在退出')
-    if (this.runner.startsPaused) throw new Error('插件正在热重载，请稍后运行队列')
-    if (this.active.has(queue.id)) throw new Error('队列已在运行')
+  private prepare(queue: Queue, scope: RunScope, now: Date, triggers: QueueRunTrigger[]): PreparedQueue {
     const plan = this.plan(queue, scope, now)
     const invalid = plan.filter(entry => entry.issue).map(entry => this.row(entry, 'blocked', entry.issue))
     if (invalid.length) throw new QueuePreflightError(invalid)
@@ -190,6 +198,15 @@ export class Scheduler {
     if (!tasks.length && (triggers.includes('manual') || !plan.some(entry => entry.skipped))) {
       throw new QueuePreflightError(plan.map(entry => this.row(entry, 'blocked', entry.skipped ?? '队列没有可执行的托管。')))
     }
+    return { plan, tasks, results }
+  }
+
+  private dispatch(queue: Queue, scope: RunScope, { now, triggers, reserve }: DispatchContext = { now: new Date(), triggers: ['manual'] },
+    mayStart?: () => boolean, prepared?: PreparedQueue): Promise<void> {
+    if (this.closing) throw new Error('调度正在退出')
+    if (this.runner.startsPaused) throw new Error('插件正在热重载，请稍后运行队列')
+    if (this.unavailable(queue.id)) throw new Error('队列已在运行')
+    const { plan, tasks, results } = prepared ?? this.prepare(queue, scope, now, triggers)
     reserve?.()
     const started = now.toISOString()
     const progress: QueueProgress = { started, triggers, results }
@@ -206,22 +223,26 @@ export class Scheduler {
       for (const { script, result } of tasks) {
         if (this.closing || controller.signal.aborted || mayStart?.() === false) break
         try {
-          const task = this.runner.start(script)
+          const task = this.database
+            ? await this.runner.startAsync(script, () => !this.closing && !controller.signal.aborted && mayStart?.() !== false)
+            : this.runner.start(script)
           Object.assign(result, { id: task.run.id, status: 'running' })
           const stop = () => { try { this.runner.stop(task.run.id) } catch { /* task has already finished */ } }
           controller.signal.addEventListener('abort', stop, { once: true })
+          if (controller.signal.aborted) stop()
           let run
           try { run = await task.done } finally { controller.signal.removeEventListener('abort', stop) }
           const failedStage = run.stages?.find(stage => stage.status === 'failed' || stage.status === 'cancelled')
           Object.assign(result, { status: run.status, error: run.error, stage: failedStage?.stage })
         } catch (error) {
-          Object.assign(result, { status: 'skipped', error: error instanceof Error ? error.message : String(error), stage: 'start' })
+          Object.assign(result, { status: controller.signal.aborted ? 'cancelled' : 'skipped',
+            error: error instanceof Error ? error.message : String(error), stage: 'start' })
         }
       }
-      this.recordProgress(queue.id, progress)
-    }, error => {
-      if (error instanceof QueuePreflightError) this.recordBlocked(queue, started, triggers, error)
-      else if (controller.signal.aborted) this.recordProgress(queue.id, progress)
+      await this.recordProgress(queue.id, progress)
+    }, async error => {
+      if (error instanceof QueuePreflightError) await this.recordBlocked(queue, started, triggers, error)
+      else if (controller.signal.aborted) await this.recordProgress(queue.id, progress)
       else throw error
     }).finally(() => {
       this.active.delete(queue.id)
@@ -237,12 +258,25 @@ export class Scheduler {
     for (const result of progress.results) {
       if (result.status === 'pending') result.status = 'cancelled'
     }
-    this.store.put('queue-results', { id, ...progress, finished: new Date().toISOString() })
+    return this.saveProgress({ id, ...progress, finished: new Date().toISOString() })
   }
 
   progress(id: string) {
     const active = this.active.get(id)
     const result = active?.progress ?? this.store.get<Row & QueueProgress>('queue-results', id)
+    return this.formatProgress(active, result)
+  }
+
+  async readProgress(id: string) {
+    if (!this.database) return this.progress(id)
+    const active = this.active.get(id)
+    if (active) return this.formatProgress(active, active.progress)
+    const result = await this.database.get<Row & QueueProgress>('queue-results', id)
+    const current = this.active.get(id)
+    return this.formatProgress(current, current?.progress ?? result)
+  }
+
+  private formatProgress(active: { controller: AbortController } | undefined, result: QueueProgress | undefined) {
     return { running: !!active, stopping: active?.controller.signal.aborted ?? false, started: result?.started, finished: result?.finished, triggers: result?.triggers,
       rows: Array.isArray(result?.results) ? result.results.map(row => {
         const stages = row.status === 'running' && row.id ? this.runner.get(row.id)?.stages : undefined
@@ -250,17 +284,28 @@ export class Scheduler {
       }) : [] }
   }
 
-  private recordBlocked(queue: Queue, started: string, triggers: QueueRunTrigger[], error: QueuePreflightError) {
-    this.store.put('queue-results', { id: queue.id, started, finished: new Date().toISOString(), triggers, results: error.blocked.map(row => ({
-      itemId: row.itemId, scriptId: row.scriptId, accountId: row.accountId, status: 'blocked', stage: 'preflight', error: row.reason,
-    })) })
+  private saveProgress(result: Row & QueueProgress) {
+    if (this.database) return this.database.put('queue-results', result)
+    return this.store.put('queue-results', result)
   }
 
-  busy(): boolean { return this.active.size > 0 }
+  private recordBlocked(queue: Queue, started: string, triggers: QueueRunTrigger[], error: QueuePreflightError) {
+    return this.saveProgress(this.blockedResult(queue, started, triggers, error))
+  }
+
+  private blockedResult(queue: Queue, started: string, triggers: QueueRunTrigger[], error: QueuePreflightError): Row & QueueProgress {
+    return { id: queue.id, started, finished: new Date().toISOString(), triggers, results: error.blocked.map(row => ({
+      itemId: row.itemId, scriptId: row.scriptId, accountId: row.accountId, status: 'blocked', stage: 'preflight', error: row.reason,
+    })) }
+  }
+
+  busy(): boolean { return this.active.size > 0 || this.reserving.size > 0 }
 
   activeIds(): string[] { return [...this.active.keys()] }
 
   running(id: string): boolean { return this.active.has(id) }
+
+  private unavailable(id: string): boolean { return this.running(id) || this.reserving.has(id) }
 
   stop(id: string): void {
     const queue = this.active.get(id)
@@ -269,46 +314,78 @@ export class Scheduler {
     this.changed()
   }
 
-  private intervalDueAt(queue: Queue, state: ScheduleState): number | undefined {
+  private intervalDueAt(queue: Queue, state: ScheduleState, lastFinish: unknown): number | undefined {
     const { interval } = queueTriggers(queue)
     if (!interval.enabled) return undefined
     const previousStart = state.intervalStarted ?? (queue.mode === 'interval' ? state.started : undefined) ?? 0
-    const lastFinish = interval.anchor === 'finish' ? this.store.get('queue-results', queue.id)?.finished : undefined
-    const anchor = Math.max(typeof lastFinish === 'string' ? Date.parse(lastFinish) || previousStart : previousStart, state.intervalResetAt ?? 0)
+    const finish = interval.anchor === 'finish' && typeof lastFinish === 'string' ? Date.parse(lastFinish) || 0 : 0
+    const anchor = Math.max(finish, previousStart, state.intervalResetAt ?? 0)
     return anchor ? anchor + interval.minutes * minute : 0
   }
 
-  nextInterval(queue: Queue, now = new Date()): string | undefined {
-    if (queue.enabled === false) return undefined
-    const next = this.intervalDueAt(queue, this.store.get<ScheduleState>('schedule', queue.id) ?? { id: queue.id })
+  async nextInterval(queue: Queue, now = new Date()): Promise<string | undefined> {
+    const interval = queueTriggers(queue).interval
+    if (queue.enabled === false || !interval.enabled) return undefined
+    const source = this.database ?? this.store
+    const state = await source.get<ScheduleState>('schedule', queue.id)
+    const result = interval.anchor === 'finish' ? await source.get('queue-results', queue.id) : undefined
+    const next = this.intervalDueAt(queue, state ?? { id: queue.id }, result?.finished)
     return next === undefined ? undefined : new Date(Math.max(now.getTime(), next)).toISOString()
   }
 
-  resetInterval(queue: Queue, now = new Date()): void {
-    if (this.running(queue.id)) throw new Error('请在队列运行结束后重置计时')
+  async resetInterval(queue: Queue, now = new Date()): Promise<void> {
+    if (this.unavailable(queue.id)) throw new Error('请在队列运行结束后重置计时')
     if (!queueTriggers(queue).interval.enabled) throw new Error('队列未启用间隔触发')
-    this.store.put('schedule', { ...this.store.get<ScheduleState>('schedule', queue.id), id: queue.id, intervalResetAt: now.getTime() })
+    if (this.database) await this.database.transaction(async tx => {
+      const current = await tx.get<Queue>('queues', queue.id)
+      if (!current) throw new Error('队列不存在')
+      if (!queueTriggers(current).interval.enabled) throw new Error('队列未启用间隔触发')
+      const state = await tx.get<ScheduleState>('schedule', queue.id)
+      if (this.unavailable(queue.id)) throw new Error('请在队列运行结束后重置计时')
+      await tx.put('schedule', { ...state, id: queue.id, intervalResetAt: now.getTime() })
+    })
+    else this.store.put('schedule', { ...this.store.get<ScheduleState>('schedule', queue.id), id: queue.id, intervalResetAt: now.getTime() })
     this.changed()
   }
 
+  async remove(id: string, waiting: () => boolean) {
+    if (this.unavailable(id) || waiting()) throw new Error('请在队列运行结束后删除')
+    const database = this.database
+    if (!database) throw new Error('队列存储未初始化')
+    this.reserving.add(id)
+    try {
+      await database.transaction(async tx => {
+        if (!await tx.get<Queue>('queues', id)) throw new Error('队列不存在')
+        await tx.remove('queues', id)
+        await tx.remove('schedule', id)
+        await tx.remove('queue-results', id)
+      })
+    } finally { this.reserving.delete(id) }
+  }
+
   private waitForStartup(queue: Queue, context: DispatchContext) {
-    const recordFailure = (reason: string) => {
-      if (this.closing || this.running(queue.id)) return
-      this.store.put('queue-results', { id: queue.id, started: context.now.toISOString(), finished: new Date().toISOString(),
+    const recordFailure = async (reason: string) => {
+      if (this.closing || this.unavailable(queue.id)) return
+      await this.saveProgress({ id: queue.id, started: context.now.toISOString(), finished: new Date().toISOString(),
         triggers: context.triggers, results: queueItems(queue).map(item => ({ itemId: item.id, scriptId: item.scriptId,
           status: 'blocked', stage: 'preflight', error: reason })) })
       this.changed()
     }
-    const fail = (reason: string) => { if (this.pendingStartups.delete(queue.id)) recordFailure(reason) }
-    const resume = () => {
-      if (!this.pendingStartups.delete(queue.id) || this.closing || this.running(queue.id)) return
-      const current = this.store.get<Queue>('queues', queue.id)
+    const fail = (reason: string) => {
+      if (this.pendingStartups.delete(queue.id)) void recordFailure(reason).catch(error => console.error('Schedule skipped:', error))
+    }
+    const resume = async () => {
+      if (!this.pendingStartups.delete(queue.id) || this.closing || this.unavailable(queue.id)) return
+      this.reserving.add(queue.id)
+      let current
+      try { current = await (this.database ?? this.store).get<Queue>('queues', queue.id) }
+      finally { this.reserving.delete(queue.id) }
       if (!current || current.enabled === false || current.executionTarget !== 'desktop-session' || queueTriggers(current).startup === 'never') return
       const now = new Date()
       try { this.dispatch(current, {}, { now, triggers: context.triggers }) }
-      catch (error) { recordFailure(error instanceof Error ? error.message : String(error)) }
+      catch (error) { await recordFailure(error instanceof Error ? error.message : String(error)) }
     }
-    const cancel = this.deferStartup?.(queue, resume, fail)
+    const cancel = this.deferStartup?.(queue, () => { void resume().catch(error => console.error('Schedule skipped:', error)) }, fail)
     if (!cancel) return false
     this.pendingStartups.set(queue.id, cancel)
     try { context.reserve?.() }
@@ -316,33 +393,46 @@ export class Scheduler {
     return true
   }
 
-  tick(now = new Date()): void {
+  private reservation(queue: Queue, state: ScheduleState, result: Row | undefined, timing: TickContext) {
+    const { now, previous, today, yesterday, startup } = timing
+    const settings = queueTriggers(queue)
+    const previousSlots = state.dailySlots ?? (state.slot && queue.mode === 'daily' ? [state.slot] : [])
+    const dailySlots = settings.daily.enabled ? dueDailySlots(settings.daily.slots, now, previous, previousSlots) : []
+    const nextInterval = this.intervalDueAt(queue, state, result?.finished)
+    const triggers: QueueRunTrigger[] = []
+    if (startup && settings.startup !== 'never' && (settings.startup === 'always' || state.startupDay !== today) &&
+      !this.startupExclusions.has(queue.id) && !this.startupExclusions.has(queue.name) && !this.reservedStartups.has(queue.id)) triggers.push('startup')
+    if (dailySlots.length) triggers.push('daily')
+    if (nextInterval !== undefined && nextInterval <= now.getTime()) triggers.push('interval')
+    if (triggers.length) return { triggers, state: { ...state,
+      ...(triggers.includes('startup') ? { startupDay: today } : {}),
+      ...(triggers.includes('interval') ? { intervalStarted: now.getTime() } : {}),
+      ...(dailySlots.length ? { dailySlots: [...previousSlots.filter(slot => slot.startsWith(`${today}:`) || slot.startsWith(`${yesterday}:`)), ...dailySlots] } : {}),
+    } }
+  }
+
+  tick(now = new Date()): void | Promise<void> {
     if (this.closing || this.runner.startsPaused) return
-    const previous = this.previousTick
+    if (this.tickTask) return this.tickTask
+    const timing = { now, previous: this.previousTick, today: localDay(now), startup: this.startup,
+      yesterday: localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)) }
+    if (this.database) {
+      const task = this.tickDatabase(this.database, timing).finally(() => { this.tickTask = undefined })
+      this.tickTask = task
+      return task
+    }
+
     this.previousTick = new Date(now)
-    const today = localDay(now)
-    const yesterday = localDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))
-    const startup = this.startup
     this.startup = false
     for (const queue of this.store.list<Queue>('queues')) {
       if (queue.enabled === false || this.active.has(queue.id) || this.pendingStartups.has(queue.id)) continue
       try {
-        const settings = queueTriggers(queue)
         const state = this.store.get<ScheduleState>('schedule', queue.id) ?? { id: queue.id }
-        const previousSlots = state.dailySlots ?? (state.slot && queue.mode === 'daily' ? [state.slot] : [])
-        const dailySlots = settings.daily.enabled ? dueDailySlots(settings.daily.slots, now, previous, previousSlots) : []
-        const nextInterval = this.intervalDueAt(queue, state)
-        const triggers: QueueRunTrigger[] = []
-        if (startup && settings.startup !== 'never' && (settings.startup === 'always' || state.startupDay !== today) &&
-          !this.startupExclusions.has(queue.id) && !this.startupExclusions.has(queue.name)) triggers.push('startup')
-        if (dailySlots.length) triggers.push('daily')
-        if (nextInterval !== undefined && nextInterval <= now.getTime()) triggers.push('interval')
-        if (!triggers.length) continue
-        const reserve = () => this.store.put('schedule', { ...state,
-          ...(triggers.includes('startup') ? { startupDay: today } : {}),
-          ...(triggers.includes('interval') ? { intervalStarted: now.getTime() } : {}),
-          ...(dailySlots.length ? { dailySlots: [...previousSlots.filter(slot => slot.startsWith(`${today}:`) || slot.startsWith(`${yesterday}:`)), ...dailySlots] } : {}),
-        })
+        const result = queueTriggers(queue).interval.anchor === 'finish' ? this.store.get('queue-results', queue.id) : undefined
+        const due = this.reservation(queue, state, result, timing)
+        if (!due) continue
+        const { triggers } = due
+        const reserve = () => this.store.put('schedule', due.state)
         try {
           if (triggers.includes('startup') && queue.executionTarget === 'desktop-session' && this.waitForStartup(queue, { now, triggers, reserve })) continue
           this.dispatch(queue, {}, { now, triggers, reserve })
@@ -360,12 +450,75 @@ export class Scheduler {
     }
   }
 
+  private async tickDatabase(database: MasDatabase, timing: TickContext) {
+    let shouldRetry = false
+    for (const snapshot of await database.list<Queue>('queues')) {
+      const { id, enabled } = snapshot
+      if (this.closing || this.runner.startsPaused) return
+      if (enabled === false || this.unavailable(id) || this.pendingStartups.has(id)) continue
+      const schedule = queueTriggers(snapshot)
+      if (!schedule.daily.enabled && !schedule.interval.enabled && (!timing.startup || schedule.startup === 'never')) continue
+      try {
+        this.reserving.add(id)
+        let due
+        try {
+          due = await database.transaction(async tx => {
+            const queue = await tx.get<Queue>('queues', id)
+            if (!queue || queue.enabled === false || this.closing || this.runner.startsPaused) return
+            const state = await tx.get<ScheduleState>('schedule', id) ?? { id }
+            const interval = queueTriggers(queue).interval
+            const result = interval.enabled && interval.anchor === 'finish' ? await tx.get('queue-results', id) : undefined
+            const next = this.reservation(queue, state, result, timing)
+            if (!next) return
+            await tx.put('schedule', next.state)
+            const { triggers } = next
+            const defer = triggers.includes('startup') && queue.executionTarget === 'desktop-session'
+            if (defer) return { queue, triggers, defer }
+            try {
+              const prepared = this.prepare(queue, {}, timing.now, triggers)
+              return { queue, triggers, prepared }
+            } catch (error) {
+              if (!(error instanceof QueuePreflightError)) throw error
+              await tx.put('queue-results', this.blockedResult(queue, timing.now.toISOString(), triggers, error))
+              return { queue, triggers, blocked: true }
+            }
+          })
+        } finally { this.reserving.delete(id) }
+        if (!due || this.closing || this.runner.startsPaused) continue
+        const { queue, triggers } = due
+        if (triggers.includes('startup')) this.reservedStartups.add(id)
+        if (due.blocked) {
+          this.changed()
+          continue
+        }
+        const context = { now: timing.now, triggers }
+        try {
+          if (due.defer && this.waitForStartup(queue, context)) continue
+          this.dispatch(queue, {}, context, undefined, due.prepared)
+        } catch (error) {
+          if (!(error instanceof QueuePreflightError)) throw error
+          await this.recordBlocked(queue, timing.now.toISOString(), triggers, error)
+          this.changed()
+        }
+      } catch (error) {
+        shouldRetry = true
+        if (!isScheduleConflict(error)) console.error('Schedule skipped:', error)
+      }
+    }
+    if (!shouldRetry) {
+      this.previousTick = new Date(timing.now)
+      this.startup = false
+      this.reservedStartups.clear()
+    }
+  }
+
   async close(): Promise<void> {
     this.closing = true
     for (const cancel of this.pendingStartups.values()) cancel()
     this.pendingStartups.clear()
     const queues = [...this.active.values()]
     for (const queue of queues) queue.controller.abort()
+    await this.tickTask?.catch(() => {})
     await Promise.allSettled(queues.map(queue => queue.done))
   }
 }

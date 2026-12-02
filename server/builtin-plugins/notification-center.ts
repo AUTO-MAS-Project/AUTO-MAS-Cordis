@@ -6,7 +6,7 @@ import type { SettingsService } from '../settings.ts'
 
 export default function createFeature({ publish }: FeatureRuntime): Feature {
   return { id: 'notification-center', name: '通知中心', description: '分发任务运行及游戏社区签到通知', component: {
-    inject: ['mas.store'], provide: ['mas.notifications'], apply(ctx: Context) {
+    inject: ['mas.storage-core'], provide: ['mas.notifications'], apply(ctx: Context) {
       const service = new NotificationService(store(ctx), publish)
       ctx.provide('mas.notifications', service)
       ctx.on('mas/run-finished', run => {

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
+import type { MasDatabase } from './database.ts'
 import type { DesktopSession } from './desktop-session.ts'
 import { optionalText, textList } from './adapters.ts'
 import { Runner, type Account, type Script } from './execution.ts'
@@ -29,7 +30,8 @@ const legacyQueueFields: Field[] = [
 
 export function runPages(ctx: Context, engine: Scheduler) {
   const ui = ctx.get('mas.ui') as UiRegistry
-  const data = ctx.get('mas.store') as Store
+  const data = ctx.get('mas.storage-core') as Store
+  const database = ctx.get('mas.database') as MasDatabase
   const runner = ctx.get('mas.runner') as Runner
   const desktop = () => ctx.get('mas.desktop-session') as DesktopSession | undefined
   const getScript = (id: string) => data.get<Script>('scripts', id)
@@ -48,11 +50,11 @@ export function runPages(ctx: Context, engine: Scheduler) {
   }
   const runnable = (script: Script | undefined): script is Script => !!script && !engine.configurationIssues(script).length
 
-  function runSelection(input: Record<string, unknown>): { queue: Queue; scope: RunScope } {
+  async function runSelection(input: Record<string, unknown>): Promise<{ queue: Queue; scope: RunScope }> {
     const id = optionalText(input.targetId ?? input.id)
-    const script = input.kind === 'script' ? getScript(id) : undefined
+    const script = input.kind === 'script' ? await database.get<Script>('scripts', id) : undefined
     const queue = script ? manualScriptQueue(script)
-      : input.kind === undefined || input.kind === 'queue' ? getQueue(id) : undefined
+      : input.kind === undefined || input.kind === 'queue' ? await database.get<Queue>('queues', id) : undefined
     if (!queue) throw new Error('执行目标不存在')
     const scriptIds = input.scriptIds === undefined ? undefined : textList(input.scriptIds)
     const itemIds = input.itemIds === undefined ? undefined : textList(input.itemIds)
@@ -79,61 +81,65 @@ export function runPages(ctx: Context, engine: Scheduler) {
       { type: 'table', title: '运行中的任务', query: 'runs.active', columns, rowActions: [{ href: '/history/run/{id}', label: '查看' }, { id: 'runs.stop', label: '停止' }] },
       { type: 'logs', title: '实时日志', query: 'runs.logs' },
     ] }, {
-    'queues.list': () => data.list<Queue>('queues').map(queue => {
+    'queues.list': async () => Promise.all((await database.list<Queue>('queues')).map(async queue => {
       const { startup, daily, interval } = queueTriggers(queue)
       const modes = [startup !== 'never' && (startup === 'daily-first' ? '每日首次启动' : '服务启动时'),
         daily.enabled && '每周指定时段', interval.enabled && '按间隔'].filter(Boolean)
       return { id: queue.id, name: queue.name, enabled: queue.enabled !== false, mode: modes.join('、') || '手动',
         time: daily.enabled ? daily.slots.filter(slot => slot.enabled).map(slot => slot.time).join('，') : undefined,
-        nextInterval: engine.nextInterval(queue), running: engine.running(queue.id) }
-    }),
-    'queues.config': input => {
+        nextInterval: await engine.nextInterval(queue), running: engine.running(queue.id) }
+    })),
+    'queues.config': async input => {
       const id = optionalText(input.id)
-      const queue = getQueue(id)
+      const queue = id ? await database.get<Queue>('queues', id) : undefined
       if (id && !queue) throw new Error('队列不存在')
       return { id, name: queue?.name ?? '', enabled: queue?.enabled !== false, items: queue ? queueItems(queue) : [],
         executionTarget: queue?.executionTarget ?? null, desktopEnabled: process.platform === 'win32' && !!desktop(),
         triggers: queueTriggers(queue ?? { id: '', name: '' }), running: queue ? engine.running(id) : false,
-        nextInterval: queue ? engine.nextInterval(queue) : undefined }
+        nextInterval: queue ? await engine.nextInterval(queue) : undefined }
     },
-    'runs.active': () => runner.summary().filter(run => run.status === 'running'),
-    'scheduler.targets': () => {
-      const accounts = data.list<Account>('accounts')
+    'runs.active': async () => (await runner.summaryAsync()).filter(run => run.status === 'running'),
+    'scheduler.targets': async () => {
+      const [accounts, queues, scripts] = await Promise.all([database.list<Account>('accounts'),
+        database.list<Queue>('queues'), database.list<Script>('scripts')])
       return {
         running: engine.activeIds(),
         desktopEnabled: process.platform === 'win32' && !!desktop(),
-        queues: data.list<Queue>('queues').map(queue => ({ id: queue.id, name: queue.name, mode: queue.mode, enabled: queue.enabled,
+        queues: queues.map(queue => ({ id: queue.id, name: queue.name, mode: queue.mode, enabled: queue.enabled,
           items: queueItems(queue), scriptIds: queueItems(queue).map(item => item.scriptId) })),
-        scripts: data.list<Script>('scripts').map(({ id, name, adapter, enabled }) => ({
+        scripts: scripts.map(({ id, name, adapter, enabled }) => ({
           id, name, adapter, enabled, accounts: accounts.filter(account => account.scriptId === id)
             .map(({ id, name, enabled }) => ({ id, name, enabled })),
         })),
       }
     },
-    'scheduler.run-state': input => {
-      const { queue } = runSelection(input)
-      const progress = engine.progress(queue.id)
-      return { ...progress, connecting: desktop()?.waiting(queue.id) ?? false, rows: progress.rows.map(row => ({
-        ...row, name: getScript(row.scriptId)?.name ?? row.scriptId,
-        accountName: row.accountId ? data.get<Account>('accounts', row.accountId)?.name : undefined,
-      })) }
+    'scheduler.run-state': async input => {
+      const { queue } = await runSelection(input)
+      const progress = await engine.readProgress(queue.id)
+      const rows = await Promise.all(progress.rows.map(async row => ({
+        ...row, name: (await database.get<Script>('scripts', row.scriptId))?.name ?? row.scriptId,
+        accountName: row.accountId ? (await database.get<Account>('accounts', row.accountId))?.name : undefined,
+      })))
+      return { ...progress, connecting: desktop()?.waiting(queue.id) ?? false, rows }
     },
-    'queues.scripts': () => data.list<Script>('scripts').map(script => ({ label: script.name, value: script.id })),
-    'queues.preflight': input => {
-      const { queue, scope } = runSelection(input)
+    'queues.scripts': async () => (await database.list<Script>('scripts', { fields: ['name'] }))
+      .map(script => ({ label: script.name, value: script.id })),
+    'queues.preflight': async input => {
+      const { queue, scope } = await runSelection(input)
       return engine.preflight(queue, scope)
     },
-    'queues.results': input => {
-      const result = data.get<Row & { results?: QueueResult[] }>('queue-results', optionalText(input.id))
+    'queues.results': async input => {
+      const result = await database.get<Row & { results?: QueueResult[] }>('queue-results', optionalText(input.id))
       const rows = Array.isArray(result?.results) ? result.results : []
-      return rows.map(({ scriptId, accountId, status, id, stage, error }) => ({
-        id, name: getScript(scriptId)?.name ?? scriptId, accountName: accountId ? data.get<Account>('accounts', accountId)?.name : undefined,
+      return Promise.all(rows.map(async ({ scriptId, accountId, status, id, stage, error }) => ({
+        id, name: (await database.get<Script>('scripts', scriptId))?.name ?? scriptId,
+        accountName: accountId ? (await database.get<Account>('accounts', accountId))?.name : undefined,
         status: resultStatuses[status] ?? status, stage: stage && (resultStages[stage] ?? stage), error, hasRun: typeof id === 'string',
-      }))
+      })))
     },
   }, {
-    'queues.run': input => {
-      const queue = getQueue(optionalText(input.id))
+    'queues.run': async input => {
+      const queue = await database.get<Queue>('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
       return engine.start(queue)
     },
@@ -148,30 +154,24 @@ export function runPages(ctx: Context, engine: Scheduler) {
       if (!session?.waiting(id)) throw new Error('此队列没有等待桌面分身登录的任务')
       return session.connect()
     },
-    'queues.toggle': input => {
-      const queue = getQueue(optionalText(input.id))
+    'queues.toggle': input => database.transaction(async tx => {
+      const queue = await tx.get<Queue>('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
       const enabled = typeof input.value === 'boolean' ? input.value : queue.enabled === false
-      return data.put('queues', { ...queue, enabled })
-    },
+      return tx.put('queues', { ...queue, enabled })
+    }),
     'queues.delete': input => {
       const id = optionalText(input.id)
-      if (!getQueue(id)) throw new Error('队列不存在')
-      if (engine.running(id) || desktop()?.waiting(id)) throw new Error('请在队列运行结束后删除')
-      data.transaction(() => {
-        data.remove('queues', id)
-        data.remove('schedule', id)
-        data.remove('queue-results', id)
-      })
+      return engine.remove(id, () => desktop()?.waiting(id) ?? false)
     },
-    'queues.reset-interval': input => {
-      const queue = getQueue(optionalText(input.id))
+    'queues.reset-interval': async input => {
+      const queue = await database.get<Queue>('queues', optionalText(input.id))
       if (!queue) throw new Error('队列不存在')
-      engine.resetInterval(queue)
+      await engine.resetInterval(queue)
     },
-    'queues.save': input => {
+    'queues.save': input => database.transaction(async tx => {
       const id = optionalText(input.id) || randomUUID()
-      const existing = input.id ? getQueue(id) : undefined
+      const existing = input.id ? await tx.get<Queue>('queues', id) : undefined
       if (input.id && !existing) throw new Error('队列不存在')
       const name = optionalText(input.name)
       if (!name) throw new Error('请填写队列名称')
@@ -184,14 +184,14 @@ export function runPages(ctx: Context, engine: Scheduler) {
       if (input.items !== undefined || input.triggers !== undefined) {
         const items = readQueueItems(input.items)
         const prior = new Map(existing ? queueItems(existing).map(item => [item.id, item.scriptId]) : [])
-        if (items.some(item => !getScript(item.scriptId))) throw new Error('请选择有效托管')
+        if ((await Promise.all([...new Set(items.map(item => item.scriptId))].map(id => tx.get('scripts', id)))).some(script => !script)) throw new Error('请选择有效托管')
         if (items.some(item => prior.has(item.id) && prior.get(item.id) !== item.scriptId)) throw new Error('更换托管时需新建队列项')
         const triggers = readQueueTriggers(input.triggers)
-        return data.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget })
+        return tx.put<Queue>('queues', { ...existing, id, name, enabled, items, triggers, executionTarget })
       }
       if (existing?.items || existing?.triggers) throw new Error('请刷新页面后编辑此队列')
       const scriptIds = [...new Set(textList(input.scriptIds))]
-      if (!scriptIds.length || scriptIds.some(id => !getScript(id))) throw new Error('请选择有效托管')
+      if (!scriptIds.length || (await Promise.all(scriptIds.map(id => tx.get('scripts', id)))).some(script => !script)) throw new Error('请选择有效托管')
       const mode = (optionalText(input.mode) || 'manual') as Queue['mode']
       if (!timings.some(option => option.value === mode)) throw new Error('未知触发方式')
       const rawTimes = input.times ?? input.time
@@ -202,11 +202,11 @@ export function runPages(ctx: Context, engine: Scheduler) {
       if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 10080) throw new Error('间隔必须介于 1 至 10080 分钟')
       const weekdays = textList(input.weekdays).map(Number)
       if (weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) throw new Error('星期范围无效')
-      return data.put<Queue>('queues', { ...existing, id, name, mode, time, times: times.length > 1 ? times : undefined, intervalMinutes, weekdays,
+      return tx.put<Queue>('queues', { ...existing, id, name, mode, time, times: times.length > 1 ? times : undefined, intervalMinutes, weekdays,
         anchor: input.anchor === 'finish' ? 'finish' : 'start', scriptIds, enabled, executionTarget })
-    },
-    'runs.start': input => {
-      const { queue, scope } = runSelection(input)
+    }),
+    'runs.start': async input => {
+      const { queue, scope } = await runSelection(input)
       return startManualRun(ctx, engine, queue, scope)
     },
   })

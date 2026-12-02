@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises'
 import { delimiter, extname, isAbsolute, join, resolve } from 'node:path'
 import type { Context } from 'cordis'
 import { AdapterCatalog, optionalText, textList, type AdapterSpec } from './adapters.ts'
+import type { MasDatabase } from './database.ts'
 import { managedEmulator } from './emulator-managers.ts'
 import { forAccount, targetsFor, type Account, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
@@ -147,11 +148,13 @@ export class ScriptManager {
   private readonly store: Store
   private readonly adapters: AdapterCatalog
   private readonly associations: Associations
+  private readonly database?: MasDatabase
 
-  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}) {
+  constructor(store: Store, adapters: AdapterCatalog, associations: Associations = {}, database?: MasDatabase) {
     this.store = store
     this.adapters = adapters
     this.associations = associations
+    this.database = database
   }
 
   list() { return this.store.list<ManagedScript>('scripts') }
@@ -191,7 +194,9 @@ export class ScriptManager {
   }
 
   async save(input: Input): Promise<ManagedScript> {
-    const existing = input.id ? this.requireScript(required(input.id, '托管')) : undefined
+    const requested = input.id ? required(input.id, '托管') : undefined
+    const existing = requested ? await (this.database ? this.database.get<ManagedScript>('scripts', requested) : this.get(requested)) : undefined
+    if (requested && !existing) throw new Error('托管不存在')
     const adapter = optionalText(input.adapter) || existing?.adapter || 'general'
     if (existing && existing.adapter !== 'legacy' && existing.adapter !== adapter) throw new Error('已配置托管的专项类型不可更改')
     const spec = this.requireAdapter(adapter)
@@ -212,6 +217,14 @@ export class ScriptManager {
     const gameId = this.linkedId(input, 'gameId', existing?.gameId, this.associations.games?.(), '游戏')
     const script = { ...existing, ...runtimeFields(adapter, adapterConfig), id, name, adapter, adapterConfig, timeoutSeconds,
       enabled: input.enabled === undefined ? existing?.enabled ?? true : input.enabled !== false, emulatorId, emulatorInstance, gameId }
+    if (this.database) return this.database.transaction(async tx => {
+      if (existing && JSON.stringify(await tx.get('scripts', id)) !== JSON.stringify(existing)) {
+        throw new Error('托管配置已变化，请重新加载后保存')
+      }
+      const saved = await tx.put<ManagedScript>('scripts', script)
+      if (!existing) await tx.put<Account>('accounts', { id: randomUUID(), name: '默认账号', scriptId: id, enabled: true })
+      return saved
+    })
     return this.store.transaction(() => {
       if (existing && JSON.stringify(this.get(id)) !== JSON.stringify(existing)) throw new Error('托管配置已变化，请重新加载后保存')
       const saved = this.store.put<ManagedScript>('scripts', script)
@@ -237,9 +250,17 @@ export class ScriptManager {
     const enabled = input.enabled === undefined ? account?.enabled ?? true : input.enabled !== false
     const shared = { ...account, id, scriptId, name, loginAccount, enabled }
     const spec = this.adapters.get(script.adapter)
-    if (!spec) return this.store.put<Account>('accounts', shared)
-    const planId = spec.usesPlan ? optionalText(input.planId) : ''
+    const planId = spec?.usesPlan ? optionalText(input.planId) : ''
     const plan = planId ? this.store.get('plans', planId) : undefined
+    const persist = (row: Account) => this.database ? this.database.transaction(async tx => {
+      if (JSON.stringify(await tx.get('scripts', scriptId)) !== JSON.stringify(script) ||
+          JSON.stringify(await tx.get('accounts', id)) !== JSON.stringify(account) ||
+          planId && JSON.stringify(await tx.get('plans', planId)) !== JSON.stringify(plan)) {
+        throw new Error('托管、账号或计划已变化，请重新加载后保存')
+      }
+      return tx.put('accounts', row)
+    }) : this.store.put('accounts', row)
+    if (!spec) return persist(shared)
     if (planId && !plan) throw new Error('任务计划不存在')
     const accountConfig = pickFields(input, spec.accountFields?.filter(field => field.key !== 'loginAccount') ?? [])
     const emulatorId = supportsAccountEmulator(script.adapter)
@@ -256,9 +277,10 @@ export class ScriptManager {
     const configuredScript = plan?.tasks !== undefined ? { ...script, tasks: plan.tasks } : script
     const save = (config: Input) => {
       const args = script.adapter === 'general' ? textList(config.args) : []
-      return this.store.put<Account>('accounts', { ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance })
+      return persist({ ...shared, args, planId, accountConfig: config, emulatorId, emulatorInstance })
     }
     const saveIfUnchanged = (config: Input) => {
+      if (this.database) return save(config)
       if (JSON.stringify(this.get(scriptId)) !== JSON.stringify(script) || JSON.stringify(this.getAccount(id)) !== JSON.stringify(account) ||
           (planId && JSON.stringify(this.store.get('plans', planId)) !== JSON.stringify(plan))) {
         throw new Error('托管、账号或计划已变化，请重新加载后保存')
@@ -462,14 +484,14 @@ export class ScriptManager {
 
 export function createScriptManagerFeature(): Feature {
   return { id: 'script-manager', name: '脚本管理服务', description: '提供托管、账号和执行快照', required: true, component: {
-    inject: ['mas.store'], provide: ['mas.scripts', 'mas.adapters'],
+    inject: ['mas.storage-core', 'mas.database'], provide: ['mas.scripts', 'mas.adapters'],
     apply(ctx: Context) {
       const adapters = new AdapterCatalog()
       ctx.provide('mas.adapters', adapters)
-      ctx.provide('mas.scripts', new ScriptManager(ctx.get('mas.store') as Store, adapters, {
+      ctx.provide('mas.scripts', new ScriptManager(ctx.get('mas.storage-core') as Store, adapters, {
         emulators: () => ctx.get('mas.emulators') as AssociationReader<EmulatorProfile> | undefined,
         games: () => ctx.get('mas.games') as AssociationReader<GameProfile> | undefined,
-      }))
+      }, ctx.get('mas.database') as MasDatabase))
     },
   } }
 }

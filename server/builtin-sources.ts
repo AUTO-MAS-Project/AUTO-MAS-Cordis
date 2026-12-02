@@ -1,5 +1,8 @@
 export const builtinSources: Record<string, string> = {
   storage: './builtin-plugins/storage.ts',
+  'storage-mysql': './builtin-plugins/storage-mysql.ts',
+  'storage-postgres': './builtin-plugins/storage-postgres.ts',
+  'storage-mongodb': './builtin-plugins/storage-mongodb.ts',
   webui: './builtin-plugins/webui.ts',
   setup: './builtin-plugins/setup.ts',
   logger: './builtin-plugins/logger.ts',
@@ -65,6 +68,7 @@ const workspacePlugins = new Set(['home', 'scripts', 'plans', 'scheduler', 'hist
 
 export function builtinPluginGroup(id: string) {
   if (id === 'notifications' || id.startsWith('notification-')) return 'notification'
+  if (id.startsWith('storage-')) return 'storage'
   if (specialtyAdapters.has(id)) return 'adapter'
   if (corePlugins.has(id)) return 'core'
   if (workspacePlugins.has(id)) return 'workspace'

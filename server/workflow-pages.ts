@@ -9,15 +9,15 @@ export function workflowPages(ctx: Context, engine: WorkflowEngine) {
   const page = { id: 'workflows', path, nav: false, parent: '/scheduler', view: 'builtin:workflows',
     title: '工作流', icon: 'queues', components: [] }
   registry.scope(ctx, page, {
-    'workflows.list': () => engine.list(),
-    'workflows.get': input => engine.get(text(input, 'id', '工作流 ID')),
+    'workflows.list': () => engine.readAll(),
+    'workflows.get': input => engine.read(text(input, 'id', '工作流 ID')),
     'workflows.sources': () => engine.sources(),
-    'workflows.runs': input => engine.runs(text(input, 'workflowId', '工作流 ID', false)),
-    'workflows.run': input => engine.run(text(input, 'id', '运行 ID')),
+    'workflows.runs': input => engine.readRuns(text(input, 'workflowId', '工作流 ID', false)),
+    'workflows.run': input => engine.readRun(text(input, 'id', '运行 ID')),
   }, {
     'workflows.save': input => engine.save(input.workflow),
     'workflows.start': input => engine.start(text(input, 'id', '工作流 ID')),
-    'workflows.stop': input => engine.stop(text(input, 'id', '运行 ID')),
+    'workflows.stop': input => engine.stopSaved(text(input, 'id', '运行 ID')),
   })
   registry.pageRoutes(ctx, route => {
     const match = /^\/scheduler\/workflows\/(runs\/)?([\w-]+)$/u.exec(route)

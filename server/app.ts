@@ -15,7 +15,9 @@ import type { Feature } from './features.ts'
 import type { Runner } from './execution.ts'
 import type { Scheduler } from './scheduler.ts'
 import type { WorkflowEngine } from './workflow-engine.ts'
-import { Store, type Row } from './storage.ts'
+import type { Store, Row } from './storage.ts'
+import { startStorage } from './storage-runtime.ts'
+import type { StorageStatus } from './storage-bootstrap.ts'
 import { viewAssetPrefix, type UiAccess, type UiRegistry, type Input } from './ui.ts'
 import { DownloadFile } from './download.ts'
 import type { SettingsService } from './settings.ts'
@@ -73,7 +75,8 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
 type SetupAssets = { yaml: string; lock: SetupLockEntry[]; agreement?: string }
 type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; token?: string; remote?: boolean; headless?: boolean;
   hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost;
-  setupAssets?: SetupAssets; sourceSetup?: boolean; listenerSource?: string }
+  setupAssets?: SetupAssets; sourceSetup?: boolean; listenerSource?: string; primaryServer?: Server;
+  startupSignal?: AbortSignal; storageProgress?: (status: StorageStatus) => void }
 
 async function packagedSetupAssets(): Promise<SetupAssets | undefined> {
   if (!import.meta.url.endsWith('.js')) return undefined
@@ -95,18 +98,22 @@ function setupPlatformIssue(id: string, desktopHost?: DesktopHost) {
 
 export async function createApp(options: AppOptions) {
   if (options.remote && !options.token) throw new Error('远程访问需要 MAS_TOKEN')
-  const fresh = !existsSync(resolve(options.dataDir, 'mas.db'))
-  const database = new Store(options.dataDir)
+  const storage = await startStorage(options.dataDir, status => {
+    if (status.message) console.info(`[storage] ${status.message}`)
+    if (status.confirmOverwrite) console.info(`[storage] confirmOverwrite=${status.confirmOverwrite}`)
+    options.storageProgress?.(status)
+  }, options.startupSignal)
   const context = new Context()
   try {
-    return await assembleApp(context, database, options, fresh)
+    return await assembleApp(context, storage, options)
   } catch (error) {
-    try { await context.fiber.dispose() } finally { database.close() }
+    try { await context.fiber.dispose() } finally { await storage.close() }
     throw error
   }
 }
 
-async function assembleApp(context: Context, database: Store, options: AppOptions, fresh: boolean) {
+async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions) {
+  const { legacy: database, fresh } = storage
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
   if (options.loaderLogs || options.logWebAddress || hmrCapable) {
     await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
@@ -124,12 +131,12 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   const refreshBrowserAccess = () => {
     void browserAccess?.reconcile().catch(() => context.logger('webui').warn('无法刷新浏览器监听状态'))
   }
-  const auth = new WebAuth(database, { token: options.token, secure: options.remote,
+  const auth = await WebAuth.load(database, storage.orm, { token: options.token, secure: options.remote,
     changed: () => {
       for (const client of ws.clients) closeAuthSocket(client)
       refreshBrowserAccess()
     } })
-  const authEnabled = database.get('plugins', 'auth')?.enabled === true
+  const authEnabled = (await storage.orm.get('plugins', 'auth'))?.enabled === true
   if (authEnabled && !auth.configuration().configured) {
     throw new Error('控制台认证已启用，但保存的凭据无法读取。请从备份恢复认证配置。')
   }
@@ -202,6 +209,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   let firstCommunityStart = true
   const builtins = createBuiltinLoader({
     version: appRelease.version, dataDir: options.dataDir, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
+    orm: storage.orm, storageStatus: storage.status, storageDrivers: storage.drivers, historyQueries: storage.historyQueries,
     listener() {
       const address = server.address()
       return address && typeof address === 'object' ? { address: address.address, port: address.port, source: options.listenerSource } : undefined
@@ -237,7 +245,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   const unreadableConfigs = new Set<string>()
   const configUnavailable = '无法解密此插件的配置。请恢复正确的本机配置密钥，然后重启服务。'
   async function readConfig(id: string) {
-    const row = database.get<StoredConfig>('plugin-config', id)
+    const row = await storage.orm.get<StoredConfig>('plugin-config', id)
     if (!row) return undefined
     try { return await decryptConfig(id, row.secret) }
     catch {
@@ -280,14 +288,14 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       try {
         const { url } = await pluginModule(plugin.source)
         const { component, schema } = externalComponent(await import(url))
-        database.put('plugin-services', { id: name, ...declaredServices(component) })
-        if (schema) {
-          schemas.set(name, schema)
-          database.put('plugin-schema', { id: name, schema: describeSchema(schema) })
-        } else {
-          schemas.delete(name)
-          database.remove('plugin-schema', name)
-        }
+        const services = declaredServices(component)
+        database.transaction(() => {
+          database.put('plugin-services', { id: name, ...services })
+          if (schema) database.put('plugin-schema', { id: name, schema: describeSchema(schema) })
+          else database.remove('plugin-schema', name)
+        })
+        if (schema) schemas.set(name, schema)
+        else schemas.delete(name)
         inspected.add(name)
         failedImports.delete(name)
         return { default: component }
@@ -305,7 +313,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
   const adding = new Set<string>()
   let setup: SetupCoordinator | undefined
   let restartLease: ReturnType<typeof setTimeout> | undefined
-  const getStore = () => context.get('mas.store') as Store
+  const getStore = () => context.get('mas.storage-core') as Store
   const getUI = () => context.get('mas.ui') as UiRegistry
   const getThemes = () => context.get('mas.theme') as ThemeService | undefined
   const enableSetting = (id: string) => id === 'hmr' ? (options.hmr ? 'hmr:dev' : 'hmr:start') : id
@@ -346,6 +354,10 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     if (selection) return active?.key === selection.key ? undefined : selection.version
     return active?.key ? builtins.bundledVersion(id) : undefined
   }
+  function pluginServices(id: string) {
+    return catalog.has(id) ? declaredServices(catalog.get(id)?.component)
+      : database.get<Row & ReturnType<typeof declaredServices>>('plugin-services', id)
+  }
   const describe = (feature: Pick<Feature, 'id' | 'name' | 'packageName' | 'description' | 'required'>) => {
     const entryId = ids.get(feature.id)
     const entry = entryId ? loader.resolve(entryId) : undefined
@@ -354,6 +366,9 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     else if (entry?.innerFiber?.state === 2) status = '已启用'
     else if (entryId && pluginFailed(feature.id, entryId)) status = '启动失败'
     if (unreadableConfigs.has(feature.id)) status = '配置不可读'
+    if (status === '等待依赖' && storage.status.backend !== 'sqlite' && pluginServices(feature.id)?.dependsOn.includes('mas.store')) {
+      status = '需要 SQLite 兼容接口'
+    }
     const plugin = external.get(feature.id)
     const fromWorkspace = plugin && workspaceFolder(plugin.source) !== undefined
     const packageName = plugin ? (fromWorkspace ? plugin.name : marketplaceName(plugin) ?? basename(plugin.source).replace(/\.[cm]?[jt]s$/i, ''))
@@ -658,8 +673,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
       const configError = unreadableConfigs.has(id) ? configUnavailable : undefined
       const entryId = ids.get(id)
       const fiber = entryId ? loader.resolve(entryId).innerFiber : undefined
-      const staticServices = catalog.has(id) ? declaredServices(catalog.get(id)?.component)
-        : database.get<Row & ReturnType<typeof declaredServices>>('plugin-services', id)
+      const staticServices = pluginServices(id)
       const provides = [...new Set([...(staticServices?.provides ?? []), ...Array.from(fiber?.provisions ?? [], service => service.name)])].sort()
       const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
       return { ...summary, href, provides, dependsOn, panels: placement ? [] : getUI().panels.get(id) ?? [],
@@ -947,6 +961,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     const config = credential ? { username: credential.username } : await readConfig(feature.id).catch(() => undefined)
     const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
     const defaultEnabled = feature.id === 'setup' ? !!agreement : feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
+      : feature.id.startsWith('storage-') ? false
       : !authEntry && !feature.id.match(/^notification-(?!center$)/u) && builtins.bundledByDefault(feature.id)
         && (feature.id !== 'logger' || !options.headless)
     const enabled = feature.required || (feature.id !== 'hmr' || hmrCapable) && !unreadableConfigs.has(feature.id) &&
@@ -1184,9 +1199,11 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     createReadStream(file).on('error', error => response.destroy(error)).pipe(response)
   }
 
-  function createListener(entry: AuthEntry, browserOrigin?: string) {
+  function createListener(entry: AuthEntry, browserOrigin?: string, existing?: Server) {
     const accepting = () => entry === 'default' || (server.listening && browserReadiness() === true)
-    const server = createServer((request, response) => {
+    const server = existing ?? createServer()
+    if (existing) existing.removeAllListeners('request')
+    server.on('request', (request, response) => {
       void handle(request, response, entry, browserOrigin, accepting).catch(error => {
         if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error) })
         else response.destroy()
@@ -1215,11 +1232,15 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     return server
   }
 
-  const server = createListener('default')
-  if (options.logWebAddress && !options.headless) server.on('listening', () => {
+  const server = createListener('default', undefined, options.primaryServer)
+  const announceAddress = () => {
     const address = server.address()
     if (address && typeof address !== 'string') context.emit('mas/web-listening', address)
-  })
+  }
+  if (options.logWebAddress && !options.headless) {
+    if (server.listening) announceAddress()
+    else server.on('listening', announceAddress)
+  }
   if (options.desktopHost && !options.headless) {
     const access = new BrowserAccessListener(database, browserReadiness, origin => createListener('browser', origin), server => {
       for (const client of ws.clients) if (socketListeners.get(client)?.server === server) client.terminate()
@@ -1255,7 +1276,7 @@ async function assembleApp(context: Context, database: Store, options: AppOption
     try {
       for (const id of [...ids.values()].reverse()) if (id !== hmrEntry) await loader.update(id, { disabled: true })
       await context.fiber.dispose()
-    } finally { database.close() }
+    } finally { await storage.close() }
   })()
   return { server, close }
 }

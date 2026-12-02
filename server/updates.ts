@@ -103,10 +103,10 @@ export async function stageAsset(directory: string, asset: Asset, load = fetch, 
 
 export function createUpdatesFeature(dataDir: string, installed: string): Feature {
   return { id: 'updates', name: '应用更新', description: '检查 AUTO-MASC 发布清单并验证平台安装包', component: {
-    inject: ['mas.ui', 'mas.store'],
+    inject: ['mas.ui', 'mas.storage-core'],
     apply(ctx) {
       const ui = ctx.get('mas.ui') as UiRegistry
-      const store = ctx.get('mas.store') as Store
+      const store = ctx.get('mas.storage-core') as Store
       const lifetime = new AbortController()
       let pending: Promise<unknown> | undefined
       const readSettings = () => store.get('updates', 'settings')

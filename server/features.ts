@@ -2,7 +2,9 @@ import type { Component as CordisComponent, Context } from 'cordis'
 import type { WebAuth } from './auth.ts'
 import type { Runner } from './execution.ts'
 import type { DesktopHost } from './desktop-host.ts'
-import type { Store } from './storage.ts'
+import type { MasDatabase, StorageDrivers } from './database.ts'
+import type { RunStorageQueries, Store } from './storage.ts'
+import type { StorageStatus } from './storage-bootstrap.ts'
 import type { Field, Input, UiRegistry } from './ui.ts'
 
 export type Feature = { id: string; name: string; packageName?: string; description: string; component: CordisComponent; required?: boolean; adapter?: boolean }
@@ -11,6 +13,10 @@ export type FeatureRuntime = {
   version: string
   dataDir: string
   database: Store
+  orm: MasDatabase
+  storageStatus: StorageStatus
+  storageDrivers: StorageDrivers
+  historyQueries: RunStorageQueries
   auth: WebAuth
   desktopHost?: DesktopHost
   publish: () => void
@@ -22,7 +28,7 @@ export type FeatureRuntime = {
 }
 
 export const ui = (ctx: Context) => ctx.get('mas.ui') as UiRegistry
-export const store = (ctx: Context) => ctx.get('mas.store') as Store
+export const store = (ctx: Context) => ctx.get('mas.storage-core') as Store
 export const runner = (ctx: Context) => ctx.get('mas.runner') as Runner
 
 export function text(input: Input, key: string, label: string, required = true): string {

@@ -17,7 +17,7 @@ declare module 'cordis' {
 
 export default function createFeature({ dataDir, publish }: FeatureRuntime): Feature {
   return { id: 'webui', name: 'Web 控制台', description: '同源 API、声明式配置、插件页面和主题插槽', required: true,
-    component: { inject: ['mas.store'], provide: ['mas.ui', 'mas.theme'], apply(ctx) {
+    component: { inject: ['mas.storage-core'], provide: ['mas.ui', 'mas.theme'], apply(ctx) {
       ctx.provide('mas.ui', new UiRegistry(publish))
       ctx.provide('mas.theme', new ThemeService(store(ctx), publish))
       ctx.inject(['mas.ui'], nested => registerPaths(nested, dataDir))

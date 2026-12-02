@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import type { MasDatabase } from '../database.ts'
 import type { DesktopSession } from '../desktop-session.ts'
 import { runner, store } from '../features.ts'
 import { runPages } from '../run-pages.ts'
@@ -21,9 +22,11 @@ const schedulerConfig = Schema.intersect([
 ])
 
 export default function createFeature({ consumeSchedulerStartup, publish }: FeatureRuntime): Feature {
-  return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.store', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow'], apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
+  return { id: 'scheduler', name: '调度中心', description: '一次性任务、队列与工作流调度', component: { Config: schedulerConfig, inject: ['mas.ui', 'mas.database', 'mas.storage-core', 'mas.runner', 'mas.adapters', 'mas.scripts'], provide: ['mas.scheduler', 'mas.workflow'], async apply(ctx: Context, config: ReturnType<typeof schedulerConfig>) {
     const scripts = ctx.get('mas.scripts') as ScriptManager
-    const engine = new Scheduler(store(ctx), runner(ctx), { ...config, changed: publish,
+    const database = ctx.get('mas.database') as MasDatabase
+    const warn = (error: unknown) => ctx.logger('scheduler').warn(error)
+    const engine = new Scheduler(store(ctx), runner(ctx), { ...config, changed: publish, database,
       startupQueues: consumeSchedulerStartup() ? config.startupQueues : 'skip', scripts, validateTarget(script) {
         if (script.executionTarget !== 'desktop-session') return
         const session = ctx.get('mas.desktop-session') as DesktopSession | undefined
@@ -32,12 +35,17 @@ export default function createFeature({ consumeSchedulerStartup, publish }: Feat
       }, deferStartup(queue, resume, fail) {
         return (ctx.get('mas.desktop-session') as DesktopSession | undefined)?.deferStartup(queue.id, resume, fail)
       } })
-    const workflow = new WorkflowEngine(store(ctx), runner(ctx), scripts, { changed: publish,
-      warn: error => ctx.logger('scheduler').warn(error), library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
+    const workflow = new WorkflowEngine(store(ctx), runner(ctx), scripts, { changed: publish, database, warn,
+      library: () => ctx.get('mas.published-nodes') as WorkflowNodeLibrary | undefined })
+    await workflow.initialize()
     ctx.provide('mas.scheduler', engine)
     ctx.provide('mas.workflow', workflow)
     ctx.effect(() => {
-      const timer = setInterval(() => { engine.tick(); workflow.tick() }, config.checkIntervalMs)
+      const timer = setInterval(() => {
+        const now = new Date()
+        void engine.tick(now)?.catch(warn)
+        void workflow.tick(now)?.catch(warn)
+      }, config.checkIntervalMs)
       timer.unref()
       return async () => { clearInterval(timer); await Promise.all([engine.close(), workflow.close()]) }
     })

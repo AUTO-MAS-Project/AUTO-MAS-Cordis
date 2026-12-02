@@ -3,7 +3,7 @@ import { store, ui, type Feature, type FeatureRuntime } from '../features.ts'
 
 export default function createFeature({ dataDir }: FeatureRuntime): Feature {
   return { id: 'blockly', name: 'Blockly 节点编辑器', description: '编排可复用节点，发布后可加入工作流。',
-    component: { inject: ['mas.store', 'mas.ui'], apply(ctx) {
+    component: { inject: ['mas.storage-core', 'mas.ui'], apply(ctx) {
       const database = store(ctx)
       const editor = createBlocklyProjects(database)
       const published = createPublishedNodes(database, dataDir)

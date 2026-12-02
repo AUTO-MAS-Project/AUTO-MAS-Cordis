@@ -1,8 +1,9 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
+import { queryRows, type Row, type StorageCursor, type StoredRecord } from './database.ts'
 
-export type Row = { id: string; [key: string]: unknown }
+export type { Row } from './database.ts'
 
 export type RunHistoryFilter = {
   from?: string
@@ -13,24 +14,53 @@ export type RunHistoryFilter = {
   limit: number
 }
 
-export class Store {
-  private db: DatabaseSync
-  private lease: DatabaseSync
+export interface RunStorageQueries {
+  recentRuns(scriptId?: string): Promise<Row[]>
+  runHistory(filter: RunHistoryFilter): Promise<Row[]>
+}
 
-  constructor(directory: string) {
+export interface StoreBridge {
+  get(collection: string, id: string): Row | undefined
+  list(collection: string): Row[]
+  put(collection: string, row: Row): void
+  remove(collection: string, id: string): void
+  transaction<T>(work: () => T): T
+  recentRuns(scriptId?: string): Row[]
+  runHistory(filter: RunHistoryFilter): Row[]
+}
+
+export function filterRunHistory(rows: Row[], { from, before, name, status, offset, limit }: RunHistoryFilter) {
+  const where = { ...(from || before ? { started: { gte: from, lt: before } } : {}),
+    ...(name ? { name: { contains: name } } : {}), ...(status ? { status } : {}) }
+  return queryRows(rows, { where, orderBy: { started: 'desc' }, offset, limit }).map(row => {
+    const { logs, stages, output, ...summary } = row
+    return summary
+  })
+}
+
+export class Store {
+  private db!: DatabaseSync
+  private lease?: DatabaseSync
+  private readonly bridge?: StoreBridge
+
+  constructor(directory: string, options: { path?: string; lease?: boolean; readOnly?: boolean; bridge?: StoreBridge } = {}) {
+    this.bridge = options.bridge
+    if (this.bridge) return
     mkdirSync(directory, { recursive: true })
-    this.lease = new DatabaseSync(join(directory, 'session.db'))
-    try {
-      this.lease.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
-    } catch (error) {
-      this.lease.close()
-      if ((error as { errcode?: number }).errcode === 5) throw new Error('该数据目录已有 MAS 后端在运行')
-      throw error
+    if (options.lease !== false) {
+      this.lease = new DatabaseSync(join(directory, 'session.db'))
+      try {
+        this.lease.exec('PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE')
+      } catch (error) {
+        this.lease.close()
+        if ((error as { errcode?: number }).errcode === 5) throw new Error('该数据目录已有 MAS 后端在运行')
+        throw error
+      }
     }
     try {
-      this.db = new DatabaseSync(join(directory, 'mas.db'))
+      this.db = new DatabaseSync(options.path ?? join(directory, 'mas.db'), { readOnly: options.readOnly })
       this.db.function('mas_lower', { deterministic: true }, value => typeof value === 'string' ? value.toLowerCase() : null)
-      this.db.exec(`PRAGMA journal_mode = WAL;
+      if (!options.readOnly) this.db.exec(`PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS entries (
           collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
         PRIMARY KEY (collection, id)
@@ -42,12 +72,14 @@ export class Store {
         json_extract(value, '$.scriptId'), unixepoch(json_extract(value, '$.started'), 'subsec') DESC
       ) WHERE collection = 'runs'`)
     } catch (error) {
-      this.lease.close()
+      this.db?.close()
+      this.lease?.close()
       throw error
     }
   }
 
   recentRuns<T extends Row>(scriptId?: string): T[] {
+    if (this.bridge) return this.bridge.recentRuns(scriptId) as T[]
     const scriptFilter = scriptId === undefined ? '' : "AND json_extract(value, '$.scriptId') = ?"
     return this.db.prepare(`SELECT value FROM entries WHERE collection = 'runs' ${scriptFilter}
       ORDER BY unixepoch(json_extract(value, '$.started'), 'subsec') DESC, rowid DESC LIMIT 200`)
@@ -55,6 +87,7 @@ export class Store {
   }
 
   runHistory<T extends Row>({ from, before, name, status, offset, limit }: RunHistoryFilter): T[] {
+    if (this.bridge) return this.bridge.runHistory({ from, before, name, status, offset, limit }) as T[]
     const conditions = ["collection = 'runs'"]
     const params: SQLInputValue[] = []
     const started = "unixepoch(json_extract(value, '$.started'), 'subsec')"
@@ -81,38 +114,57 @@ export class Store {
   }
 
   list<T extends Row = Row>(collection: string): T[] {
+    if (this.bridge) return this.bridge.list(collection) as T[]
     const rows = this.db.prepare('SELECT value FROM entries WHERE collection = ? ORDER BY rowid').all(collection)
     return rows.map(row => JSON.parse(String(row.value)))
   }
 
   get<T extends Row = Row>(collection: string, id: string): T | undefined {
+    if (this.bridge) return this.bridge.get(collection, id) as T | undefined
     const row = this.db.prepare('SELECT value FROM entries WHERE collection = ? AND id = ?').get(collection, id)
     return row && JSON.parse(String(row.value))
   }
 
   put<T extends Row>(collection: string, entry: T): T {
+    if (this.bridge) {
+      this.bridge.put(collection, JSON.parse(JSON.stringify(entry)))
+      return entry
+    }
     this.db.prepare('INSERT INTO entries VALUES (?, ?, ?) ON CONFLICT(collection, id) DO UPDATE SET value = excluded.value')
       .run(collection, entry.id, JSON.stringify(entry))
     return entry
   }
 
   remove(collection: string, id: string): void {
+    if (this.bridge) return this.bridge.remove(collection, id)
     this.db.prepare('DELETE FROM entries WHERE collection = ? AND id = ?').run(collection, id)
   }
 
   transaction<T>(callback: () => T): T {
-    this.db.exec('BEGIN IMMEDIATE')
+    if (this.bridge) return this.bridge.transaction(callback)
+    this.begin()
     try {
       const result = callback()
-      this.db.exec('COMMIT')
+      this.commit()
       return result
     } catch (error) {
-      this.db.exec('ROLLBACK')
+      this.rollback()
       throw error
     }
   }
 
+  begin(): void { this.db.exec('BEGIN IMMEDIATE') }
+  commit(): void { this.db.exec('COMMIT') }
+  rollback(): void { this.db.exec('ROLLBACK') }
+
+  scan(after: StorageCursor | undefined, limit: number): StoredRecord[] {
+    const condition = after ? 'WHERE (collection, id) > (?, ?)' : ''
+    const args = after ? [after.collection, after.id, limit] : [limit]
+    return this.db.prepare(`SELECT collection, value FROM entries ${condition} ORDER BY collection, id LIMIT ?`)
+      .all(...args).map(row => ({ collection: String(row.collection), row: JSON.parse(String(row.value)) }))
+  }
+
   close(): void {
-    try { this.db.close() } finally { this.lease.close() }
+    try { this.db?.close() } finally { this.lease?.close() }
   }
 }

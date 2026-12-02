@@ -1,10 +1,9 @@
-import { makeBackup, restoreBackup } from '../backup.ts'
-import { field, store, text, ui } from '../features.ts'
+import { makeDatabaseBackup, restoreDatabaseBackup } from '../backup.ts'
+import { field, text, ui } from '../features.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 
-export default function createFeature({ dataDir }: FeatureRuntime): Feature {
-  return { id: 'data-management', name: '数据管理', description: '主机信息、旧数据导入及备份', component: { inject: ['mas.ui', 'mas.store'], apply(ctx) {
-    const data = store(ctx)
+export default function createFeature({ dataDir, orm }: FeatureRuntime): Feature {
+  return { id: 'data-management', name: '数据管理', description: '主机信息、旧数据导入及备份', component: { inject: ['mas.ui', 'mas.database'], apply(ctx) {
     const migrationFields = [
       field('root', '后端主机上的 MAS 安装目录', { required: true, kind: 'hostpath', directory: true }),
       field('includeHistory', '同时导入旧运行历史', { kind: 'boolean', default: false }),
@@ -20,7 +19,7 @@ export default function createFeature({ dataDir }: FeatureRuntime): Feature {
     }, {
       'backup.restore': input => {
         if (input.confirmed !== true) throw new Error('请确认恢复')
-        return restoreBackup(data, text(input, 'file', '备份文件'))
+        return restoreDatabaseBackup(orm, text(input, 'file', '备份文件'))
       },
       'migration.preview': async input => {
         const { previewMigration } = await import('../migration/index.ts')
@@ -35,9 +34,9 @@ export default function createFeature({ dataDir }: FeatureRuntime): Feature {
         const { previewMigration, migrationBackup } = await import('../migration/index.ts')
         const options = { includeHistory: input.includeHistory !== false }
         const preview = await previewMigration(text(input, 'root', '安装目录'), options)
-        return { ...restoreBackup(data, JSON.stringify(migrationBackup(preview, options))), warnings: preview.warnings }
+        return { ...await restoreDatabaseBackup(orm, JSON.stringify(migrationBackup(preview, options))), warnings: preview.warnings }
       },
     })
-    ui(ctx).download(ctx, 'backup', () => makeBackup(data))
+    ui(ctx).download(ctx, 'backup', () => makeDatabaseBackup(orm))
   } } }
 }

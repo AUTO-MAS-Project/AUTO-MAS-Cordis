@@ -152,7 +152,7 @@ export function nativeConfigurationComponents(adapter: string, script: Script, o
 export function registerNativeConfiguration(ctx: Context, dataDir: string, adapter: string,
   resolve: (config: Input, input: Input) => Promise<NativeConfigurationSource>, edit?: (contents: string, input: Input, filename: string) => string) {
   const vault = new CredentialVault(dataDir, 'plugin')
-  ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.store'], scope => {
+  ctx.inject(['mas.ui', 'mas.scripts', 'mas.runner', 'mas.storage-core'], scope => {
     const scripts = scope.get('mas.scripts') as ScriptManager
     const runner = scope.get('mas.runner') as Runner
     const db = store(scope)

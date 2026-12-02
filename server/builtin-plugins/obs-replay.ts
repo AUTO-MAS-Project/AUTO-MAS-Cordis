@@ -19,7 +19,7 @@ export default function createFeature({ dataDir, publish }: FeatureRuntime): Fea
   return {
     id: 'obs-replay', name: 'OBS 失败回放', description: '从本机 OBS 保存失败任务的重放缓冲区，并附到运行历史。',
     component: {
-      Config, inject: ['mas.store', 'mas.runner', 'mas.ui'], apply(ctx: Context, config: ReturnType<typeof Config>) {
+      Config, inject: ['mas.storage-core', 'mas.runner', 'mas.ui'], apply(ctx: Context, config: ReturnType<typeof Config>) {
         const data = store(ctx)
         const lifecycle = new AbortController()
         const logger = ctx.logger('obs-replay')

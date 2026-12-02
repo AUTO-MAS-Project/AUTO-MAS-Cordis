@@ -868,8 +868,8 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
 export function targetFeatures(): Feature[] {
   return [
     { id: 'emulators', name: '通用模拟器', description: '通过 ADB 连接模拟器，支持以前台程序启动和注册多开器插件', required: true, component: {
-      inject: ['mas.store', 'mas.ui'], provide: ['mas.emulators'], apply(ctx: Context) {
-        const store = ctx.get('mas.store') as Store
+      inject: ['mas.storage-core', 'mas.ui'], provide: ['mas.emulators'], apply(ctx: Context) {
+        const store = ctx.get('mas.storage-core') as Store
         const emulators = new Emulators(store, host, false)
         ctx.provide('mas.emulators', emulators)
         const ui = ctx.get('mas.ui') as UiRegistry
@@ -919,8 +919,8 @@ export function targetFeatures(): Feature[] {
       },
     } },
     { id: 'games', name: '游戏管理', description: '配置安卓和桌面游戏及运行前后的生命周期', required: true, component: {
-      inject: ['mas.store', 'mas.ui', 'mas.emulators'], provide: ['mas.games'], apply(ctx: Context) {
-        const store = ctx.get('mas.store') as Store
+      inject: ['mas.storage-core', 'mas.ui', 'mas.emulators'], provide: ['mas.games'], apply(ctx: Context) {
+        const store = ctx.get('mas.storage-core') as Store
         ctx.provide('mas.games', new Games(store, ctx.get('mas.emulators') as Emulators))
         profilePanel(ctx, 'games', [...basics, makeField('kind', '平台', { kind: 'select', default: 'adb', options: [
           { label: '安卓（ADB）', value: 'adb' }, { label: '桌面（Windows / Linux）', value: 'desktop' }, { label: 'Starward（米家启动器）', value: 'starward' },

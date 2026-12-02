@@ -1,8 +1,8 @@
 import type { Context } from 'cordis'
 import { AdapterCatalog, optionalText } from './adapters.ts'
+import type { MasDatabase } from './database.ts'
 import { Runner, type Account, type Script } from './execution.ts'
 import { supportsAccountEmulator, type ScriptManager } from './script-manager.ts'
-import { Store } from './storage.ts'
 import { UiRegistry, type Component, type Field, type Input, type Page } from './ui.ts'
 
 type EditorValue = string | number | boolean | string[]
@@ -74,14 +74,20 @@ function runOptions(input: Input) {
 
 export function workspace(ctx: Context) {
   const ui = ctx.get('mas.ui') as UiRegistry
-  const data = ctx.get('mas.store') as Store
+  const database = ctx.get('mas.database') as MasDatabase
   const adapters = ctx.get('mas.adapters') as AdapterCatalog
   const runner = ctx.get('mas.runner') as Runner
   const scripts = ctx.get('mas.scripts') as ScriptManager
 
-  function listAccounts(input: Input) {
-    return scripts.listAccounts(optionalText(input.scriptId))
-      .map(({ id, name, enabled, scriptId, planId }) => ({ id, name, enabled: enabled !== false, scriptId, plan: planId && data.get('plans', planId)?.name }))
+  async function listAccounts(input: Input) {
+    const scriptId = optionalText(input.scriptId)
+    const [accounts, plans] = await Promise.all([
+      database.list<Account>('accounts', { where: scriptId ? { scriptId } : undefined }),
+      database.list('plans', { fields: ['name'] }),
+    ])
+    const names = new Map(plans.map(plan => [plan.id, plan.name]))
+    return accounts.map(({ id, name, enabled, scriptId, planId }) => (
+      { id, name, enabled: enabled !== false, scriptId, plan: planId && names.get(planId) }))
   }
   const summary = (script: Script, accounts = scripts.listAccounts(script.id).length) => {
     const spec = adapters.get(script.adapter)
@@ -103,16 +109,25 @@ export function workspace(ctx: Context) {
         { label: '配置执行插件', href: '/scripts/{id}/reconfigure', visibleWhen: { key: 'canReconfigure', equals: true } },
         { label: '运行', href: '/queues/new-run/script/{id}', visibleWhen: { key: 'runnable', equals: true } }, { id: 'scripts.toggle', label: '切换启用' }] },
     ] }, {
-    'scripts.list': () => scripts.list().map(script => summary(script)), 'accounts.list': listAccounts,
-    'scripts.workbench': () => {
+    'scripts.list': async () => {
+      const [scripts, accounts] = await Promise.all([database.list<Script>('scripts'),
+        database.list<Account>('accounts', { fields: ['scriptId'] })])
+      const counts = new Map<string, number>()
+      for (const account of accounts) counts.set(account.scriptId, (counts.get(account.scriptId) ?? 0) + 1)
+      return scripts.map(script => summary(script, counts.get(script.id) ?? 0))
+    }, 'accounts.list': listAccounts,
+    'scripts.workbench': async () => {
+      const [allScripts, accounts, savedPlans] = await Promise.all([
+        database.list<Script>('scripts'), database.list<Account>('accounts'), database.list('plans', { fields: ['name'] }),
+      ])
       const accountsByScript = new Map<string, Account[]>()
-      for (const account of scripts.listAccounts()) {
+      for (const account of accounts) {
         const group = accountsByScript.get(account.scriptId) ?? []
         group.push(account)
         accountsByScript.set(account.scriptId, group)
       }
-      const plans = new Map(data.list('plans').map(plan => [plan.id, typeof plan.name === 'string' ? plan.name : undefined]))
-      return scripts.list().map(script => {
+      const plans = new Map(savedPlans.map(plan => [plan.id, typeof plan.name === 'string' ? plan.name : undefined]))
+      return allScripts.map(script => {
         const accountRows = (accountsByScript.get(script.id) ?? []).map(({ id, name, enabled, planId }) => ({
           id, name, enabled: enabled !== false, plan: planId ? plans.get(planId) : undefined,
         }))
@@ -120,8 +135,8 @@ export function workspace(ctx: Context) {
       })
     },
     'scripts.migrationPaths': input => migrationPaths(scripts.get(required(input, 'id', '托管'))),
-    'scripts.options': () => scripts.list().map(script => ({ label: script.name, value: script.id })),
-    'accounts.plans': () => data.list('plans').map(plan => ({ label: plan.name, value: plan.id })),
+    'scripts.options': async () => (await database.list<Script>('scripts', { fields: ['name'] })).map(script => ({ label: script.name, value: script.id })),
+    'accounts.plans': async () => (await database.list('plans', { fields: ['name'] })).map(plan => ({ label: plan.name, value: plan.id })),
     'scripts.adapters': () => adapters.list().map(spec => ({ label: spec.title, value: spec.id })),
   }, {
     'scripts.create': async input => {
@@ -131,7 +146,7 @@ export function workspace(ctx: Context) {
     'scripts.run': async input => {
       const snapshot = await scripts.snapshot(required(input, 'id', '托管'), runOptions(input))
       await scripts.validateRun(snapshot)
-      return runner.start(snapshot).run
+      return (await runner.startAsync(snapshot)).run
     },
     'scripts.toggle': input => {
       const { value } = input
@@ -148,7 +163,7 @@ export function workspace(ctx: Context) {
       if (!account || !script) throw new Error('账号或托管不存在')
       const snapshot = scripts.forAccount(script, account.id)
       await scripts.validateRun(snapshot)
-      return runner.start(snapshot).run
+      return (await runner.startAsync(snapshot)).run
     },
     'accounts.toggle': input => {
       const value = input.value === undefined ? input.enabled : input.value

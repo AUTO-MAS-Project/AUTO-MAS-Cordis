@@ -14,7 +14,7 @@ const Config = Schema.object({ initialized: Schema.boolean().default(false).desc
 
 export default function createFeature(): Feature {
   return { id: 'setup', name: '初始化', description: '首次启动时配置组件、界面和旧数据导入', component: {
-    Config, inject: ['mas.setup-host', 'mas.store', 'mas.theme', 'mas.ui'], apply(ctx: Context, config: ReturnType<typeof Config>) {
+    Config, inject: ['mas.setup-host', 'mas.storage-core', 'mas.theme', 'mas.ui'], apply(ctx: Context, config: ReturnType<typeof Config>) {
       if (config.initialized) return
       const host = ctx.get('mas.setup-host')!
       const installation = host.installation

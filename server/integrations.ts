@@ -20,7 +20,7 @@ function configured(input: Input, name: string): string {
 
 export async function notifications(ctx: Context, dataDir: string) {
   const ui = ctx.get('mas.ui') as UiRegistry
-  const store = ctx.get('mas.store') as Store
+  const store = ctx.get('mas.storage-core') as Store
   const notifications = ctx.get('mas.notifications') as NotificationService
   const vault = new CredentialVault(dataDir, 'plugin')
   const legacy = store.list<Target>('notifications').filter(target => target.url)

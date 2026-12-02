@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { delimiter, isAbsolute, relative, sep } from 'node:path'
 import { blocklyCollections } from './blockly.ts'
+import type { MasDatabase } from './database.ts'
 import { Store, type Row } from './storage.ts'
 import { interruptWorkflowRun, readWorkflow, workflowCollections, type WorkflowRun } from './workflow-model.ts'
 
@@ -9,7 +10,17 @@ const collections = ['scripts', 'accounts', 'queues', 'plans', 'runs', 'emulator
 
 export function makeBackup(store: Store) {
   const data = Object.fromEntries(collections.map(name => [name, store.list(name)]))
+  return backupFile(data)
+}
+
+function backupFile(data: Record<string, Row[]>) {
   return { format: 'cordis-mas-backup', version: 1, created: new Date().toISOString(), data }
+}
+
+export function makeDatabaseBackup(database: MasDatabase) {
+  return database.transaction(async tx => backupFile(Object.fromEntries(await Promise.all(
+    collections.map(async name => [name, await tx.list(name)] as const),
+  ))))
 }
 
 function importedEntry(name: string, row: Row): Row {
@@ -25,7 +36,7 @@ function importedEntry(name: string, row: Row): Row {
   return ['scripts', 'accounts', 'queues'].includes(name) ? { ...row, enabled: false } : row
 }
 
-export function restoreBackup(store: Store, source: string) {
+function backupEntries(source: string) {
   const backup = JSON.parse(source)
   if (backup?.format !== 'cordis-mas-backup' || backup.version !== 1 || !backup.data || Array.isArray(backup.data)) throw new Error('备份格式或版本不受支持')
   const incoming = new Map<string, Row[]>()
@@ -36,6 +47,11 @@ export function restoreBackup(store: Store, source: string) {
     }
     incoming.set(name, entries)
   }
+  return incoming
+}
+
+export function restoreBackup(store: Store, source: string) {
+  const incoming = backupEntries(source)
   return store.transaction(() => {
     const counts: Record<string, number> = {}
     for (const [name, rows] of incoming) {
@@ -47,6 +63,22 @@ export function restoreBackup(store: Store, source: string) {
       }
     }
     return { inserted: counts }
+  })
+}
+
+export function restoreDatabaseBackup(database: MasDatabase, source: string) {
+  const incoming = backupEntries(source)
+  return database.transaction(async tx => {
+    const inserted: Record<string, number> = {}
+    for (const [name, rows] of incoming) {
+      inserted[name] = 0
+      for (const row of rows) {
+        if (await tx.get(name, row.id)) continue
+        await tx.put(name, importedEntry(name, row))
+        inserted[name]++
+      }
+    }
+    return { inserted }
   })
 }
 

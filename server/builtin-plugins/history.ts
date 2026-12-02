@@ -11,19 +11,19 @@ function historyBoundary(value: unknown) {
   return new Date(timestamp).toISOString()
 }
 
-export default function createFeature({ dataDir }: FeatureRuntime): Feature {
-  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.store'], apply(ctx) {
+export default function createFeature({ dataDir, historyQueries }: FeatureRuntime): Feature {
+  return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.storage-core'], apply(ctx) {
     const executor = runner(ctx)
     const data = store(ctx)
-    ui(ctx).download(ctx, 'obs-replay', params => {
+    ui(ctx).download(ctx, 'obs-replay', async params => {
       const id = params.get('id')
-      if (id && executor.get(id)) return replayDownload(data, dataDir, id)
+      if (id && await executor.getAsync(id)) return replayDownload(data, dataDir, id)
     })
     ui(ctx).scope(ctx, { id: 'history', view: 'builtin:history', title: '运行历史', icon: 'history', description: '检查每次运行的结果和日志', components: [
       { type: 'table', title: '历史记录', query: 'history.list', columns: runColumns, rowActions: [{ label: '查看详情', href: '/history/run/{id}' }] },
       { type: 'logs', title: '任务日志', query: 'runs.logs', fields: [field('id', '运行记录', { kind: 'select', source: 'history.options' })] },
     ] }, {
-      'history.list': input => {
+      'history.list': async input => {
         const id = text(input, 'id', '任务 ID', false)
         if (!id) {
           const from = historyBoundary(input.from)
@@ -36,15 +36,15 @@ export default function createFeature({ dataDir }: FeatureRuntime): Feature {
             typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) {
             throw new Error('历史分页参数无效')
           }
-          if (from === undefined && before === undefined && !name && !status && offset === 0 && limit === 200) return executor.summary()
-          return data.runHistory({ from, before, name, status, offset, limit })
+          if (from === undefined && before === undefined && !name && !status && offset === 0 && limit === 200) return executor.summaryAsync()
+          return historyQueries.runHistory({ from, before, name, status, offset, limit })
         }
-        const result = executor.get(id)
+        const result = await executor.getAsync(id)
         if (!result) return []
         const { logs, stages, output, ...summary } = result
         return [{ ...summary, replay: replayReference(data, id) }]
       },
-      'history.options': () => executor.list().map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })),
+      'history.options': async () => (await executor.listAsync()).map(run => ({ label: `${run.name} · ${run.started}`, value: run.id })),
     })
     ui(ctx).pageRoutes(ctx, path => {
       const match = /^\/history\/run\/([\w-]+)$/.exec(path)

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
 import { builtinPackageName, builtinPackageNames, builtinPluginId } from './builtin-sources.ts'
 import { exactVersion, fetchPluginTarball, stagePluginArchive } from './market.ts'
+import { retainStorageDriverArchive } from './storage-driver-loader.ts'
 import type { Row, Store } from './storage.ts'
 
 export const releaseCollection = 'builtin-releases'
@@ -93,6 +94,7 @@ export async function stageBuiltinRelease(store: Store, dataDir: string, id: str
   const { name = builtinPackageName(id), activeKey, preserveEnabled } = options
   if (builtinPluginId(name) !== id) throw new Error('插件包名称与登记 ID 不匹配')
   const body = archive ?? await fetchPluginTarball(name, version)
+  await retainStorageDriverArchive(dataDir, id, version, body)
   const staged = await stageBuiltinArchive(dataDir, id, version, body, {
     name: archive ? undefined : name,
     register(_release, key) {
