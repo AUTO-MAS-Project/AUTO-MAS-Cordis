@@ -4,6 +4,13 @@ import { replayDownload, replayReference } from '../replay-artifacts.ts'
 
 const stageColumns = columns(['sequence', '顺序'], ['stageLabel', '阶段'], ['statusLabel', '状态'], ['at', '发生时间'], ['message', '详情'])
 
+function historyBoundary(value: unknown) {
+  if (value === undefined) return undefined
+  const timestamp = typeof value === 'string' ? Date.parse(value) : NaN
+  if (!Number.isFinite(timestamp)) throw new Error('历史筛选时间无效')
+  return new Date(timestamp).toISOString()
+}
+
 export default function createFeature({ dataDir }: FeatureRuntime): Feature {
   return { id: 'history', name: '日志与历史', description: '任务终态、最近日志与取消操作', component: { inject: ['mas.ui', 'mas.runner', 'mas.store'], apply(ctx) {
     const executor = runner(ctx)
@@ -18,7 +25,20 @@ export default function createFeature({ dataDir }: FeatureRuntime): Feature {
     ] }, {
       'history.list': input => {
         const id = text(input, 'id', '任务 ID', false)
-        if (!id) return executor.summary()
+        if (!id) {
+          const from = historyBoundary(input.from)
+          const before = historyBoundary(input.before)
+          const name = text(input, 'name', '运行名称', false)
+          const status = text(input, 'status', '运行状态', false)
+          const offset = input.offset ?? 0
+          const limit = input.limit ?? 200
+          if (typeof offset !== 'number' || !Number.isSafeInteger(offset) || offset < 0 ||
+            typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) {
+            throw new Error('历史分页参数无效')
+          }
+          if (from === undefined && before === undefined && !name && !status && offset === 0 && limit === 200) return executor.summary()
+          return data.runHistory({ from, before, name, status, offset, limit })
+        }
         const result = executor.get(id)
         if (!result) return []
         const { logs, stages, output, ...summary } = result

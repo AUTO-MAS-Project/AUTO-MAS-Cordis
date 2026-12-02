@@ -1,0 +1,25 @@
+.history-log-panel { display: flex; flex-direction: column; }
+.history-log-panel > .mas-log-view { --log-view-height: max(320px, calc(100dvh - 110px)); }
+
+@media (min-width: 1121px) and (min-height: 600px) {
+  .main-shell:has(> .main-content-history) {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    min-height: 0;
+  }
+  .main-content-history {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    width: 100%;
+    min-height: 0;
+    padding-bottom: 22px;
+  }
+  .main-content-history > .widget-list {
+    flex: 1;
+    min-height: 0;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .history-log-panel > .mas-log-view { flex: 1; min-height: 0; --log-view-height: 0px; }
+}

@@ -1,8 +1,17 @@
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite'
 
 export type Row = { id: string; [key: string]: unknown }
+
+export type RunHistoryFilter = {
+  from?: string
+  before?: string
+  name?: string
+  status?: string
+  offset: number
+  limit: number
+}
 
 export class Store {
   private db: DatabaseSync
@@ -20,6 +29,7 @@ export class Store {
     }
     try {
       this.db = new DatabaseSync(join(directory, 'mas.db'))
+      this.db.function('mas_lower', { deterministic: true }, value => typeof value === 'string' ? value.toLowerCase() : null)
       this.db.exec(`PRAGMA journal_mode = WAL;
         CREATE TABLE IF NOT EXISTS entries (
           collection TEXT NOT NULL, id TEXT NOT NULL, value TEXT NOT NULL,
@@ -42,6 +52,32 @@ export class Store {
     return this.db.prepare(`SELECT value FROM entries WHERE collection = 'runs' ${scriptFilter}
       ORDER BY unixepoch(json_extract(value, '$.started'), 'subsec') DESC, rowid DESC LIMIT 200`)
       .all(...(scriptId === undefined ? [] : [scriptId])).map(row => JSON.parse(String(row.value)))
+  }
+
+  runHistory<T extends Row>({ from, before, name, status, offset, limit }: RunHistoryFilter): T[] {
+    const conditions = ["collection = 'runs'"]
+    const params: SQLInputValue[] = []
+    const started = "unixepoch(json_extract(value, '$.started'), 'subsec')"
+    if (from !== undefined) {
+      conditions.push(`${started} >= unixepoch(?, 'subsec')`)
+      params.push(from)
+    }
+    if (before !== undefined) {
+      conditions.push(`${started} < unixepoch(?, 'subsec')`)
+      params.push(before)
+    }
+    if (name) {
+      conditions.push("instr(mas_lower(json_extract(value, '$.name')), ?) > 0")
+      params.push(name.toLowerCase())
+    }
+    if (status) {
+      conditions.push("json_extract(value, '$.status') = ?")
+      params.push(status)
+    }
+    return this.db.prepare(`SELECT json_remove(value, '$.logs', '$.stages', '$.output') AS summary
+      FROM entries WHERE ${conditions.join(' AND ')}
+      ORDER BY ${started} DESC, rowid DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset).map(row => JSON.parse(String(row.summary)))
   }
 
   list<T extends Row = Row>(collection: string): T[] {

@@ -756,7 +756,10 @@ watch([currentPage, needsLogin, consoleLocale], ([page, locked, locale]) => {
         </div>
       </header>
 
-      <main class="main-content" :class="{ 'main-content-detail': currentPage?.parent }">
+      <main class="main-content" :class="{
+        'main-content-detail': currentPage?.parent,
+        'main-content-history': currentPage?.view === 'builtin:history' || currentPage?.view === 'builtin:history-run',
+      }">
         <div v-if="pending || navigating" class="load-state" role="status" aria-busy="true">
           <span class="loading-spinner" />{{ tr(pending ? '正在连接服务…' : '正在加载页面…') }}
         </div>
