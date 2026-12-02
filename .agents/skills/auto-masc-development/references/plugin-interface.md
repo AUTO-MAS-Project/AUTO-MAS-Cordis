@@ -19,11 +19,19 @@
 2. 运行开发实例，在「插件配置 → 加载插件」选择源码并确认信任。验证启用、功能、重新加载和停用。在源码与产物间保留可识别的开发和发行入口。
 3. 需要交付独立插件包时，在插件目录安装其开发依赖并运行 `npm pack`。检查归档包含可运行的 JavaScript、客户端资源、包元数据和随包发布的非可选运行依赖。包名支持 `auto-mas-plugin-<名称>` 或 `@scope/auto-mas-plugin-<名称>`。市场的本地上传当前仅支持发行版内置插件，第三方插件可先在隔离环境验证 npm 归档与源码加载。需要验证市场安装时使用能从 npm 注册表获取的确切版本。[开发工作区](../../../../docs/development.md#插件开发工作区) [市场元数据](../../../../docs/plugin-market-plan.md#插件发布元数据) [市场实现](../../../../server/market.ts)
 
-本地有独立 Git 示例 `external/plugin-ping` 时，可参考包 `auto-mas-plugin-ping` 的 `/plugin-ping` 页面、`ping.status` 查询、`ping.run` 动作和需认证的 `POST /api/plugins/ping/v1/run`。WebUI 和 HTTP 动作共用插件服务。该目录随本地工作区保存。其他检出可用 `corepack yarn plugin:new ping` 在独立目录生成自己的练习骨架。
+## Ping 参考示例
+
+`auto-mas-plugin-ping` 演示 Cordis 配置、服务、生命周期、WebUI 和自定义 HTTP 路由。页面是 `/plugin-ping`，查询为 `ping.status`，动作为 `ping.run`，管理员 HTTP 入口是 `POST /api/plugins/ping/v1/run`。WebUI 和 HTTP 共用同一个探测服务。
+
+本机优先读 `external/plugin-ping` 的源码与 README。其他检出可在 MASC 插件市场按完整包名安装已发布的版本，或用 `npm pack auto-mas-plugin-ping@<版本> --registry=https://registry.npmjs.org` 取得带源码、页面资源和使用说明的归档。[npm 包](https://www.npmjs.com/package/auto-mas-plugin-ping)
 
 ## 借鉴 Koishi 和上游实现
 
-先用 Koishi 官方资料和插件市场定位相近设计，再查具体实现的上游仓库、版本或提交、依赖及许可证。借鉴插件拆分、服务注入、生命周期、Schemastery 配置和控制台扩展方式时，使用当前 Cordis 与 AUTO-MASC 的类型和实际服务验证适配方案。[Koishi 插件指南](https://koishi.chat/zh-CN/guide/plugin/) [服务与依赖](https://koishi.chat/zh-CN/guide/plugin/service) [生命周期](https://koishi.chat/zh-CN/guide/plugin/lifecycle) [配置构型](https://koishi.chat/zh-CN/guide/plugin/schema) [插件市场](https://koishi.chat/zh-CN/market/)
+本机的 `D:/Dev/koishi` 是已安装依赖的 Koishi 模板工程。查核心行为时读 `node_modules/koishi/src` 和 `node_modules/@koishijs/core/src`。查控制台、插件配置或市场时，读相应 `node_modules/@koishijs/plugin-*/src`，必要时核对同包的 `lib` 或前端 `dist`。用相应包的 `package.json` 确认版本、上游路径及许可证。
+
+需要观察界面或插件加载时，发现 Koishi 已在运行就直接访问现有控制台。本机参考地址是 `http://127.0.0.1:5140/`。需要启动时，从 `D:/Dev/koishi` 运行 `node ./node_modules/koishi/bin.js start`，并按启动日志打开实际地址。需要独立观察时，可向 `start` 传入单独的配置文件，使用回环地址、空闲端口和所需插件。
+
+本机找不到目标插件或需要确认上游实现时，用 Koishi 官方资料和插件市场定位上游仓库、版本或提交、依赖及许可证。借鉴插件拆分、服务注入、生命周期、Schemastery 配置和控制台扩展方式时，使用当前 Cordis 与 AUTO-MASC 的类型和实际服务验证适配方案。[Koishi 插件指南](https://koishi.chat/zh-CN/guide/plugin/) [服务与依赖](https://koishi.chat/zh-CN/guide/plugin/service) [生命周期](https://koishi.chat/zh-CN/guide/plugin/lifecycle) [配置构型](https://koishi.chat/zh-CN/guide/plugin/schema) [插件市场](https://koishi.chat/zh-CN/market/)
 
 - 逐项确认 `apply`、`inject`、服务提供、配置、日志和卸载行为。Cordis 4.0.0-rc.13 的组件组合入口是 `ctx.use()`。把 Koishi 代码所需的聊天会话、机器人指令、Console 或数据服务映射到实际存在的 MASC 扩展点。需要保留的功能通过小型适配层落地，并验证缺少可选服务、插件停用和热重载的行为。[Cordis 4.0.0-rc.13 发行说明](https://github.com/cordiverse/cordis/releases/tag/v4.0.0-rc.13)
 - 复用代码前核对该代码及资源所在仓库的许可证。记录源文件、上游版本和本地改动，并保留许可证要求的版权与许可声明。许可证或兼容性无法确认时，仅借鉴设计并用本仓接口独立实现。[Koishi 仓库](https://github.com/koishijs/koishi) [Koishi 仓库许可证](https://github.com/koishijs/koishi/blob/master/LICENSE) [主仓许可证](../../../../LICENSE)
