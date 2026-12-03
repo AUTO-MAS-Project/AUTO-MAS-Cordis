@@ -1,11 +1,15 @@
+import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseArgs } from 'node:util'
 import { builtinSources } from '../server/builtin-sources.ts'
 import { npmPackageArchive } from './npm-package-archive.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, 'release', 'npm')
+const { values } = parseArgs({ options: { 'published-archives': { type: 'string' } } })
+const publishedArchives = values['published-archives']
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 const readManifest = path => readJson(join(path, 'package.json'))
 const manifest = []
@@ -16,13 +20,24 @@ const setupLock = new Map((await readJson(join(runtimeRoot, 'dist', 'setup-lock.
 async function pack(path, pkg, expected) {
   const filename = `${pkg.name.slice(1).replaceAll('/', '-')}-${pkg.version}.tgz`
   const file = join(output, filename)
-  const { archive, integrity, bytes } = await npmPackageArchive(path)
+  let { archive, integrity } = await npmPackageArchive(path)
+  if (expected && expected.name === pkg.name && expected.version === pkg.version && expected.integrity !== integrity && publishedArchives) {
+    const published = await readFile(join(publishedArchives, filename)).catch(error => {
+      if (error.code !== 'ENOENT') throw error
+    })
+    if (published) {
+      const digest = `sha512-${createHash('sha512').update(published).digest('base64')}`
+      if (digest !== expected.integrity) throw new Error(`Published archive digest disagrees with the release lock: ${filename}`)
+      archive = published
+      integrity = digest
+    }
+  }
   if (expected && (expected.name !== pkg.name || expected.version !== pkg.version || expected.integrity !== integrity)) {
     mismatches.push(`${pkg.name}@${pkg.version}`)
     return
   }
   await writeFile(file, archive)
-  manifest.push({ name: pkg.name, version: pkg.version, file: filename, bytes, integrity })
+  manifest.push({ name: pkg.name, version: pkg.version, file: filename, bytes: archive.length, integrity })
 }
 
 await mkdir(output, { recursive: true })

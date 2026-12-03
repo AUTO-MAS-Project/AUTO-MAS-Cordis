@@ -166,5 +166,11 @@
   {"id":"virtual-display","name":"@auto-mas/auto-mas-plugin-virtual-display","version":"0.1.1","integrity":"sha512-8dII8uciBE8md7iu4CfogdqXXAHtsPtjsjGFVA6eN6b0wm2djHcoWGJEGw2Runcp+gHOND3khG5nRaxgxMUo8g=="},
   {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.3.1","integrity":"sha512-4p+pACvvhwOVEIZ/Zz5K65omsDWogP6YGAYJs3p4NK15IxyCE71JtWBKCP0xcZjXNFX+GZaIkdUaetFMQ0digw=="},
   {"id":"whimbox","name":"@auto-mas/auto-mas-plugin-adapter-whimbox","version":"0.2.1","integrity":"sha512-lUXGPA04K2DQxzNT4Z/pGTei+JlyD7PuTSGKK1+kGc0Rblg0bqnqyuB0MtT5wvn7a6E7maH7xvfUlU6Yl3XIhg=="},
-  {"id":"zenless","name":"@auto-mas/auto-mas-plugin-adapter-zenless","version":"0.2.1","integrity":"sha512-Ygm8dgk1ImEkIldNjMIvMqSWvBJAqanuataEjRVghHfJppEHY6iEWNYz2r5Z8RmdRioUkwD9e9RfiNbkI74hEA=="}
+  {"id":"zenless","name":"@auto-mas/auto-mas-plugin-adapter-zenless","version":"0.2.1","integrity":"sha512-Ygm8dgk1ImEkIldNjMIvMqSWvBJAqanuataEjRVghHfJppEHY6iEWNYz2r5Z8RmdRioUkwD9e9RfiNbkI74hEA=="},
+  {"id":"emulator-mumu","name":"@auto-mas/auto-mas-plugin-emulator-mumu","version":"0.1.0","integrity":"sha512-icPGr51wl4HrRvTqGq/c8B5PYFUWbrnG+ny5V4r9K84Zo3QIOD1lcVJbYTJXVemv4OKbWngYb7vNvxmpB7dXvw=="},
+  {"id":"emulators","name":"@auto-mas/auto-mas-plugin-emulators","version":"0.3.0","integrity":"sha512-vUJiNzTnwVeYyuhKDgy3v2u3elGjLRaafo8N3OFR4j7SCO9YIeFFlJ6iwaXQavvRn7poP8jeVPxQ8kVF83dgXQ=="},
+  {"id":"games","name":"@auto-mas/auto-mas-plugin-games","version":"0.2.2","integrity":"sha512-Kju+AmrzcZXYpAK+Yd2FVs50H8Dx3x/p9mUhd2ieCvZ5/HKRRsC7Q8BtB2jLMYAHC71IIw5aVYRMhYlnODFQ4A=="},
+  {"id":"storage-mongodb","name":"@auto-mas/auto-mas-plugin-storage-mongodb","version":"0.1.0","integrity":"sha512-JpVaJWMG6rC02gTGqAebeIU8xE72+ARm5AuTlI0GmAHNlYk036urQz0jDLATiUI21RrVyemgjSeLYPmm/FAOCA=="},
+  {"id":"storage-mysql","name":"@auto-mas/auto-mas-plugin-storage-mysql","version":"0.1.0","integrity":"sha512-NRm8z0dYnP7C+iwHtlKDq4Mn2tNxjVQZi9pszhH6R3eK5GgWK4oJDN3lkFf2dG+Cxououf2AfEhJp1uyAa8V4g=="},
+  {"id":"storage-postgres","name":"@auto-mas/auto-mas-plugin-storage-postgres","version":"0.1.0","integrity":"sha512-qVd5ECADLcWLZED6AoVURsw6Xct1hmWsdx/foiTkd8csm98Tosaom4J31k9B6N8B+hU5yl+qqb7UaOYJq6Ht0A=="}
 ]
