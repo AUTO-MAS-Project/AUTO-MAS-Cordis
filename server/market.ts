@@ -24,6 +24,7 @@ const descriptionLimit = 350
 const compressedLimit = 16 * 1024 * 1024
 const expandedLimit = 64 * 1024 * 1024
 const defaultTimeout = 30_000
+const automaticEndpoint = 'auto'
 const inflate = promisify(gunzip)
 const packageName = /^(?:@[a-z0-9][a-z0-9_.-]*\/)?[a-z0-9][a-z0-9_.-]*$/
 const versionPattern = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
@@ -38,14 +39,22 @@ export const marketCategories = new Map([
   ['game-management', '游戏管理'], ['information', '信息拓展'], ['core', '基础功能'], ['utility', '实用工具'],
 ])
 
+function marketEndpoint(normalize: (address: string) => string) {
+  const address = Schema.string().role('link').default(automaticEndpoint)
+  return Schema.transform(address, value => {
+    const text = value?.trim()
+    return !text || text === automaticEndpoint ? automaticEndpoint : normalize(text)
+  }, true).default(automaticEndpoint)
+}
+
 /** Mirrors the `registry` and `search` sections of Koishi's market configuration. */
 export const marketConfig = Schema.object({
   registry: Schema.object({
-    endpoint: Schema.string().role('link').default('').description('插件的下载源。默认跟随当前项目的 npm config。'),
+    endpoint: marketEndpoint(normalizeNpmRegistry).description('插件下载源。auto 或留空时跟随 npm 配置，未配置时使用 npm 官方源。'),
     timeout: Schema.natural().min(1000).max(600_000).step(1000).default(defaultTimeout).description('获取插件数据的超时时间（毫秒）。'),
   }).description('插件源设置'),
   search: Schema.object({
-    endpoint: Schema.string().role('link').default('').description('用于搜索插件市场的网址。默认跟随插件源设置。'),
+    endpoint: marketEndpoint(normalizeSearchEndpoint).description('插件市场搜索地址。auto 或留空时跟随插件下载源。'),
     timeout: Schema.natural().min(1000).max(600_000).step(1000).default(defaultTimeout).description('搜索插件市场的超时时间（毫秒）。'),
     proxyAgent: Schema.string().role('link').default('').description('用于搜索插件市场的代理。'),
   }).description('搜索设置'),
@@ -707,8 +716,7 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
   const { dataDir } = runtime
   return {
     id: 'market', name: '插件市场', description: '搜索、下载、安装和更新公共 npm 上的 AUTO-MASC 插件',
-    component: { Config: marketConfig, inject: ['mas.ui', 'mas.plugins'], apply(ctx: Context, input: MarketConfig) {
-      const config = parseConfigSafe(input)
+    component: { Config: marketConfig, inject: ['mas.ui', 'mas.plugins'], apply(ctx: Context, config: MarketConfig) {
       const ui = ctx.get('mas.ui') as UiRegistry
       const manager = ctx.get('mas.plugins') as PluginManager
       const downloads = new MarketDownloads(join(dataDir, 'plugins', 'market-downloads'))
@@ -722,8 +730,8 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
 
       let resolved: Promise<{ registry: string; source: string }> | undefined
       const registry = () => resolved ??= (async () => {
-        const configured = config.registry.endpoint.trim()
-        if (configured) return { registry: normalizeNpmRegistry(configured), source: '插件配置' }
+        const configured = config.registry.endpoint
+        if (configured !== automaticEndpoint) return { registry: configured, source: '插件配置' }
         const found = await npmConfigRegistry()
         return { registry: found.registry, source: `npm config · ${found.source}` }
       })().catch(error => {
@@ -731,8 +739,8 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
         throw error
       })
       const searchEndpoint = async () => {
-        const configured = config.search.endpoint.trim()
-        return configured ? normalizeSearchEndpoint(configured) : (await registry()).registry
+        const configured = config.search.endpoint
+        return configured === automaticEndpoint ? (await registry()).registry : configured
       }
 
       const operations = new Map<string, Operation>()
@@ -966,11 +974,4 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
       })
     } },
   }
-}
-
-/** Accepts configs saved before the market had settings. */
-function parseConfigSafe(input: unknown): MarketConfig {
-  const value = object(input)
-  try { return marketConfig(value) }
-  catch { return marketConfig({}) }
 }
