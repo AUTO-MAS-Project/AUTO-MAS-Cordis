@@ -54,7 +54,8 @@ onBeforeUnmount(() => { disposed = true; request?.abort() })
 
 <template>
   <form class="settings-plugin-config" @submit.prevent="save">
-    <el-alert v-if="error || detail?.configError" :title="error || detail?.configError" type="error" :closable="false" show-icon />
+    <el-alert v-if="error || detail?.configError || detail?.configValidationError"
+      :title="error || detail?.configError || detail?.configValidationError" type="error" :closable="false" show-icon />
     <SchemaEditor v-if="detail?.schema" :key="profile?.id" :schema="detail.schema" :model-value="draft"
       :disabled="saving || detail.editable === false" @validity="valid = $event" @update:model-value="draft = $event; dirty = true" />
     <div class="settings-plugin-actions">

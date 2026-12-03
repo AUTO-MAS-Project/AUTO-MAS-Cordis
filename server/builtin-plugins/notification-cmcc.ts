@@ -4,7 +4,7 @@ import { Schema } from '../schema.ts'
 import { channelFeature, eventFields, jsonObject, notificationText } from '../notifications/channel.ts'
 import { NotificationError } from '../notifications/service.ts'
 
-const Config = Schema.object({ apiKey: Schema.string().role('secret').default('').description('中国移动新消息 Channel API Key'), ...eventFields })
+const Config = Schema.object({ apiKey: Schema.string().role('secret').required().description('中国移动新消息 Channel API Key'), ...eventFields })
 const endpoint = 'wss://5gvas01.cmicmaap.com/gtw-ai/openclaw/ws/msg'
 
 export async function submitCmcc(apiKey: string, text: string, signal: AbortSignal) {
@@ -58,7 +58,7 @@ export async function submitCmcc(apiKey: string, text: string, signal: AbortSign
 
 export default function createFeature() {
   return channelFeature({ id: 'notification-cmcc', name: '中国移动新消息通知', description: '通过中国移动新消息渠道提交通知', config: Config,
-    available: config => config.apiKey.trim() ? undefined : '请配置中国移动新消息 API Key', async send(config, message, signal) {
+    async send(config, message, signal) {
       await submitCmcc(config.apiKey, notificationText(message), signal)
       return 'submitted'
     },

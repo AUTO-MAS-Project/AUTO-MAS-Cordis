@@ -3,13 +3,12 @@ import { channelFeature, eventFields, jsonObject, notificationJson, postJson } f
 import { NotificationError } from '../notifications/service.ts'
 
 const Config = Schema.object({
-  sendKey: Schema.string().role('secret').default('').description('Server 酱 SendKey'),
+  sendKey: Schema.string().role('secret').required().description('Server 酱 SendKey'),
   ...eventFields,
 })
 
 export default function createFeature() {
   return channelFeature({ id: 'notification-serverchan', name: 'Server 酱通知', description: '支持 Server 酱 Turbo 与 Server 酱³', config: Config,
-    available: config => config.sendKey.trim() ? undefined : '请配置 SendKey',
     async send(config, message, signal) {
       const key = config.sendKey.trim()
       if (!/^[A-Za-z0-9_-]{1,256}$/u.test(key)) throw new NotificationError('SendKey 格式无效')

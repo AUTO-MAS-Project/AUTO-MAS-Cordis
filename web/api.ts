@@ -68,6 +68,7 @@ export interface PluginDetail extends PluginSummary {
   href?: string
   editable?: boolean
   configError?: string
+  configValidationError?: string
   canInspect?: boolean
   credentialConfigured?: boolean
   provides?: string[]

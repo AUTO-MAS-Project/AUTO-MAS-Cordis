@@ -10,6 +10,7 @@ import type { Feature, FeatureRuntime } from './features.ts'
 import { describeRelease, releaseCollection, selectedRelease, type PackageRelease, type ReleaseSelection } from './plugin-releases.ts'
 import type { createHmrFeature } from './plugin-hmr.ts'
 import type { UiRegistry } from './ui.ts'
+import { isSchema, prepareConfigSchema } from './schema.ts'
 
 type Factory = (runtime: FeatureRuntime, id: string) => Feature
 const runtimes = new Map<string, FeatureRuntime>()
@@ -18,6 +19,11 @@ export function getFeatureRuntime(key: string): FeatureRuntime {
   const runtime = runtimes.get(key)
   if (!runtime) throw new Error('The built-in plugin host has already closed')
   return runtime
+}
+
+export function prepareBuiltinConfig(component: Feature['component']) {
+  if (isSchema(component.Config)) prepareConfigSchema(component.Config)
+  return component
 }
 
 function clientFeature(feature: Feature, packaged: PackageRelease): Feature {
@@ -78,9 +84,9 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
     // Cordis discovers a reloadable component through its module export. The
     // wrapper gives each app's component a stable entry into that module graph.
     const source = `import createFeature from ${JSON.stringify(entry)};
-      import { getFeatureRuntime } from ${JSON.stringify(import.meta.url)};
+      import { getFeatureRuntime, prepareBuiltinConfig } from ${JSON.stringify(import.meta.url)};
       export const feature = createFeature(getFeatureRuntime(${JSON.stringify(key)}), ${JSON.stringify(id)});
-      export default feature.component;`
+      export default prepareBuiltinConfig(feature.component);`
     return [id, `data:text/javascript,${encodeURIComponent(source)}`]
   }))
   function active(id: string) { return selected.get(id) ?? previous.get(id) ?? bundled.get(id) }

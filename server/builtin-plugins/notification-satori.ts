@@ -3,18 +3,16 @@ import { channelFeature, eventFields, httpAddress, notificationJson, notificatio
 import { NotificationError } from '../notifications/service.ts'
 
 const Config = Schema.object({
-  endpoint: Schema.string().default('').description('Koishi Satori 服务器地址，包含配置的路径前缀'),
+  endpoint: Schema.string().required().description('Koishi Satori 服务器地址，包含配置的路径前缀'),
   token: Schema.string().role('secret').default('').description('Satori 访问令牌'),
-  platform: Schema.string().default('').description('机器人所在平台'),
-  userId: Schema.string().default('').description('机器人账号 ID'),
-  channelId: Schema.string().default('').description('接收消息的频道 ID'),
+  platform: Schema.string().required().description('机器人所在平台'),
+  userId: Schema.string().required().description('机器人账号 ID'),
+  channelId: Schema.string().required().description('接收消息的频道 ID'),
   ...eventFields,
 })
 
 export default function createFeature() {
   return channelFeature({ id: 'notification-satori', name: 'Koishi Satori 通知', description: '通过 Satori 转发到已连接的机器人频道', config: Config,
-    available: config => [config.endpoint, config.platform, config.userId, config.channelId].some(value => !value.trim())
-      ? '请配置 Satori 服务地址、机器人账号和频道' : undefined,
     async send(config, message, signal) {
       const url = httpAddress(config.endpoint)
       url.pathname = `${url.pathname.replace(/\/+$/u, '').replace(/\/v1$/u, '')}/v1/message.create`

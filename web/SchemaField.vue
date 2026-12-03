@@ -17,7 +17,7 @@ const values = computed(() => node.value.list ?? [])
 const role = computed(() => String(meta.value.role ?? ''))
 const disabled = computed(() => props.disabled || meta.value.disabled === true || meta.value.readonly === true)
 const structural = computed(() => ['object', 'intersect', 'array', 'tuple', 'dict', 'union'].includes(node.value.type))
-const actual = computed(() => props.modelValue === undefined ? meta.value.default : props.modelValue)
+const actual = computed(() => props.modelValue ?? meta.value.default)
 const entries = computed(() => Object.entries(node.value.dict ?? {}).filter(([key, child]) => !props.omit?.includes(key) && schema(child).meta?.hidden !== true))
 const literalUnion = computed(() => values.value.length > 0 && values.value.every(item => schema(item).type === 'const'))
 const isSlider = computed(() => role.value === 'slider' && typeof meta.value.min === 'number' && typeof meta.value.max === 'number')
@@ -30,6 +30,16 @@ const jsonDraft = ref<string>()
 const jsonInvalid = ref(false)
 const showPassword = ref(false)
 const password = computed(() => role.value === 'secret' || role.value === 'password' || meta.value.writeOnly === true || meta.value.password === true)
+const missingRequired = computed(() => meta.value.required === true && meta.value.default === undefined &&
+  (actual.value == null || typeof actual.value === 'string' && !actual.value.trim()))
+const emptyContainer = computed(() => {
+  if (!missingRequired.value || Number(meta.value.min) > 0) return undefined
+  if (node.value.type === 'object' || node.value.type === 'dict') return {}
+  if (node.value.type === 'array') return []
+  if (node.value.type === 'bitset') return 0
+})
+const requiredError = computed(() => !disabled.value && !password.value && meta.value.hidden !== true &&
+  !['const', 'function', 'never'].includes(node.value.type) && props.depth < 40 && missingRequired.value)
 const description = computed(() => extract(meta.value.description))
 const help = computed(() => extract(meta.value.comment))
 const heading = computed(() => extract(meta.value.title) || props.label || (structural.value ? description.value : ''))
@@ -214,7 +224,7 @@ function editJson(value: string) {
   }
 }
 watch(() => props.modelValue, () => { if (!feedback.value) jsonDraft.value = undefined })
-watch(jsonInvalid, invalid => validity?.(validationId, invalid))
+watch(() => jsonInvalid.value || requiredError.value, invalid => validity?.(validationId, invalid), { immediate: true })
 onUnmounted(() => validity?.(validationId, false))
 
 const bits = computed(() => Object.entries(node.value.bits ?? {}))
@@ -402,6 +412,10 @@ function updateDate(value: string) {
       <SchemaField v-else-if="node.type === 'transform' && node.inner" :node="node.inner" :model-value="actual" :references="references" :depth="depth + 1" :disabled="disabled" @update:model-value="update" />
       <PathPicker v-else-if="node.type === 'string' && isPath" :model-value="text(actual)" :directory="directory" :label="label" :disabled="disabled"
         :allow-directory="pathFilters.includes('directory')" :filters="pathFilters" :allow-create="extra.allowCreate === true" @update:model-value="update" />
+      <el-select v-else-if="node.type === 'boolean' && meta.required" :model-value="actual" :aria-label="label" :disabled="disabled" placeholder="请选择" @update:model-value="update">
+        <el-option label="是" :value="true" />
+        <el-option label="否" :value="false" />
+      </el-select>
       <el-switch v-else-if="node.type === 'boolean'" :model-value="actual === true" :aria-label="label" :disabled="disabled" @update:model-value="update" />
       <template v-else-if="node.type === 'number'">
         <div v-if="isSlider" class="s-range">
@@ -427,7 +441,7 @@ function updateDate(value: string) {
           :autosize="Array.isArray(extra.rows) ? { minRows: Number(extra.rows[0]) || 2, maxRows: Number(extra.rows[1]) || 8 } : { minRows: 2, maxRows: 8 }" @update:model-value="update" />
         <div v-else-if="password || role === 'link'" class="s-input-with-action">
           <input :type="password && !showPassword ? 'password' : 'text'" :aria-label="label" :disabled="disabled" :autocomplete="password ? 'new-password' : undefined"
-            :placeholder="password ? '留空保留已有值' : undefined" :value="password ? text(modelValue) : text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
+            :placeholder="password ? '留空保留已有值' : typeof meta.default === 'string' ? meta.default : undefined" :value="password ? text(modelValue) : text(actual)" @input="update(($event.target as HTMLInputElement).value)" />
           <el-button v-if="password" size="small" :disabled="disabled" @click="showPassword = !showPassword">{{ showPassword ? '隐藏' : '显示' }}</el-button>
           <el-button tag="a" size="small" v-else-if="safeLink(actual)" :href="safeLink(actual)" target="_blank" rel="noreferrer">打开链接 ↗</el-button>
         </div>
@@ -437,7 +451,11 @@ function updateDate(value: string) {
       <code v-else-if="node.type === 'const'">{{ JSON.stringify(node.value) }}</code>
       <span v-else-if="['never', 'function'].includes(node.type) || node.type === 'ref'" class="s-hint">{{ node.type === 'function' ? '由插件代码提供' : '此项没有可编辑值' }}</span>
       <textarea v-else :aria-label="label || 'JSON 配置'" :disabled="disabled" :value="jsonDraft ?? (actual === undefined ? '' : JSON.stringify(actual, null, 2))" @input="editJson(($event.target as HTMLTextAreaElement).value)" />
+      <el-button v-if="!disabled && emptyContainer !== undefined" size="small" @click="update(emptyContainer)">
+        {{ node.type === 'array' ? '使用空列表' : node.type === 'bitset' ? '不选任何项' : '使用空对象' }}
+      </el-button>
       <span v-if="feedback" class="s-error" role="alert">{{ feedback }}</span>
+      <span v-else-if="requiredError" class="s-error">此项为必填</span>
       <span v-else-if="help" class="s-hint">{{ help }}</span>
     </div>
   </section>

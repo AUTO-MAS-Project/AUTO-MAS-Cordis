@@ -9,15 +9,21 @@ import type { Component } from '../ui.ts'
 
 const id = 'notification-qqbot'
 const route = '/settings/qqbot'
-const Config = Schema.object({
-  mode: Schema.union(['qr', 'manual'] as const).default('qr').description('机器人授权方式'),
-  direct: Schema.boolean().default(true).description('发送至 QQ 单聊'),
-  appId: Schema.string().default('').description('手动配置的机器人 AppID'),
-  clientSecret: Schema.string().role('secret').default('').description('手动配置的机器人 ClientSecret'),
-  userOpenId: Schema.string().default('').description('手动配置单聊目标的用户 OpenID'),
-  groupOpenIds: Schema.array(Schema.string()).default([]).description('群聊目标的群 OpenID 列表'),
-  ...eventFields,
-})
+const appId = Schema.string().description('手动配置的机器人 AppID')
+const clientSecret = Schema.string().role('secret').description('手动配置的机器人 ClientSecret')
+const Config = Schema.intersect([
+  Schema.object({
+    mode: Schema.union(['qr', 'manual'] as const).default('qr').description('机器人授权方式'),
+    direct: Schema.boolean().default(true).description('发送至 QQ 单聊'),
+    userOpenId: Schema.string().default('').description('手动配置单聊目标的用户 OpenID'),
+    groupOpenIds: Schema.array(Schema.string()).default([]).description('群聊目标的群 OpenID 列表'),
+    ...eventFields,
+  }),
+  Schema.union([
+    Schema.object({ mode: Schema.const('qr').default('qr'), appId: appId.default(''), clientSecret: clientSecret.default('') }),
+    Schema.object({ mode: Schema.const('manual').required(), appId: appId.required(), clientSecret: clientSecret.required() }),
+  ]),
+])
 
 export default function createFeature({ dataDir, database, publish }: FeatureRuntime): Feature {
   return { id, name: 'QQ 官方机器人通知', description: '通过 QQ 官方机器人向单聊或群聊发送通知', component: {

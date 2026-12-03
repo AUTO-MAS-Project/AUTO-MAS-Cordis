@@ -3,6 +3,17 @@ import Schemastery from 'schemastery'
 
 type PathOptions = { filters?: string[]; allowCreate?: boolean }
 
+const declaredDefault = Symbol.for('auto-mas.schema.declared-default')
+if (Reflect.get(Schemastery.prototype.default, declaredDefault) !== true) {
+  const originalDefault = Schemastery.prototype.default
+  Schemastery.prototype.default = function (value) {
+    const schema = originalDefault.call(this, value)
+    Reflect.set(schema.meta, declaredDefault, true)
+    return schema
+  }
+  Reflect.set(Schemastery.prototype.default, declaredDefault, true)
+}
+
 export const Schema = Object.assign(Schemastery, {
   path(options: PathOptions = {}) {
     return Schemastery.string().role('path', options)
@@ -94,6 +105,62 @@ function lazyTarget(schema: Schemastery): Schemastery {
   return new Schema({ ...target, meta: { ...schema.meta, ...target.meta } })
 }
 
+function hasDeclaredDefault(schema: Schemastery) {
+  const value = schema.meta.default
+  if (value == null) return false
+  if (Reflect.get(schema.meta, declaredDefault) === true) return true
+  // Schemastery creates these fallbacks even when the author omits .default().
+  if (schema.type === 'array' || schema.type === 'tuple') return !Array.isArray(value) || value.length > 0
+  if (schema.type === 'object' || schema.type === 'dict') return !plain(value) || Object.keys(value).length > 0
+  return schema.type !== 'bitset' || value !== 0
+}
+
+const blankFieldType = 'auto-mas-config-field'
+Schema.extend(blankFieldType, (value, schema, options, strict) => {
+  const input = typeof value === 'string' && !value.trim() ? undefined : value
+  return Schema.resolve(input, schema.inner!, options, strict)
+})
+
+function validationSchema(root: Schemastery): Schemastery {
+  const copies = new WeakMap<Schemastery, Schemastery>()
+  function copy(source: Schemastery): Schemastery {
+    const previous = copies.get(source)
+    if (previous) return previous
+
+    const meta = { ...source.meta }
+    const hasDefault = hasDeclaredDefault(source)
+    if (meta.required && hasDefault) meta.required = false
+    const target = new Schema({ ...source, meta })
+    const acceptsBlankAsMissing = (source.type === 'string' || source.type === 'transform') && (meta.required || hasDefault)
+    const result = acceptsBlankAsMissing ? new Schema({ type: blankFieldType, inner: target, meta }) : target
+    copies.set(source, result)
+
+    if (source.type === 'lazy') {
+      target.inner = {} as Schemastery
+      target.builder = () => copy(lazyTarget(source))
+    } else if (isSchema(source.inner)) target.inner = copy(source.inner)
+    if (source.sKey) target.sKey = copy(source.sKey)
+    if (source.list) target.list = source.list.map(copy)
+    if (source.dict) target.dict = Object.fromEntries(Object.entries(source.dict).map(([key, child]) => [key, copy(child)]))
+    return result
+  }
+  return copy(root)
+}
+
+const validatedSchemas = new WeakMap<Schemastery, Schemastery>()
+
+/** Use the same validator through Cordis without changing the exported component identity used by HMR. */
+export function prepareConfigSchema(schema: Schemastery) {
+  if (Object.hasOwn(schema, '~standard')) return schema
+  Object.defineProperty(schema, '~standard', { configurable: true, value: {
+    ...schema['~standard'], validate(value: unknown) {
+      try { return { value: parseConfig(schema, value) } }
+      catch (error) { return { issues: [{ message: error instanceof Error ? error.message : '插件配置无效' }] } }
+    },
+  } })
+  return schema
+}
+
 export function describeSchema(schema: Schemastery): SchemaNode {
   const visible = new WeakMap<Schemastery, number>()
   const protectedNodes = new WeakMap<Schemastery, number>()
@@ -110,6 +177,10 @@ export function describeSchema(schema: Schemastery): SchemaNode {
     seen.set(source, id)
     const effective = source.type === 'lazy' ? lazyTarget(source) : source
     const meta = encode(effective.meta) as RecordValue
+    if (meta.required === true) {
+      if (hasDeclaredDefault(effective)) meta.required = false
+      else delete meta.default
+    }
     const protectsChildren = isPrivate || privateValue(meta)
     const node: SchemaNode = { type: effective.type, id }
     if (protectsChildren) {
@@ -288,6 +359,8 @@ function merge(previousSchemas: SchemaNode[], draftSchemas: SchemaNode[], prior:
   if (after.some(node => secret(node.meta))) {
     return draft == null || typeof draft === 'string' && !draft.trim() ? copyInput(prior) : copyInput(draft)
   }
+  if (typeof draft === 'string' && !draft.trim() && after.some(node =>
+    (node.type === 'string' || node.type === 'transform') && node.meta?.default != null)) return undefined
 
   if (draft === undefined && before.some(node => privateValue(node.meta))) return undefined
   if (Array.isArray(draft)) {
@@ -317,7 +390,12 @@ export function mergeConfig(node: SchemaNode, prior: unknown, draft: unknown): u
 
 export function parseConfig<S, T>(schema: Schemastery<S, T>, value: unknown): T {
   if (!isSchema(schema)) throw new TypeError('Configuration schema must be a Schemastery schema')
-  const validate = schema['~standard'].validate
+  let normalized = validatedSchemas.get(schema)
+  if (!normalized) {
+    normalized = validationSchema(schema)
+    validatedSchemas.set(schema, normalized)
+  }
+  const validate = normalized['~standard'].validate
   let result: ReturnType<typeof validate>
   try {
     result = validate(copyInput(value))
@@ -334,6 +412,10 @@ export function parseConfig<S, T>(schema: Schemastery<S, T>, value: unknown): T 
   const protectedSchema = nodes.some(node => privateValue(node.meta))
   const privateKeys = nodes.some(node => hidesKeys(node, graph))
   const messages = result.issues.map(issue => {
+    if (/(^|\s)missing required value$/u.test(issue.message)) {
+      const path = !privateKeys && issue.path?.map(segment => typeof segment === 'object' ? segment.key : segment).join('.')
+      return path ? `${path} 为必填项` : '请填写必填项'
+    }
     if (!protectedSchema) return issue.message
     const path = !privateKeys && issue.path?.map(segment => typeof segment === 'object' ? segment.key : segment).join('.')
     return path ? `${path}: invalid configuration value` : 'Invalid configuration value'

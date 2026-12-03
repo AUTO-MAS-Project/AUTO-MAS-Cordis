@@ -5,12 +5,13 @@ import type Hmr from '@cordisjs/hmr'
 import type { Component, Fiber, Logger } from 'cordis'
 import type { Feature } from './features.ts'
 import { hmrLogMessages } from './lifecycle-logs.ts'
-import { isSchema } from './schema.ts'
+import { isSchema, prepareConfigSchema } from './schema.ts'
 
 export function externalComponent(exports: Record<string, unknown>) {
   const component = (exports.default ?? exports) as Component & { schema?: unknown }
-  const schema = exports.Config ?? exports.schema ?? component.Config ?? component.schema
+  const schema = component.Config ?? exports.Config ?? exports.schema ?? component.schema
   if (!isSchema(schema)) return { component }
+  prepareConfigSchema(schema)
   if (!component.Config && typeof component === 'object') return { component: { ...component, Config: schema }, schema }
   if (!component.Config && typeof component === 'function') {
     Object.defineProperty(component, 'Config', { value: schema, configurable: true })

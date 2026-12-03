@@ -23,7 +23,7 @@ import { DownloadFile } from './download.ts'
 import type { SettingsService } from './settings.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
-import { describeSchema, isSchema, mergeConfig, parseConfig, publicConfig, type SchemaNode, type Schema } from './schema.ts'
+import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, type SchemaNode, type Schema } from './schema.ts'
 import { primaryAccountId, WebAuth, type AuthEntry, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
 import { registerAccess } from './access-plugin.ts'
@@ -279,7 +279,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (feature) {
         const current = hmrCapable && name !== 'hmr' ? await builtins.load(name) ?? feature : feature
         catalog.set(name, current)
-        if (isSchema(current.component.Config)) schemas.set(name, current.component.Config)
+        if (isSchema(current.component.Config)) schemas.set(name, prepareConfigSchema(current.component.Config))
         else schemas.delete(name)
         return { default: current.component }
       }
@@ -671,6 +671,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const target = placement ?? (feature.adapter ? `/scripts/new/${feature.id}` : featureLinks[id])
       const href = summary.status === '已启用' && target && getUI().resolve(target) ? target : undefined
       const configError = unreadableConfigs.has(id) ? configUnavailable : undefined
+      let configValidationError: string | undefined
+      if (schema && !configError && id !== 'auth') {
+        try { parseConfig(schema, config) }
+        catch (error) { configValidationError = (error as Error).message }
+      }
       const entryId = ids.get(id)
       const fiber = entryId ? loader.resolve(entryId).innerFiber : undefined
       const staticServices = pluginServices(id)
@@ -678,9 +683,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const dependsOn = [...new Set([...(staticServices?.dependsOn ?? []), ...Object.keys(fiber?.inject ?? {})])].sort()
       return { ...summary, href, provides, dependsOn, panels: placement ? [] : getUI().panels.get(id) ?? [],
         profiles: configError ? undefined : profiles,
-        credentialConfigured: credential?.configured, schema: wire, editable: id !== 'setup' && !!schema && !configError, configError,
+        credentialConfigured: credential?.configured, schema: wire, editable: id !== 'setup' && !!schema && !configError,
+        configError, configValidationError,
         canInspect: external.has(id) && !inspected.has(id) && !configError,
-        config: wire ? publicConfig(wire, config === undefined && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
+        config: wire ? publicConfig(wire,
+          config === undefined && wire.meta?.required !== true && ['object', 'intersect', 'dict'].includes(wire.type) ? {} : config) : undefined }
     },
     async inspect(id: string) {
       if (!external.has(id)) throw new Error('请选择已登记的第三方插件')
@@ -788,7 +795,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       try {
         const current = await readConfig(id)
         const next = await decryptConfig(id, target.secret)
-        if (next !== undefined) parseConfig(schema, next)
+        if (next !== undefined || !loader.resolve(entryId).disabled) parseConfig(schema, next)
         active.secret = database.get<StoredConfig>('plugin-config', id)?.secret
         const secret = target.secret
         delete target.secret
@@ -936,6 +943,11 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (!enabled || id === 'maa-updates') preventBusyReconfiguration(id)
       adding.add(id)
       try {
+        if (enabled && id !== 'auth') {
+          if (external.has(id) && !inspected.has(id)) await loader.import(id)
+          const schema = schemas.get(id)
+          if (schema) parseConfig(schema, await readConfig(id))
+        }
         try {
           await loader.update(entryId, { disabled: !enabled,
             ...(enabled && id === 'auth' ? { config: { username: auth.configuration().username } } : {}) })

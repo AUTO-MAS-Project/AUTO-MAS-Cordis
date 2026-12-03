@@ -146,7 +146,11 @@ export const Config = Schema.intersect([
 ])
 ```
 
-可以为字段声明默认值、说明、隐藏或禁用、折叠、正则和范围，也可以组合对象、元组、字典、数组、单选和条件分支。转换函数由后端运行。密码已有值会保存在后端，浏览器将留空视为保留。相关接口见 [Schemastery](https://github.com/shigma/schemastery) 和 [Koishi 配置构型](https://koishi.chat/zh-CN/schema/)。
+用 `.required()` 标记必填字段，用 `.default(value)` 指定留空时的默认值。两者同时声明时先填默认值，再校验。空白的必填文本仍视为缺失，`false` 与 `0` 都是有效的输入。保存配置和启动插件使用同一规则，配置无效时插件无法启动。密码已有值会保存在后端，浏览器留空会保留已有密码。
+
+第三方插件如果自带独立的 Schemastery，要把空数组或空对象用作默认值，可以直接使用 `.default([])` 或 `.default({})`。Schemastery 会为集合隐式生成相同的默认值，宿主需要保留单独 `.required()` 的含义。
+
+Schema 也支持说明、隐藏或禁用、折叠、正则和范围，以及对象、元组、字典、数组、单选和条件分支。转换函数由后端运行。相关接口见 [Schemastery](https://github.com/shigma/schemastery) 和 [Koishi 配置构型](https://koishi.chat/zh-CN/schema/)。
 
 路径可用 `Schema.string().role('path', { filters: ['.json', 'directory'], allowCreate: true })` 声明。仓库内部也提供 `server/schema.ts` 中等价的 `Schema.path()`。浏览器选择器提供文件名或目录名，控制台用名称查找 `MAS_WORK_ROOTS` 下的候选路径。确认后表单使用后端校验过的绝对路径。浏览器也可直接浏览后端目录，整个选择流程只提交路径。
 
