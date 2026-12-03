@@ -37,6 +37,7 @@ const clients = {
   games: { games: 'TargetsPage' },
   plans: { plans: 'PlansPage' },
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
+  market: { market: 'MarketPage' },
   logger: { logger: 'LoggerPage' },
   community: { community: 'CommunityPage', 'community-qr': 'CommunityQrPage', 'community-gacha': 'CommunityGachaPage',
     'community-sms': 'CommunitySmsPage', 'community-calendar': 'CommunityCalendarPage', 'community-archives': 'CommunityArchivesPage',

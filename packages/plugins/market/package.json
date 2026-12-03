@@ -1,6 +1,6 @@
 {
   "name": "@auto-mas/auto-mas-plugin-market",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -29,6 +29,9 @@
   "autoMas": {
     "id": "market",
     "abi": 1,
+    "views": [
+      "market"
+    ],
     "hostDependencies": {
       "cordis": "4.0.0-rc.13",
       "jsonc-parser": "3.3.1",
