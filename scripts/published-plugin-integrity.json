@@ -225,5 +225,6 @@
   {"id":"virtual-display","name":"@auto-mas/auto-mas-plugin-virtual-display","version":"0.1.2","integrity":"sha512-c59WECYEFRjJ3N2M2XlawfWyR3aRnrDR9RaeW2l6jU0Nm/sL92v/dXzx/l5IJK9bD8E3yKKXtnFiNAKleUhwYg=="},
   {"id":"webui","name":"@auto-mas/auto-mas-plugin-webui","version":"0.3.2","integrity":"sha512-HFoYbmeV1F9LJAZ8xgat/asRBYX3ciKQuM2/spfBzmKuE/WlKqsqXFBvlVeZkHHWGLUi0af4f0+Bf+1/lwUVYw=="},
   {"id":"whimbox","name":"@auto-mas/auto-mas-plugin-adapter-whimbox","version":"0.2.2","integrity":"sha512-PMnbyulCfizl/iicvX9+eitBYA+oH8aL0AokWywd67k0WkoN0jm5nTzj4y7P5oG0Y0ak2PY6Bl/czFKcIaSIFQ=="},
-  {"id":"zenless","name":"@auto-mas/auto-mas-plugin-adapter-zenless","version":"0.2.2","integrity":"sha512-0+bPchGowevoEfHXKU9OaxkC3Iadjplx3T6FD/0HLnzG+Gs4NCYAozMyWECXJwgNnTaQw2t6mDBdOmvtCy3VSg=="}
+  {"id":"zenless","name":"@auto-mas/auto-mas-plugin-adapter-zenless","version":"0.2.2","integrity":"sha512-0+bPchGowevoEfHXKU9OaxkC3Iadjplx3T6FD/0HLnzG+Gs4NCYAozMyWECXJwgNnTaQw2t6mDBdOmvtCy3VSg=="},
+  {"id":"auth","name":"@auto-mas/auto-mas-plugin-auth","version":"0.2.0","integrity":"sha512-/UlrsHAh3pCcerKaRvjTz5qMD+hYm08wplvxfCC6j7sywwjHiDHYMG6gK20FLY5nnw+6K0cGldS55hEEd4m4qw=="}
 ]
