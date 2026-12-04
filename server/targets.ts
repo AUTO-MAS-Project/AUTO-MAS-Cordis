@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from 'cordis'
 import { optionalText, textList } from './adapters.ts'
 import { isTcp, sameAdbEndpoint, waitReady } from './emulator-connection.ts'
-import { adbEnvironment, instanceIndex, managedEmulator, managerCommand, NativeEmulator, nativeManagerKind, type NativeInstance } from './emulator-managers.ts'
+import { adbEnvironment, instanceIndex, managedEmulator, managerCommand, NativeEmulator, nativeManagerKind, type NativeInstance, type ManagerKind } from './emulator-managers.ts'
 import { discoverEmulators, emulatorIdentity, type DiscoveredEmulator } from './emulator-discovery.ts'
 import { stopProcess, type Runner, type Script } from './execution.ts'
 import type { Feature } from './features.ts'
@@ -41,7 +41,17 @@ export type TargetHost = {
   pause(ms: number, signal: AbortSignal): Promise<void>
 }
 
+export type EmulatorDiscoveryRules = { commands: readonly string[]; roots: readonly string[] }
+export type NativeEmulatorDriver = {
+  command(value: string | undefined): string
+  manager(command: string, host: TargetHost): Pick<NativeEmulator, keyof NativeEmulator>
+  discovery: EmulatorDiscoveryRules
+  label: string
+  requiresBooted: boolean
+}
 export type MumuDriver = {
+  discovery?: EmulatorDiscoveryRules
+  label?: string
   command(value: string | undefined): string
   list(runtime: TargetHost, command: string | undefined, signal: AbortSignal): Promise<NativeInstance[]>
   prepare(emulator: EmulatorProfile, index: string, runtime: TargetHost, signal: AbortSignal, undo: Cleanup[],
@@ -272,7 +282,7 @@ function sameInstance(first: NativeInstance | undefined, second: NativeInstance)
 }
 
 async function prepareNativeEmulator(
-  emulator: EmulatorProfile, native: NativeEmulator, index: string, runtime: TargetHost, signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions,
+  emulator: EmulatorProfile, native: Pick<NativeEmulator, keyof NativeEmulator>, requiresBooted: boolean, index: string, runtime: TargetHost, signal: AbortSignal, undo: Cleanup[], options: TargetRunOptions,
 ): Promise<Connection> {
   const initial = await native.status(index, signal)
   let owned: NativeInstance | undefined
@@ -282,7 +292,7 @@ async function prepareNativeEmulator(
     // A cancelled controller must not interrupt the acknowledgement of a launch it sent.
     // Until the manager confirms it, a running instance cannot safely be considered ours.
     const seconds = Number.isInteger(emulator.timeoutSeconds) ? Math.max(1, Math.min(300, emulator.timeoutSeconds)) : 90
-    const acknowledgement = AbortSignal.timeout((native.kind === 'ldplayer' ? 8 : seconds + 10) * 1000)
+    const acknowledgement = AbortSignal.timeout((requiresBooted ? 8 : seconds + 10) * 1000)
     await native.start(index, emulator.window === true, seconds, acknowledgement)
     undo.push(async () => {
       const cleanup = AbortSignal.timeout(40000)
@@ -307,7 +317,7 @@ async function prepareNativeEmulator(
     }
     if (!current.running) return undefined
     if (!initial.running && current.pid) owned ??= current
-    if (!current.booted && native.kind === 'ldplayer') return undefined
+    if (!current.booted && requiresBooted) return undefined
     const connection = await native.connection(current, emulator.adbPath, signal)
     if (!connection) return undefined
     if (emulator.address && !sameAdbEndpoint(emulator.address, connection.address)) throw new Error('模拟器报告的 ADB 地址与配置不一致')
@@ -351,6 +361,7 @@ export class Emulators {
   private discoveries = new Map<string, { row: DiscoveredEmulator; expires: number }>()
   private readonly maintenance = new Set<string>()
   private readonly available: Set<string>
+  private readonly drivers = new Map<ManagerKind, NativeEmulatorDriver>()
   private mumu?: MumuDriver
 
   constructor(store: Store, runtime: TargetHost = host, optionalManagers = true) {
@@ -361,10 +372,26 @@ export class Emulators {
   get(id: string) { return this.store.get<EmulatorProfile>('emulators', id) }
   list() { return this.store.list<EmulatorProfile>('emulators') }
   managedBusy(profile: EmulatorProfile) { return this.maintenance.has(emulatorKey({ ...profile, instanceIndex: undefined })) }
-  supports(kind: string) { return kind === 'mumu' ? !!this.mumu : !nativeManagerKind(kind) || this.available.has(kind) }
+  supports(kind: string) { return kind === 'mumu' ? !!this.mumu : !nativeManagerKind(kind) || this.drivers.has(kind) || this.available.has(kind) }
   register(kind: string) {
     this.available.add(kind)
     return () => { this.available.delete(kind) }
+  }
+  registerNative(kind: ManagerKind, driver: NativeEmulatorDriver) {
+    if (this.drivers.has(kind)) throw new Error(`模拟器驱动已注册: ${kind}`)
+    this.drivers.set(kind, driver)
+    return () => { if (this.drivers.get(kind) === driver) this.drivers.delete(kind) }
+  }
+  requiresBooted(kind: ManagerKind) {
+    return this.drivers.get(kind)?.requiresBooted ?? (kind === 'ldplayer')
+  }
+  resolveCommand(kind: ManagerKind, value: string | undefined) {
+    return this.drivers.get(kind)?.command(value) ?? managerCommand(kind, value)
+  }
+  label(kind: string | undefined) {
+    if (kind === 'mumu') return this.mumu?.label ?? 'MuMu 多开器'
+    if (nativeManagerKind(kind)) return this.drivers.get(kind)?.label ?? (kind === 'ldplayer' ? '雷电模拟器' : 'ModAVD')
+    return '通用模拟器'
   }
   registerMumu(driver: MumuDriver) {
     if (this.mumu) throw new Error('MuMu 多开器已注册')
@@ -376,9 +403,10 @@ export class Emulators {
     return this.mumu
   }
 
-  private manager(kind: unknown, command: string | undefined) {
+  manager(kind: unknown, command: string | undefined, runtime = this.runtime) {
     if (!nativeManagerKind(kind)) throw new Error('请选择雷电或 ModAVD 管理配置')
-    return new NativeEmulator(kind, managerCommand(kind, command), this.runtime)
+    const executable = this.resolveCommand(kind, command)
+    return this.drivers.get(kind)?.manager(executable, runtime) ?? new NativeEmulator(kind, executable, runtime)
   }
 
   async discovery() {
@@ -389,7 +417,9 @@ export class Emulators {
         instanceIndex: Number(row.index), name: row.name, address: row.address,
         status: row.running ? '在线' : '已关机', version: row.version,
       }))
-    }, AbortSignal.timeout(14000))
+    }, AbortSignal.timeout(14000), {
+      mumu: this.mumu?.discovery, ldplayer: this.drivers.get('ldplayer')?.discovery, modavd: this.drivers.get('modavd')?.discovery,
+    })
     const now = Date.now()
     for (const [id, entry] of this.discoveries) if (entry.expires <= now) this.discoveries.delete(id)
     const identities = new Set(this.list().map(emulatorKey))
@@ -613,8 +643,8 @@ export class Games {
         if (nativeManagerKind(emulator.kind)) {
           const instance = selectedMumuInstance(script, emulator)
           if (instance === undefined) throw new Error('请在托管配置中选择模拟器实例')
-          const manager = new NativeEmulator(emulator.kind, managerCommand(emulator.kind, emulator.command), runtime)
-          Object.assign(target, await prepareNativeEmulator(emulator, manager, instance, runtime, signal, undo, options))
+          const manager = this.emulators.manager(emulator.kind, emulator.command, runtime)
+          Object.assign(target, await prepareNativeEmulator(emulator, manager, this.emulators.requiresBooted(emulator.kind), instance, runtime, signal, undo, options))
           return
         }
         const android = new Android(target, runtime)
@@ -817,7 +847,10 @@ function profilePanel(ctx: Context, id: 'emulators' | 'games', fields: Field[] |
   ui.panel(ctx, id, components, {
     [`${id}.list`]: () => rows().map(({ id, name, enabled, kind, address, packageName, command, gameBiz, instanceIndex }) => {
       const configuredAddress = managedEmulator(kind) ? undefined : address
-      return { id, name, enabled: enabled !== false, kind, address: configuredAddress, packageName, command, gameBiz, instanceIndex,
+      const emulators = ctx.get('mas.emulators') as Emulators | undefined
+      const driverLabel = typeof kind === 'string' && managedEmulator(kind) ? emulators?.label(kind) : undefined
+      return { id, name, enabled: enabled !== false, kind, driverLabel, managed: managedEmulator(kind),
+        managesInstances: nativeManagerKind(kind) && !!emulators?.supports(kind), address: configuredAddress, packageName, command, gameBiz, instanceIndex,
         target: kind === 'starward' ? starwardGames.find(game => game.value === gameBiz)?.label ?? gameBiz : configuredAddress || packageName || command }
     }),
     [`${id}.options`]: () => rows().filter(row => row.enabled !== false).map(row => ({ label: row.name, value: row.id })),
@@ -909,7 +942,7 @@ export function targetFeatures(): Feature[] {
           if (nativeManagerKind(kind)) {
             if (process.platform !== 'win32') throw new Error('此模拟器管理方式仅适用于 Windows')
             if (!emulators.supports(kind)) throw new Error(`请在插件市场安装并启用 emulator-${kind}`)
-            return { ...config, kind, command: managerCommand(kind, config.command), window: kind === 'modavd' && input.window === true,
+            return { ...config, kind, command: emulators.resolveCommand(kind, config.command), window: kind === 'modavd' && input.window === true,
               instanceIndex: current?.kind === kind && current.command === config.command ? current.instanceIndex : undefined }
           }
           if (kind !== 'adb') throw new Error('请选择模拟器管理方式')

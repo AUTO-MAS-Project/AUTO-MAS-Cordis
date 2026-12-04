@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { realpath, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, win32 } from 'node:path'
-import type { EmulatorProfile, TargetHost } from './targets.ts'
+import type { EmulatorProfile, TargetHost, EmulatorDiscoveryRules } from './targets.ts'
 
 type Kind = NonNullable<EmulatorProfile['kind']>
 type Installation = { path: string; source: string }
@@ -63,30 +63,35 @@ async function file(path: string) {
   }
 }
 
-async function windowsLocations(host: TargetHost, signal: AbortSignal): Promise<Installation[]> {
+async function windowsLocations(host: TargetHost, signal: AbortSignal, roots: readonly string[]): Promise<Installation[]> {
   const result = await host.command('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', collectLocations], signal)
   if (result.code) throw new Error('无法读取 Windows 模拟器安装记录')
   const found: unknown = JSON.parse(result.stdout.replace(/^\uFEFF/u, ''))
   if (!Array.isArray(found)) throw new Error('Windows 未返回有效安装记录')
   const locations = found.filter((item): item is Installation => typeof item?.path === 'string' && typeof item?.source === 'string')
   const commonRoots = [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA, process.env.SystemDrive].filter(Boolean) as string[]
-  for (const root of commonRoots) for (const name of ['MuMuPlayer', 'Netease/MuMuPlayer-12.0', 'LDPlayer', 'leidian', 'ModAVD']) {
+  for (const root of commonRoots) for (const name of roots) {
     locations.push({ path: join(root.endsWith(':') ? `${root}\\` : root, name), source: '常用安装位置' })
   }
   return locations
 }
 
-export async function discoverEmulators(host: TargetHost, drivers: Drivers, signal: AbortSignal) {
+export async function discoverEmulators(host: TargetHost, drivers: Drivers, signal: AbortSignal,
+  rules: Partial<Record<Exclude<Kind, 'adb'>, EmulatorDiscoveryRules | undefined>> = {}) {
   const rows = new Map<string, DiscoveredEmulator>()
   const warnings: string[] = []
   const installed = new Map<string, { kind: Exclude<Kind, 'adb'>; command: string; source: string }>()
   if (host.platform === 'win32') {
     try {
-      for (const location of await windowsLocations(host, signal)) {
+      const roots = new Set([
+        ...rules.mumu?.roots ?? ['MuMuPlayer', 'Netease/MuMuPlayer-12.0'],
+        ...rules.ldplayer?.roots ?? ['LDPlayer', 'leidian'], ...rules.modavd?.roots ?? ['ModAVD'],
+      ])
+      for (const location of await windowsLocations(host, signal, [...roots])) {
         const path = location.path.trim().replace(/^"|"$/gu, '')
         if (!isAbsolute(path)) continue
         for (const [kind, children] of Object.entries(knownCommands) as [Exclude<Kind, 'adb'>, readonly string[]][]) {
-          const paths = kind === 'modavd' && win32.basename(path).toLowerCase() === 'tools' ? ['modavd.exe'] : children
+          const paths = kind === 'modavd' && win32.basename(path).toLowerCase() === 'tools' ? ['modavd.exe'] : rules[kind]?.commands ?? children
           for (const child of paths) {
             const command = await file(join(path, child))
             if (command) installed.set(emulatorIdentity({ kind, command }), { kind, command, source: location.source })

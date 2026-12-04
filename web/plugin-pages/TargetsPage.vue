@@ -17,6 +17,9 @@ type TargetEntry = {
   target?: string
   kind?: 'adb' | 'mumu' | 'ldplayer' | 'modavd' | 'desktop' | 'starward'
   address?: string
+  driverLabel?: string
+  managed?: boolean
+  managesInstances?: boolean
   gameBiz?: string
   packageName?: string
   command?: string
@@ -49,9 +52,7 @@ const entries = computed(() => {
 
 function mode(entry: TargetEntry) {
   if (emulator.value) {
-    if (entry.kind === 'mumu') return 'MuMu 多开器'
-    if (entry.kind === 'ldplayer') return '雷电模拟器'
-    if (entry.kind === 'modavd') return 'ModAVD'
+    if (entry.driverLabel) return entry.driverLabel
     return '通用模拟器'
   }
   if (entry.kind === 'starward') return 'Starward'
@@ -59,7 +60,7 @@ function mode(entry: TargetEntry) {
 }
 
 function primaryFact(entry: TargetEntry) {
-  if (entry.kind && ['mumu', 'ldplayer', 'modavd'].includes(entry.kind)) {
+  if (entry.managed) {
     return { label: entry.instanceIndex === undefined ? '管理程序' : `管理程序 · 默认实例 ${entry.instanceIndex}`, value: entry.command }
   }
   if (entry.kind === 'starward') return { label: '游戏及区服', value: entry.target }
@@ -137,7 +138,7 @@ async function discovered() {
           :disabled="!!busy" :loading="busy === entry.id && !removalOpen"
           @change="value => typeof value === 'boolean' && update(entry, { value })" />
         <div class="management-actions target-actions">
-          <el-button v-if="entry.kind === 'ldplayer' || entry.kind === 'modavd'" size="small" @click="managing = entry">管理实例</el-button>
+          <el-button v-if="entry.managesInstances" size="small" @click="managing = entry">管理实例</el-button>
           <el-button tag="a" size="small" :href="editHref(entry)">编辑</el-button>
           <el-button size="small" type="danger" plain :disabled="!!busy" @click="requestRemoval(entry)">删除</el-button>
         </div>
