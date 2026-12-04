@@ -9,19 +9,18 @@ type Credentials = Row & { username: string; salt: string; verifier: string; sch
 type UserCredentials = Credentials & { enabled: boolean }
 type Attempt = { count: number; until: number }
 type LoginAttempt = { key: string; credentials?: Credentials } | { retryAfter: number }
-type Session = { entry: AuthEntry; expiry: number; userId?: string }
+type Session = { expiry: number; userId?: string }
 type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
-type AuthOptions = { token?: string; secure?: boolean; changed?: () => void; now?: () => number }
+type AuthOptions = { token?: string; secure?: boolean; requireCredentials?: boolean; changed?: () => void; now?: () => number }
 type AuthStorage = { database: MasDatabase; credentials?: Credentials; users: Map<string, UserCredentials> }
 
-export type AuthEntry = 'default' | 'browser'
 export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
 export type AuthAccount = { id: string; username: string; enabled: boolean }
 export type AuthStatus = { required: boolean; authenticated: boolean; methods: { password: boolean; token: boolean } }
 
 export const primaryAccountId = 'credentials'
 const userCollection = 'auth-users'
-const cookieNames = { default: 'mas_session', browser: 'mas_browser_session' }
+const cookieName = 'mas_session'
 const SESSION_SECONDS = 12 * 60 * 60
 const SESSION_LIMIT = 512
 const ATTEMPT_WINDOW = 60_000
@@ -82,8 +81,8 @@ function publicAccount({ id, username, enabled }: UserCredentials): AuthAccount 
   return { id, username, enabled }
 }
 
-function sessionKey(request: RequestAuth, entry: AuthEntry) {
-  const prefix = `${cookieNames[entry]}=`
+function sessionKey(request: RequestAuth) {
+  const prefix = `${cookieName}=`
   const value = request.headers.cookie?.split(';').map(item => item.trim()).find(item => item.startsWith(prefix))?.slice(prefix.length)
   return value && /^[\w-]{43}$/u.test(value) ? digest(value).toString('hex') : undefined
 }
@@ -109,6 +108,7 @@ export class WebAuth {
   constructor(privateStore: Store, options: AuthOptions = {}, storage?: AuthStorage) {
     this.store = privateStore
     this.secure = !!options.secure
+    this.requireCredentials = !!options.requireCredentials
     this.changed = options.changed ?? (() => {})
     this.now = options.now ?? Date.now
     this.tokenDigest = options.token ? digest(options.token) : undefined
@@ -120,6 +120,7 @@ export class WebAuth {
   private readonly store: Store
   private readonly storage?: AuthStorage
   private readonly secure: boolean
+  private readonly requireCredentials: boolean
   private readonly changed: () => void
   private readonly now: () => number
 
@@ -288,59 +289,57 @@ export class WebAuth {
     return !!this.tokenDigest && timingSafeEqual(digest(candidate), this.tokenDigest)
   }
 
-  private session(request: RequestAuth, entry: AuthEntry): Session | undefined {
-    const key = sessionKey(request, entry)
+  private session(request: RequestAuth): Session | undefined {
+    const key = sessionKey(request)
     const session = key ? this.sessions.get(key) : undefined
-    if (!key || !session || session.entry !== entry) return
+    if (!key || !session) return
     if (session.expiry <= this.now()) { this.sessions.delete(key); return }
     return session
   }
 
-  sessionExpiry(request: RequestAuth, entry: AuthEntry = 'default') {
-    if (entry === 'default' && this.bearer(request)) return undefined
-    return this.session(request, entry)?.expiry
+  sessionExpiry(request: RequestAuth, passwordOnly = false) {
+    if (!passwordOnly && this.bearer(request)) return undefined
+    return this.session(request)?.expiry
   }
 
-  identity(request: RequestAuth, entry: AuthEntry = 'default'): AuthIdentity | undefined {
-    if (entry === 'browser' && !this.enabled) return
-    if (entry === 'default' && ((!this.enabled && !this.tokenDigest) || this.bearer(request))) return { kind: 'trusted' }
-    const session = this.session(request, entry)
+  identity(request: RequestAuth, passwordOnly = false): AuthIdentity | undefined {
+    if (passwordOnly && !this.enabled) return
+    if (!passwordOnly && (this.bearer(request) || !this.requireCredentials && !this.enabled && !this.tokenDigest)) return { kind: 'trusted' }
+    const session = this.session(request)
     if (!session) return
     const { userId } = session
-    if (userId === undefined) return entry === 'default' ? { kind: 'trusted' } : undefined
-    if (entry === 'default' && userId !== primaryAccountId) return
+    if (userId === undefined) return passwordOnly ? undefined : { kind: 'trusted' }
     const account = this.account(userId)
     if (account?.enabled) return { kind: 'account', userId, username: account.username }
   }
 
-  authenticated(request: RequestAuth, entry: AuthEntry = 'default') {
-    return this.identity(request, entry) !== undefined
+  authenticated(request: RequestAuth, passwordOnly = false) {
+    return this.identity(request, passwordOnly) !== undefined
   }
 
-  status(request: RequestAuth, entry: AuthEntry = 'default'): AuthStatus {
-    const token = entry === 'default' && !!this.tokenDigest
-    return { required: entry === 'browser' || this.enabled || token, authenticated: this.authenticated(request, entry),
+  status(request: RequestAuth, passwordOnly = false): AuthStatus {
+    const token = !passwordOnly && !!this.tokenDigest
+    return { required: passwordOnly || this.requireCredentials || this.enabled || token, authenticated: this.authenticated(request, passwordOnly),
       methods: { password: this.enabled, token: !this.enabled && token } }
   }
 
-  private cookie(entry: AuthEntry, value: string, time: number) {
-    return `${cookieNames[entry]}=${value}; Path=/; Max-Age=${time}; HttpOnly; SameSite=Strict${entry === 'browser' || this.secure ? '; Secure' : ''}`
+  private cookie(value: string, time: number, passwordOnly: boolean) {
+    return `${cookieName}=${value}; Path=/; Max-Age=${time}; HttpOnly; SameSite=Strict${passwordOnly || this.secure ? '; Secure' : ''}`
   }
 
-  private beginAttempt(request: RequestAuth, entry: AuthEntry, username?: string): LoginAttempt {
+  private beginAttempt(request: RequestAuth, passwordOnly: boolean, username?: string): LoginAttempt {
     if (this.verifying >= 4) return { retryAfter: 1 }
     const now = this.now()
     for (const [key, attempt] of this.attempts) if (attempt.until <= now) this.attempts.delete(key)
     if (this.globalAttempts.until <= now) this.globalAttempts = { count: 0, until: now + ATTEMPT_WINDOW }
     if (this.globalAttempts.count >= GLOBAL_ATTEMPTS) return { retryAfter: Math.ceil((this.globalAttempts.until - now) / 1000) }
-    const key = entry === 'default' ? `address:${request.socket.remoteAddress ?? 'unknown'}`
-      : username ? `browser:account:${username}` : 'browser:invalid'
+    const key = passwordOnly ? `proxy-account:${username ?? ''}` : `address:${request.socket.remoteAddress ?? 'unknown'}`
     const attempt = this.attempts.get(key) ?? { count: 0, until: now + ATTEMPT_WINDOW }
     if (attempt.count >= LOCAL_ATTEMPTS) return { retryAfter: Math.ceil((attempt.until - now) / 1000) }
     this.attempts.set(key, { ...attempt, count: attempt.count + 1 })
     this.globalAttempts.count++
     const primary = this.enabled && username && this.credentials?.username === username ? this.credentials : undefined
-    const user = this.enabled && entry === 'browser' && username && !primary ? this.userByName(username) : undefined
+    const user = this.enabled && username && !primary ? this.userByName(username) : undefined
     return { key, credentials: primary ?? (user?.enabled === true && validCredentials(user) ? user : undefined) }
   }
 
@@ -355,9 +354,9 @@ export class WebAuth {
     } finally { this.verifying-- }
   }
 
-  async login(request: RequestAuth, input: unknown, entry: AuthEntry = 'default'): Promise<LoginResult> {
+  async login(request: RequestAuth, input: unknown, passwordOnly = false): Promise<LoginResult> {
     const { username, password, token } = strings(input)
-    const attempt = this.beginAttempt(request, entry, normalizedUsername(username))
+    const attempt = this.beginAttempt(request, passwordOnly, normalizedUsername(username))
     if ('retryAfter' in attempt) return { status: 429, retryAfter: attempt.retryAfter }
     const generation = this.generation
     let identity: AuthIdentity | undefined
@@ -366,25 +365,25 @@ export class WebAuth {
       if (verified && verified.revision === this.accountRevisions.get(verified.credentials.id)) {
         identity = { kind: 'account', userId: verified.credentials.id, username: verified.credentials.username }
       }
-    } else if (entry === 'default' && !this.enabled && typeof token === 'string' && token.length <= 8192 && this.validToken(token)) {
+    } else if (!passwordOnly && !this.enabled && typeof token === 'string' && token.length <= 8192 && this.validToken(token)) {
       identity = { kind: 'trusted' }
     }
     if (!identity || generation !== this.generation) return { status: 401 }
     this.attempts.delete(attempt.key)
-    const replaced = sessionKey(request, entry)
-    let revoked = !!replaced && this.sessions.get(replaced)?.entry === entry && this.sessions.delete(replaced)
+    const replaced = sessionKey(request)
+    let revoked = !!replaced && this.sessions.delete(replaced)
     for (const [key, existing] of this.sessions) if (existing.expiry <= this.now()) this.sessions.delete(key)
     if (this.sessions.size >= SESSION_LIMIT) revoked = this.sessions.delete(this.sessions.keys().next().value!) || revoked
     const session = randomBytes(32).toString('base64url')
-    this.sessions.set(digest(session).toString('hex'), { entry, expiry: this.now() + SESSION_SECONDS * 1000,
+    this.sessions.set(digest(session).toString('hex'), { expiry: this.now() + SESSION_SECONDS * 1000,
       userId: identity.kind === 'account' ? identity.userId : undefined })
     if (revoked) this.changed()
-    return { status: 200, cookie: this.cookie(entry, session, SESSION_SECONDS), identity }
+    return { status: 200, cookie: this.cookie(session, SESSION_SECONDS, passwordOnly), identity }
   }
 
-  logout(request: RequestAuth, entry: AuthEntry = 'default') {
-    const key = sessionKey(request, entry)
-    if (key && this.sessions.get(key)?.entry === entry && this.sessions.delete(key)) this.changed()
-    return this.cookie(entry, '', 0)
+  logout(request: RequestAuth, passwordOnly = false) {
+    const key = sessionKey(request)
+    if (key && this.sessions.delete(key)) this.changed()
+    return this.cookie('', 0, passwordOnly)
   }
 }

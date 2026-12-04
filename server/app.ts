@@ -24,11 +24,9 @@ import type { SettingsService } from './settings.ts'
 import { themeAssetPrefix, type ThemeService } from './theme.ts'
 import { CredentialVault, type EncryptedCredential } from './community/vault.ts'
 import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema, publicConfig, type SchemaNode, type Schema } from './schema.ts'
-import { primaryAccountId, WebAuth, type AuthEntry, type AuthIdentity } from './auth.ts'
+import { primaryAccountId, WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
 import { registerAccess } from './access-plugin.ts'
-import { BrowserAccessListener } from './browser-access.ts'
-import { registerBrowserAccessSettings } from './browser-access-settings.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
 import { listWorkspacePlugins, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
@@ -73,7 +71,7 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
 }
 
 type SetupAssets = { yaml: string; lock: SetupLockEntry[]; agreement?: string }
-type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; token?: string; remote?: boolean; headless?: boolean;
+type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; webOrigin?: string; token?: string; remote?: boolean; headless?: boolean;
   hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost;
   setupAssets?: SetupAssets; sourceSetup?: boolean; listenerSource?: string; primaryServer?: Server;
   startupSignal?: AbortSignal; storageProgress?: (status: StorageStatus) => void }
@@ -96,8 +94,14 @@ function setupPlatformIssue(id: string, desktopHost?: DesktopHost) {
   if (id === 'notification-windows' && (process.platform !== 'win32' || !desktopHost?.notify)) return '此插件需要 Windows 桌面客户端启动后端'
 }
 
+function httpsOrigin(value: unknown) {
+  const url = typeof value === 'string' && URL.parse(value)
+  if (url && url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) return url
+}
+
 export async function createApp(options: AppOptions) {
   if (options.remote && !options.token) throw new Error('远程访问需要 MAS_TOKEN')
+  if (options.webOrigin && !httpsOrigin(options.webOrigin)) throw new Error('MAS_WEB_ORIGIN 必须是 HTTPS 源地址')
   const storage = await startStorage(options.dataDir, status => {
     if (status.message) console.info(`[storage] ${status.message}`)
     if (status.confirmOverwrite) console.info(`[storage] confirmOverwrite=${status.confirmOverwrite}`)
@@ -114,50 +118,46 @@ export async function createApp(options: AppOptions) {
 
 async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions) {
   const { legacy: database, fresh } = storage
+  const previousBrowser = database.get<Row & { enabled?: boolean; origin?: string }>('webui', 'browser-access')
+  const webOrigin = httpsOrigin(options.webOrigin ?? (previousBrowser?.enabled ? previousBrowser.origin : undefined))
+  const viaHttpsProxy = (request: IncomingMessage) => !!webOrigin && request.headers.host?.toLowerCase() === webOrigin.host
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
   if (options.loaderLogs || options.logWebAddress || hmrCapable) {
     await context.use(LoaderConsoleExporter, options.loaderLogs ? {} : { levels: { loader: -1 } })
   }
   const ws = new WebSocketServer({ noServer: true, maxPayload: 16384 })
   const socketRequests = new WeakMap<WebSocket, IncomingMessage>()
-  const socketListeners = new WeakMap<WebSocket, { server: Server; entry: AuthEntry }>()
-  let browserAccess: BrowserAccessListener | undefined
   const getAccess = () => context.get('mas.access') as AccessService | undefined
   const closeAuthSocket = (client: WebSocket) => {
     if (client.readyState !== WebSocket.OPEN) return
     client.send(JSON.stringify({ type: 'auth-changed' }))
     client.close(4001, 'Authentication changed')
   }
-  const refreshBrowserAccess = () => {
-    void browserAccess?.reconcile().catch(() => context.logger('webui').warn('无法刷新浏览器监听状态'))
-  }
-  const auth = await WebAuth.load(database, storage.orm, { token: options.token, secure: options.remote,
+  const auth = await WebAuth.load(database, storage.orm, { token: options.token, secure: options.remote, requireCredentials: !!webOrigin,
     changed: () => {
       for (const client of ws.clients) closeAuthSocket(client)
-      refreshBrowserAccess()
     } })
   const authEnabled = (await storage.orm.get('plugins', 'auth'))?.enabled === true
   if (authEnabled && !auth.configuration().configured) {
     throw new Error('控制台认证已启用，但保存的凭据无法读取。请从备份恢复认证配置。')
   }
   auth.setEnabled(authEnabled)
-  function principalFor(identity: AuthIdentity | undefined, entry: AuthEntry): AccessPrincipal | undefined {
-    const access = getAccess()
-    if (access) return access.principal(identity)
-    if (entry !== 'default' || !identity) return
+  function principalFor(identity: AuthIdentity | undefined): AccessPrincipal | undefined {
+    if (!identity) return
     if (identity.kind === 'trusted') return { role: 'admin' }
     if (identity.userId === primaryAccountId) {
       return { role: 'admin', userId: identity.userId, username: identity.username }
     }
+    if (getUI()?.supportsDelegatedAccess) return getAccess()?.principal(identity)
   }
-  function requestAccess(request: IncomingMessage, entry: AuthEntry): UiAccess | undefined {
+  function requestAccess(request: IncomingMessage): UiAccess | undefined {
     const access = getAccess()
-    const actor = principalFor(auth.identity(request, entry), entry)
+    const actor = principalFor(auth.identity(request, viaHttpsProxy(request)))
     if (actor) return { actor, allows: requirement => access?.allows(actor, requirement) ?? actor.role === 'admin' }
   }
-  function authStatus(request: IncomingMessage, entry: AuthEntry, identity = auth.identity(request, entry)) {
-    const principal = principalFor(identity, entry)
-    return { ...auth.status(request, entry), authenticated: !!principal, ...(entry === 'browser' && { principal }) }
+  function authStatus(request: IncomingMessage, identity = auth.identity(request, viaHttpsProxy(request))) {
+    const principal = principalFor(identity)
+    return { ...auth.status(request, viaHttpsProxy(request)), authenticated: !!principal, ...(identity?.kind === 'account' && { principal }) }
   }
   let eventTimer: ReturnType<typeof setTimeout> | undefined
   let logEventTimer: ReturnType<typeof setTimeout> | undefined
@@ -166,8 +166,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   const broadcast = (data: string) => {
     for (const client of ws.clients) {
       const request = socketRequests.get(client)
-      const listener = socketListeners.get(client)
-      if (!request || !listener || requestAccess(request, listener.entry)?.actor.role !== 'admin') closeAuthSocket(client)
+      if (!request || requestAccess(request)?.actor.role !== 'admin') closeAuthSocket(client)
       else if (client.readyState === WebSocket.OPEN && client.bufferedAmount < 65536) client.send(data)
     }
   }
@@ -179,7 +178,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }, 125)
     eventTimer.unref()
   }
-  registerAccess(context, publish, refreshBrowserAccess)
+  registerAccess(context, publish)
   const publishLogs = () => {
     if (!publishing || logEventTimer || !ws.clients.size) return
     logEventTimer = setTimeout(() => {
@@ -1024,18 +1023,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   setup?.reconcile()
   const root = options.webDir || builtins.webRoot() || fileURLToPath(new URL('../dist/web/', import.meta.url))
   const loopback = new Set(['localhost', '127.0.0.1', '[::1]'])
-  const browserReadiness = () => {
-    if (!publishing || !auth.isEnabled() || !getAccess()) return false
-    return getUI()?.supportsDelegatedAccess === true || '当前 WebUI 插件版本不支持账号与权限，请升级后重试'
-  }
-  function sameOrigin(request: IncomingMessage, browserOrigin?: string): boolean {
+  function sameOrigin(request: IncomingMessage): boolean {
     try {
       const host = request.headers.host
       if (!host) return false
       const origin = request.headers.origin
-      if (browserOrigin) {
-        return host.toLowerCase() === new URL(browserOrigin).host && (!origin || new URL(origin).origin === browserOrigin)
-      }
+      if (viaHttpsProxy(request)) return !origin || new URL(origin).origin === webOrigin?.origin
       if (!options.remote && !loopback.has(new URL(`http://${host}`).hostname)) return false
       if (!origin) return true
       const address = new URL(origin)
@@ -1043,43 +1036,47 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     } catch { return false }
   }
 
-  async function handle(request: IncomingMessage, response: ServerResponse, entry: AuthEntry, browserOrigin: string | undefined, accepting: () => boolean) {
-    if (!sameOrigin(request, browserOrigin)) return json(response, 403, { error: '来源地址无权访问' })
-    const unavailable = () => json(response, 503, { error: '浏览器访问尚未就绪' })
+  async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (!sameOrigin(request)) return json(response, 403, { error: '来源地址无权访问' })
+    const passwordOnly = viaHttpsProxy(request)
+    const accepting = () => publishing && (!passwordOnly || auth.isEnabled())
+    const unavailable = () => json(response, 503, { error: '控制台访问尚未就绪' })
     if (!accepting()) return unavailable()
     const url = new URL(request.url || '/', 'http://mas.local')
     const method = request.method
     if (method === 'GET' && url.pathname === '/health') return json(response, 200, { ok: true })
     if (!options.headless && url.pathname === '/api/auth') {
-      if (method === 'GET') return json(response, 200, authStatus(request, entry))
+      if (method === 'GET') return json(response, 200, authStatus(request))
       if (method !== 'POST') {
         response.setHeader('allow', 'GET, POST')
         return json(response, 405, { error: '仅支持 GET 和 POST' })
       }
       const input = await body(request)
       if (!accepting()) return unavailable()
-      const result = await auth.login(request, input, entry)
+      const result = await auth.login(request, input, passwordOnly)
       if (!accepting()) return unavailable()
       if (result.status === 429) {
         response.setHeader('retry-after', String(result.retryAfter))
         return json(response, 429, { error: '登录尝试次数过多，请稍后重试' })
       }
       if (result.status === 401) return json(response, 401, { error: '凭据无效' })
+      const status = authStatus(request, result.identity)
+      if (!status.authenticated) return json(response, 503, { error: '当前 WebUI 未提供普通账号访问能力' })
       response.setHeader('set-cookie', result.cookie)
-      return json(response, 200, authStatus(request, entry, result.identity))
+      return json(response, 200, status)
     }
     if (!options.headless && url.pathname === '/api/auth/logout') {
       if (method !== 'POST') {
         response.setHeader('allow', 'POST')
         return json(response, 405, { error: '仅支持 POST' })
       }
-      response.setHeader('set-cookie', auth.logout(request, entry))
-      return json(response, 200, authStatus(request, entry))
+      response.setHeader('set-cookie', auth.logout(request, passwordOnly))
+      return json(response, 200, authStatus(request))
     }
     const registry = getUI()
     const extension = registry?.routes.get(url.pathname)
     if (extension) {
-      const access = requestAccess(request, entry)
+      const access = requestAccess(request)
       if (!access) return json(response, 401, { error: '请先登录' })
       if (method !== 'POST') {
         response.setHeader('allow', 'POST')
@@ -1087,7 +1084,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       }
       const input = await body(request)
       if (!accepting()) return unavailable()
-      const current = requestAccess(request, entry)
+      const current = requestAccess(request)
       if (!current) return json(response, 401, { error: '请先登录' })
       if (current.actor.role !== 'admin' && !registry.allowsRoute(current, url.pathname, input)) {
         return json(response, 403, { error: '无权访问此接口' })
@@ -1097,7 +1094,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     if (options.headless) return json(response, 404, { error: 'Web 控制台已停用' })
     if (url.pathname.startsWith('/api/')) {
-      const access = requestAccess(request, entry)
+      const access = requestAccess(request)
       if (!access) return json(response, 401, { error: '请先登录' })
       const admin = access.actor.role === 'admin'
       const ui = registry
@@ -1159,7 +1156,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (typeof id !== 'string' || !input || typeof input !== 'object' || Array.isArray(input)) return json(response, 400, { error: '查询或操作格式无效' })
         const mutation = url.pathname.endsWith('/actions')
         const action = (mutation ? ui.actions : ui.queries).get(id)
-        const current = requestAccess(request, entry)
+        const current = requestAccess(request)
         if (!current) return json(response, 401, { error: '请先登录' })
         if (current.actor.role !== 'admin' && (!action || !ui.allowsHandler(current, mutation, id, input as Input))) {
           return json(response, 403, { error: '无权执行此操作' })
@@ -1167,7 +1164,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         if (!action) return json(response, 404, { error: '当前插件未注册此操作' })
         const isCurrent = () => {
           if (!accepting()) return false
-          const actor = requestAccess(request, entry)?.actor
+          const actor = requestAccess(request)?.actor
           return actor?.role === current.actor.role && actor.userId === current.actor.userId
         }
         const data = await action(input as Input, current.actor, isCurrent)
@@ -1182,14 +1179,14 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const inside = relative(root, file)
     if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return json(response, 403, { error: '路径无权访问' })
     if (pathname === '/' || !extname(pathname)) file = resolve(root, 'index.html')
-    if (entry === 'browser') {
+    const admin = requestAccess(request)?.actor.role === 'admin'
+    if (passwordOnly || !admin) {
       const [webRoot, requested] = await Promise.all([realpath(root).catch(() => undefined), realpath(file).catch(() => undefined)])
       if (!webRoot || !requested) return json(response, 404, { error: '页面资源不存在' })
       const path = relative(webRoot, requested).split(sep).join('/')
       const extension = extname(path).toLowerCase()
       const shell = path === 'index.html' || path === 'masc-avatar.jpg'
         || (path.startsWith('assets/') && extension !== '.html' && Object.hasOwn(mime, extension))
-      const admin = requestAccess(request, entry)?.actor.role === 'admin'
       const adminResource = admin && path !== '..' && !path.startsWith('../') && !isAbsolute(path)
         && (path.startsWith('blockly-media/') || ['community-sms-verification.js', 'miyoushe-verification.js',
           'kuro-verification.html', 'jiaojiaojiao-verification.html', 'miyoushe-verification.html'].includes(path))
@@ -1211,40 +1208,34 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     createReadStream(file).on('error', error => response.destroy(error)).pipe(response)
   }
 
-  function createListener(entry: AuthEntry, browserOrigin?: string, existing?: Server) {
-    const accepting = () => entry === 'default' || (server.listening && browserReadiness() === true)
-    const server = existing ?? createServer()
-    if (existing) existing.removeAllListeners('request')
-    server.on('request', (request, response) => {
-      void handle(request, response, entry, browserOrigin, accepting).catch(error => {
-        if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error) })
-        else response.destroy()
-      })
+  const server = options.primaryServer ?? createServer()
+  options.primaryServer?.removeAllListeners('request')
+  server.on('request', (request, response) => {
+    void handle(request, response).catch(error => {
+      if (!response.headersSent && !response.destroyed) json(response, 400, { error: error instanceof Error ? error.message : String(error) })
+      else response.destroy()
     })
-    server.on('upgrade', (request, socket, head) => {
-      if (options.headless || request.url !== `${api}/events` || !sameOrigin(request, browserOrigin)
-        || !accepting() || requestAccess(request, entry)?.actor.role !== 'admin') {
-        socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
-        return
+  })
+  server.on('upgrade', (request, socket, head) => {
+    if (options.headless || !publishing || request.url !== `${api}/events` || !sameOrigin(request)
+      || requestAccess(request)?.actor.role !== 'admin') {
+      socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+      return
+    }
+    ws.handleUpgrade(request, socket, head, client => {
+      socketRequests.set(client, request)
+      const expiry = auth.sessionExpiry(request, viaHttpsProxy(request))
+      if (expiry !== undefined) {
+        const timer = setTimeout(() => {
+          if (!requestAccess(request)) closeAuthSocket(client)
+        }, Math.max(0, expiry - Date.now()))
+        timer.unref()
+        client.once('close', () => clearTimeout(timer))
       }
-      ws.handleUpgrade(request, socket, head, client => {
-        socketRequests.set(client, request)
-        socketListeners.set(client, { server, entry })
-        const expiry = auth.sessionExpiry(request, entry)
-        if (expiry !== undefined) {
-          const timer = setTimeout(() => {
-            if (!auth.authenticated(request, entry)) closeAuthSocket(client)
-          }, Math.max(0, expiry - Date.now()))
-          timer.unref()
-          client.once('close', () => clearTimeout(timer))
-        }
-        client.send(JSON.stringify({ type: 'snapshot', revision }))
-      })
+      client.send(JSON.stringify({ type: 'snapshot', revision }))
     })
-    return server
-  }
+  })
 
-  const server = createListener('default', undefined, options.primaryServer)
   const announceAddress = () => {
     const address = server.address()
     if (address && typeof address !== 'string') context.emit('mas/web-listening', address)
@@ -1253,19 +1244,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     if (server.listening) announceAddress()
     else server.on('listening', announceAddress)
   }
-  if (options.desktopHost && !options.headless) {
-    const access = new BrowserAccessListener(database, browserReadiness, origin => createListener('browser', origin), server => {
-      for (const client of ws.clients) if (socketListeners.get(client)?.server === server) client.terminate()
-    })
-    browserAccess = access
-    context.inject(['mas.settings', 'mas.ui'], ctx => registerBrowserAccessSettings(ctx, access))
-    await access.reconcile()
-  }
-
   let closing: Promise<void> | undefined
   const close = () => closing ??= (async () => {
     publishing = false
-    const browserClosing = browserAccess?.close()
     clearTimeout(eventTimer)
     clearTimeout(logEventTimer)
     clearTimeout(restartLease)
@@ -1282,7 +1263,6 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     ws.close()
     await Promise.all([
       scheduler?.close(), workflow?.close(), runner?.close(),
-      browserClosing,
       new Promise<void>(resolve => server.close(() => resolve())),
     ])
     try {

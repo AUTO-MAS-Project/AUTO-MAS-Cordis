@@ -126,11 +126,11 @@ npm start
 
 ## 远程访问与安全
 
-默认只监听本机 `127.0.0.1:5141`。如需从其他设备访问：
+Runtime 默认只监听本机 `127.0.0.1:5141`，Desktop 托管的实例默认使用空闲的回环端口。
 
-- 设置环境变量 `MAS_HOST=0.0.0.0` 并**必须**同时设置 `MAS_TOKEN=<访问令牌>`；
-- 或在「插件配置」中启用「账号认证」插件，使用用户名和密码登录；
-- 公网访问请放在 HTTPS 反向代理之后，并转发 WebSocket（`/api/ui/v1/events`）。
+- 在「插件配置」启用控制台认证后，管理员和普通用户可以从同一个 Runtime 地址登录。
+- 通过 HTTPS 反代访问时，用 `MAS_PORT` 固定 Runtime 的端口，用 `MAS_WEB_ORIGIN` 设置 HTTPS 地址。反代保留 `Host` 并转发 WebSocket（`/api/ui/v1/events`）。
+- 如需直接绑定非回环地址，设置 `MAS_HOST` 并同时设置 `MAS_TOKEN`。
 
 > [!WARNING]
 > AUTO-MASC 能在运行它的电脑上启动程序、浏览目录和控制设备。请勿在未设置认证的情况下暴露到局域网或公网，也只安装你信任的插件。
@@ -141,6 +141,7 @@ npm start
 | --- | --- |
 | `MAS_HOST` / `MAS_PORT` | 监听地址和端口，默认 `127.0.0.1` / `5141` |
 | `MAS_TOKEN` | Web 访问令牌，非本机监听时必填 |
+| `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址 |
 | `MAS_DATA_DIR` | 数据目录，默认 `~/.cordis-mas` |
 | `MAS_WORK_ROOTS` | 允许在界面中浏览的目录列表 |
 | `MAS_HEADLESS=1` | 只运行后台调度，不提供 Web 界面 |

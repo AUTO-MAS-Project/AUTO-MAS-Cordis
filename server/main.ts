@@ -45,6 +45,7 @@ try {
   app = await createApp({
     dataDir: resolve(process.env.MAS_DATA_DIR || resolve(homedir(), '.cordis-mas')),
     webDir: process.env.MAS_WEB_DIR,
+    webOrigin: process.env.MAS_WEB_ORIGIN,
     token,
     desktopHost,
     primaryServer: startup?.server,

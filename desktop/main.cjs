@@ -40,7 +40,7 @@ const capabilities = createDesktopCapabilities({
 function startBackend() {
   return new Promise((resolve, reject) => {
     const cwd = app.isPackaged ? process.resourcesPath : projectRoot
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_HOST: '127.0.0.1', MAS_PORT: '0', MAS_TOKEN: token,
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_HOST: '127.0.0.1', MAS_PORT: process.env.MAS_PORT || '0', MAS_TOKEN: token,
       MAS_HEADLESS: '0', MAS_MANAGED_DESKTOP: '1' }
     if (app.isPackaged) delete env.MAS_WEB_DIR
     const entry = app.isPackaged ? join(projectRoot, 'dist', 'release', 'server', 'main.js') : join(projectRoot, 'server', 'main.ts')
