@@ -28,7 +28,8 @@ const pageView = computed(() => currentPage.value?.view ? pluginViews.get(curren
 const parentRoute = ref<Page>()
 const location = ref(new URL(window.location.href))
 const selectedPlugin = computed(() => location.value.searchParams.get('plugin') ?? undefined)
-const navigationPages = computed(() => pages.value.filter(page => page.nav !== false))
+const navigationPages = computed(() => pages.value.filter(page =>
+  page.nav !== false && (page.id !== 'my-hosted' || delegated.value)))
 const dashboard = computed(() => currentPage.value?.id === 'dashboard')
 const homePage = computed(() => navigationPages.value.find(page => page.id === (delegated.value ? 'my-hosted' : 'dashboard')) ?? navigationPages.value[0])
 const legacyPluginForms = new Set(['plugins.workspace-register', 'plugins.install', 'plugins.uninstall'])
