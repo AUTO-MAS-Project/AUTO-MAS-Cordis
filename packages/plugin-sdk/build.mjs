@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -12,7 +12,7 @@ const manifest = JSON.parse(await readFile(join(sdk, 'package.json'), 'utf8'))
 const serverEntries = Object.keys(manifest.exports).filter(name => name.startsWith('./server/'))
 const options = {
   target: ts.ScriptTarget.ES2024, module: ts.ModuleKind.NodeNext, moduleResolution: ts.ModuleResolutionKind.NodeNext,
-  declaration: true, emitDeclarationOnly: true, skipLibCheck: true, strict: true, types: ['node'],
+  declaration: true, emitDeclarationOnly: true, newLine: ts.NewLineKind.LineFeed, skipLibCheck: true, strict: true, types: ['node'],
   allowImportingTsExtensions: true, rewriteRelativeImportExtensions: true,
   rootDir: root, outDir: join(dist, 'types'),
 }
@@ -28,7 +28,7 @@ async function copyBrowser(file) {
   browserFiles.add(file)
   if (!file.startsWith(join(root, 'web') + '/') && !file.startsWith(join(root, 'web') + '\\')) return
   const source = await readFile(file, 'utf8')
-  const publicSource = source.replace(/(['"])\.\.\/server\/(schema|ui)\1/gu, "'@auto-mas/plugin-sdk/server/$2'")
+  const publicSource = source.replace(/\r\n/gu, '\n').replace(/(['"])\.\.\/server\/(schema|ui)\1/gu, "'@auto-mas/plugin-sdk/server/$2'")
   await write(join(dist, relative(root, file)), publicSource)
   // Vue SFCs can contain CSS @imports and Vite worker imports in addition to script imports.
   for (const [, specifier] of source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|@import\s*)['"](\.[^'"]+)['"]/gu)) {
@@ -58,4 +58,4 @@ await build({ root, configFile: false, publicDir: false, logLevel: 'warn', build
 for (const name of Object.keys(manifest.exports).filter(name => name.startsWith('./web/'))) {
   await copyBrowser(resolve(root, extname(name) ? name : name + '.ts'))
 }
-await cp(join(root, 'LICENSE'), join(sdk, 'LICENSE'))
+await write(join(sdk, 'LICENSE'), (await readFile(join(root, 'LICENSE'), 'utf8')).replace(/\r\n/gu, '\n'))
