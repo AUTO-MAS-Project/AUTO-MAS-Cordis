@@ -226,7 +226,7 @@ async function loadVersions(name: string) {
   versionsError.value = ''
   versionsLoading.value = true
   try {
-    const result = await query('market.versions', { name }, request.signal) as Versions
+    const result = await query('market.versions', { name, manual: manual.value }, request.signal) as Versions
     if (request.signal.aborted) return
     versions.value = result
     const suggested = result.recommended === undefined ? result.latest : result.recommended
@@ -234,7 +234,6 @@ async function loadVersions(name: string) {
   } catch (cause) {
     if (request.signal.aborted) return
     versionsError.value = errorMessage(cause)
-    if (!versionChoice.value) versionChoice.value = pending.value?.card.version ?? ''
   } finally {
     if (versionRequest === request) versionsLoading.value = false
   }

@@ -923,9 +923,12 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
       const confirmed = (value: Record<string, unknown>) => {
         if (value.confirmed !== true) throw new Error('请先确认此操作')
       }
-      async function versionsFor(name: string): Promise<MarketVersions> {
-        const entry = catalog && (await catalog.read().catch(() => undefined))?.get(name)
-        if (entry?.history) return entry.history
+      async function versionsFor(name: string, manual = false): Promise<MarketVersions> {
+        if (catalog) {
+          const entries = manual ? await catalog.read().catch(() => undefined) : await catalog.read()
+          const history = entries?.get(name)?.history
+          if (history) return history
+        }
         return packageVersions(name, fetch, { registry: (await registry()).registry, timeout: config.registry.timeout })
       }
 
@@ -993,7 +996,7 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
           const term = typeof input.search === 'string' ? input.search.trim().slice(0, 120) : ''
           return { items: await search(term), endpoint: catalog?.endpoint ?? config.search.endpoint }
         },
-        'market.versions': input => versionsFor(nameOf(input.name)),
+        'market.versions': input => versionsFor(nameOf(input.name), input.manual === true),
       }, {
         'market.download': async input => {
           confirmed(input)
