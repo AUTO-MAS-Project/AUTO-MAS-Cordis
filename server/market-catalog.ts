@@ -24,7 +24,7 @@ export function marketCatalogSources(endpoint: string) {
 }
 
 export function createCatalogCache<T>(sources: string[], directory: string, timeout: number, signal: AbortSignal,
-  fetchBytes: (url: URL, timeout: number) => Promise<Buffer>, parse: (bytes: Buffer) => T) {
+  fetchBytes: (url: URL, timeout: number, lastCatalog: () => Promise<T | undefined>) => Promise<Buffer>, parse: (bytes: Buffer) => T) {
   type Snapshot = { catalog: T; endpoint: string; time: number }
   let previous: Snapshot | undefined
   let refreshAt = 0
@@ -60,7 +60,9 @@ export function createCatalogCache<T>(sources: string[], directory: string, time
       const remaining = Math.max(1, deadline - Date.now())
       const budget = index + 1 < sources.length ? Math.min(4000, Math.ceil(remaining / 2)) : remaining
       try {
-        const bytes = await fetchBytes(new URL(endpoint), budget)
+        const lastCatalog = async () => previous?.endpoint === endpoint ? previous.catalog : (await restore(endpoint))?.catalog
+        const bytes = await fetchBytes(new URL(endpoint), budget, lastCatalog)
+        signal.throwIfAborted()
         const catalog = parse(bytes)
         await save(endpoint, bytes).catch(() => undefined)
         return { catalog, endpoint, time: Date.now() }

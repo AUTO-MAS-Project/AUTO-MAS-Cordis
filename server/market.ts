@@ -358,7 +358,7 @@ async function readMarketItem(candidate: SearchCandidate, registry: string, requ
 }
 
 type MarketVersions = { name: string; latest?: string; recommended?: string | null; tags: Record<string, string>; versions: { version: string; deprecated?: boolean }[] }
-type CatalogEntry = { item: MarketItem; text: string[]; history?: MarketVersions }
+type CatalogEntry = { item: MarketItem; text: string[]; history?: MarketVersions; legacyRow?: JsonRecord }
 
 function catalogVersions(name: string, row: JsonRecord, current?: string): MarketVersions | undefined {
   if (!Array.isArray(row.versions) || !row.versions.length) return
@@ -408,7 +408,7 @@ function parseCatalog(bytes: Buffer, official: boolean) {
     const text = [item.name, pkg.description, manifest.description, ...Object.values(object(object(manifest.mas).description)),
       ...(Array.isArray(pkg.keywords) ? pkg.keywords : [])].filter((value): value is string => typeof value === 'string')
       .map(value => value.toLowerCase())
-    entries.set(item.name, { item, text, history })
+    entries.set(item.name, { item, text, history, ...(!versioned && { legacyRow: row }) })
   }
   return entries
 }
@@ -418,7 +418,8 @@ function searchCatalog(catalog: Map<string, CatalogEntry>, term: string) {
   return [...catalog.values()].filter(entry => !needle || entry.text.some(value => value.includes(needle))).map(entry => entry.item)
 }
 
-async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOptions, official: boolean, registry: () => Promise<string>, registryTimeout?: number) {
+async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOptions, official: boolean, registry: () => Promise<string>,
+  registryTimeout?: number, lastCatalog?: () => Promise<Map<string, CatalogEntry> | undefined>) {
   const bytes = await requestBytes(url, catalogByteLimit, request, { ...options, redirects: 3, sameOrigin: true })
   if (official) return bytes
   const data: unknown = JSON.parse(bytes.toString('utf8'))
@@ -428,21 +429,28 @@ async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOpt
   // Unversioned npm-style indexes may omit mas.hidden and localized descriptions.
   // Resolve missing metadata once before caching, so offline filtering uses the same visibility.
   const resolved: unknown[] = []
+  let previous: Promise<Map<string, CatalogEntry> | undefined> | undefined
   let missing = false
   for (let offset = 0; offset < rows.length; offset += manifestConcurrency) {
-    options.signal?.throwIfAborted()
-    const batch = await Promise.allSettled(rows.slice(offset, offset + manifestConcurrency).map(async value => {
+    const batch = await Promise.all(rows.slice(offset, offset + manifestConcurrency).map(async value => {
       const row = object(value)
       const candidate = candidateOf(row)[0]
       if (!candidate || candidate.manifest) return value
       missing = true
-      const metadata = await npmVersionManifest(await registry(), candidate.name, candidate.version, request, { signal: options.signal, timeout: registryTimeout })
-      return { ...row, manifest: { name: candidate.name, version: candidate.version, description: metadata.description, mas: metadata.mas } }
+      try {
+        options.signal?.throwIfAborted()
+        const metadata = await npmVersionManifest(await registry(), candidate.name, candidate.version, request, { signal: options.signal, timeout: registryTimeout })
+        return { ...row, manifest: { name: candidate.name, version: candidate.version, description: metadata.description, mas: metadata.mas } }
+      } catch {
+        // Keep the last verified version of this listed package. An unverified version may be hidden.
+        previous ??= lastCatalog?.()
+        return (await previous)?.get(candidate.name)?.legacyRow
+      }
     }))
-    for (const result of batch) if (result.status === 'fulfilled') resolved.push(result.value)
+    for (const row of batch) if (row) resolved.push(row)
   }
   if (!missing) return bytes
-  if (!resolved.some(row => candidateOf(row).length)) throw new Error('插件目录中的版本信息无法验证')
+  if (!resolved.some(row => candidateOf(row).length) && !await previous) throw new Error('插件目录中的版本信息无法验证')
   return Buffer.from(JSON.stringify(resolved))
 }
 
@@ -825,10 +833,10 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
         throw error
       })
       const sources = marketCatalogSources(config.search.endpoint)
-      const catalog = sources.length ? createCatalogCache(sources, join(dataDir, 'plugins', 'market-catalog'), config.search.timeout,
-        lifecycle.signal, (url, timeout) => fetchCatalog(url, searchRequest, {
+      const catalog = sources.length ? createCatalogCache<Map<string, CatalogEntry>>(sources, join(dataDir, 'plugins', 'market-catalog'), config.search.timeout,
+        lifecycle.signal, (url, timeout, lastCatalog) => fetchCatalog(url, searchRequest, {
           timeout, signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(timeout)]),
-        }, config.search.endpoint === automaticEndpoint, async () => (await registry()).registry, config.registry.timeout),
+        }, config.search.endpoint === automaticEndpoint, async () => (await registry()).registry, config.registry.timeout, lastCatalog),
         bytes => parseCatalog(bytes, config.search.endpoint === automaticEndpoint)) : undefined
 
       const operations = new Map<string, Operation>()
