@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
-import { cp, mkdir, readFile, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { builtinSources } from '../server/builtin-sources.ts'
@@ -61,10 +62,15 @@ for (const [name, version] of Object.entries(runtime.dependencies)) {
   if (!versions.has(name)) throw new Error(`Runtime references an unbuilt workspace: ${name}`)
   runtime.dependencies[name] = versions.get(name)
 }
-const stage = join(root, 'dist', 'npm-runtime')
-await mkdir(stage, { recursive: true })
-await writeFile(join(stage, 'package.json'), `${JSON.stringify(runtime, null, 2)}\n`)
-await cp(join(runtimeRoot, 'dist'), join(stage, 'dist'), { recursive: true })
-await pack(stage, runtime)
+const tempRoot = await realpath(tmpdir())
+const stage = await realpath(await mkdtemp(join(tempRoot, 'masc-npm-runtime-')))
+if (dirname(stage) !== tempRoot) throw new Error(`Unexpected runtime staging directory: ${stage}`)
+try {
+  await writeFile(join(stage, 'package.json'), `${JSON.stringify(runtime, null, 2)}\n`)
+  await cp(join(runtimeRoot, 'dist'), join(stage, 'dist'), { recursive: true })
+  await pack(stage, runtime)
+} finally {
+  await rm(stage, { recursive: true, force: true })
+}
 await writeFile(join(output, 'index.json'), `${JSON.stringify(manifest, null, 2)}\n`)
 console.log(`Packed ${manifest.length} npm release archives in ${output}`)
