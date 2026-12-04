@@ -1187,13 +1187,22 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     }
     if (method !== 'GET' && method !== 'HEAD') return json(response, 405, { error: '不支持的请求方法' })
     const pathname = decodeURIComponent(url.pathname)
-    let file = resolve(root, `.${pathname}`)
-    const inside = relative(root, file)
+    const admin = requestAccess(request)?.actor.role === 'admin'
+    const communityFile = ['/community-sms-verification.js', '/miyoushe-verification.js',
+      '/kuro-verification.html', '/jiaojiaojiao-verification.html', '/miyoushe-verification.html'].includes(pathname)
+    let assetRoot = root
+    if (communityFile) {
+      const plugin = ids.get('community')
+      if (!admin || !plugin || loader.resolve(plugin).disabled) return json(response, 404, { error: '页面资源不存在' })
+      const packaged = builtins.packagedRoot('community')
+      if (packaged && existsSync(resolve(packaged, 'dist/public'))) assetRoot = resolve(packaged, 'dist/public')
+    }
+    let file = resolve(assetRoot, `.${pathname}`)
+    const inside = relative(assetRoot, file)
     if (inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside)) return json(response, 403, { error: '路径无权访问' })
     if (pathname === '/' || !extname(pathname)) file = resolve(root, 'index.html')
-    const admin = requestAccess(request)?.actor.role === 'admin'
-    if (passwordOnly || !admin) {
-      const [webRoot, requested] = await Promise.all([realpath(root).catch(() => undefined), realpath(file).catch(() => undefined)])
+    if (passwordOnly || !admin || communityFile) {
+      const [webRoot, requested] = await Promise.all([realpath(assetRoot).catch(() => undefined), realpath(file).catch(() => undefined)])
       if (!webRoot || !requested) return json(response, 404, { error: '页面资源不存在' })
       const path = relative(webRoot, requested).split(sep).join('/')
       const extension = extname(path).toLowerCase()
@@ -1208,9 +1217,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     const info = await stat(file).catch(() => undefined)
     if (!accepting()) return unavailable()
     if (!info?.isFile()) return json(response, 404, { error: 'WebUI 尚未构建，请运行 npm run build' })
-    const contentPolicy = file === resolve(root, 'kuro-verification.html')
+    const contentPolicy = communityFile && pathname === '/kuro-verification.html'
       ? "sandbox allow-scripts allow-popups; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-      : ['jiaojiaojiao-verification.html', 'miyoushe-verification.html'].some(name => file === resolve(root, name))
+      : communityFile && ['/jiaojiaojiao-verification.html', '/miyoushe-verification.html'].includes(pathname)
         ? "sandbox allow-scripts; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
         : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'"
     response.writeHead(200, { 'content-type': mime[extname(file)] ?? 'application/octet-stream', 'content-length': info.size,

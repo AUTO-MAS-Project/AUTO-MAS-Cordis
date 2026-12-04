@@ -27,7 +27,7 @@ type ScopeAccess = {
 }
 type PageResolver = (path: string, actor?: AccessPrincipal) => Page | undefined
 type ResolverAccess = { match: (path: string) => AccessRequirement | undefined; routes?: DelegatedRoute[] }
-export type Field = { key: string; label: string; kind?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
+export type Field = { key: string; label: string; kind?: string; editorModule?: string; directory?: boolean; required?: boolean; ordered?: boolean; default?: unknown; source?: string; sourceBy?: string; sourceInputs?: string[]; hint?: string; visibleWhen?: { key: string; equals: string | number | boolean }; options?: { label: string; value: string }[] }
 /** A toggle action receives the row ID and the requested boolean value as `{ id, value }`. */
 export type TableColumn = { key: string; label: string; toggle?: string }
 export type Component = {
@@ -133,9 +133,19 @@ export class UiRegistry {
   }
 
   describePage(page: Page, access?: UiAccess) {
-    const client = page.view && this.clients.get(page.view)
-    return { ...page, viewModule: client && this.allows(access, client.access)
-      ? `${viewAssetPrefix}${page.view}/${client.revision}/${client.entry}` : undefined }
+    const moduleFor = (id: string | undefined) => {
+      if (!id) return
+      const client = this.clients.get(id)
+      if (client && this.allows(access, client.access)) return `${viewAssetPrefix}${id}/${client.revision}/${client.entry}`
+    }
+    const components = page.components.map(component => {
+      if (!component.fields) return component
+      const fields = component.fields.map(field => ({
+        ...field, editorModule: field.kind ? moduleFor(`builtin:field.${field.kind}`) : undefined,
+      }))
+      return { ...component, fields }
+    })
+    return { ...page, components, viewModule: moduleFor(page.view) }
   }
 
   async viewAsset(pathname: string, access?: UiAccess) {

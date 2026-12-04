@@ -12,6 +12,7 @@ import { expandHref, internalHref } from './navigation'
 import RowActionButtons from './RowActionButtons.vue'
 import PathPicker from './PathPicker.vue'
 import LogViewer from './LogViewer.vue'
+import PluginFieldEditor from './PluginFieldEditor.vue'
 import { isAppearanceSnapshot, isThemeMode, type AppearanceSnapshot, type ThemePreference, type ThemePreview } from './theme'
 const SchemaEditor = defineAsyncComponent(() => import('./SchemaEditor.vue'))
 const MaaTaskSettings = defineAsyncComponent(() => import('./plugin-pages/MaaTaskOverrides.vue'))
@@ -533,6 +534,10 @@ onUnmounted(() => {
             <el-input v-else type="textarea" :rows="4" :model-value="inputText(field)" @update:model-value="setField(field, $event)" />
             <el-button v-if="hasSchema(field)" size="small" @click="jsonMode[field.key] = !jsonMode[field.key]">{{ jsonMode[field.key] ? '显示选项表单' : '编辑 JSON' }}</el-button>
           </template>
+          <PluginFieldEditor v-else-if="field.editorModule" :key="field.editorModule" :entry="field.editorModule"
+            :script-id="sourceText('scriptId')" :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
+            :business-only="widget.action === 'hosted-access.save-account'" :model-value="inputText(field)"
+            @change="setField(field, $event)" />
           <template v-else-if="field.kind === 'maa-task-settings'">
             <MaaTaskSettings v-if="sourceText('scriptId')" :script-id="sourceText('scriptId')!"
               :account-id="sourceText('accountId') ?? (widget.action === 'accounts.create' ? sourceText('id') : undefined)"
