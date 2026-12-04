@@ -2,19 +2,12 @@ import type { Context } from 'cordis'
 import type { DesktopSession } from '../desktop-session.ts'
 import { Runner } from '../execution.ts'
 import { store, text, ui } from '../features.ts'
-import type { RunStage, RunStageStatus } from '../run-lifecycle.ts'
+import { runStageLabels, runStageStatusLabels } from '../run-lifecycle.ts'
 import { Schema } from '../schema.ts'
 import type { ScriptManager } from '../script-manager.ts'
 import type { Games } from '../targets.ts'
 import type { Feature, FeatureRuntime } from '../features.ts'
 
-const phaseNames: Record<RunStage, string> = {
-  'prepare-game': '准备模拟器和游戏', 'start-script': '启动脚本', 'complete-script': '完成脚本', 'finish-task': '结束任务',
-  emulator: '模拟器', game: '游戏', 'script-update': '脚本更新',
-}
-const phaseStatuses: Record<RunStageStatus, string> = {
-  started: '开始', completed: '完成', failed: '失败', skipped: '跳过', delegated: '上游托管', cancelled: '已取消',
-}
 const executionConfig = Schema.object({
   logLineLimit: Schema.natural().min(100).max(20000).step(100).default(4000).description('单个任务在运行记录中保留的最大日志行数。'),
   defaultTimeoutSeconds: Schema.natural().min(1).max(86400).default(3600).description('托管未指定超时时使用的默认秒数。'),
@@ -80,7 +73,7 @@ export default function createFeature({ publish, isReloading, orm, historyQuerie
         },
         'runs.timeline': async input => {
           const run = await executor.getAsync(text(input, 'id', '任务 ID'))
-          return run?.stages?.map(event => ({ ...event, stageLabel: phaseNames[event.stage], statusLabel: phaseStatuses[event.status] })) ?? []
+          return run?.stages?.map(event => ({ ...event, stageLabel: runStageLabels[event.stage], statusLabel: runStageStatusLabels[event.status] })) ?? []
         },
         'runs.output': async input => {
           const output = (await executor.getAsync(text(input, 'id', '任务 ID')))?.output

@@ -1,0 +1,116 @@
+import type { Context } from 'cordis'
+import type { AccessPrincipal } from './access.ts'
+import { publishedNodeCollection } from './blockly.ts'
+import type { Account, Script } from './execution.ts'
+import type { MarketItem } from './market.ts'
+import type { Row, Store } from './storage.ts'
+import { pageGrantId, type Component, type UiRegistry } from './ui.ts'
+import type { Workflow } from './workflow-model.ts'
+
+export const hostedHistoryTable: Component = {
+  type: 'table', title: '运行记录', query: 'hosted-access.all-history',
+  columns: [{ key: 'name', label: '运行名称' }, { key: 'status', label: '状态' },
+    { key: 'started', label: '开始时间' }, { key: 'finished', label: '结束时间' }],
+  rowActions: [{ label: '查看详情', href: '/history/run/{id}' }],
+}
+
+const hostedTable: Component = {
+  type: 'table', title: '已授权托管', query: 'hosted-access.list',
+  columns: [{ key: 'name', label: '托管名称' }, { key: 'adapter', label: '专项类型' }, { key: 'availability', label: '调度状态' }],
+  rowActions: [{ label: '查看配置', href: '/my-hosted/{id}' }],
+}
+
+type Profile = Row & { name: string; enabled?: boolean }
+const projectTable = (title: string, query: string): Component => ({
+  type: 'table', title, query, columns: [{ key: 'name', label: '名称' }, { key: 'availability', label: '状态' }],
+})
+
+export function registerSharedHostedPages(ctx: Context, ui: UiRegistry, store: Store, allowedScripts: (actor?: AccessPrincipal) => Script[]) {
+  ui.sharedPage(ctx, 'scripts', [hostedTable])
+  ui.sharedPage(ctx, 'dashboard', [hostedTable, hostedHistoryTable])
+  ui.sharedPage(ctx, 'history', [hostedHistoryTable])
+  ui.sharedPage(ctx, 'logger', [{ ...hostedHistoryTable, title: '托管运行记录' }])
+  ui.sharedPage(ctx, 'queues', [{ ...hostedHistoryTable, title: '运行中', queryInput: { active: true } }, hostedHistoryTable])
+  ui.sharedPage(ctx, 'emulators', [projectTable('关联模拟器', 'shared-access.emulators')])
+  ui.sharedPage(ctx, 'games', [projectTable('关联游戏', 'shared-access.games')])
+  ui.sharedPage(ctx, 'plans', [projectTable('关联任务计划', 'shared-access.plans')])
+  ui.sharedPage(ctx, 'settings', [{ type: 'metrics', title: 'Runtime 连接状态', query: 'shared-access.runtime' }])
+  ui.sharedPage(ctx, 'community', [{
+    type: 'table', title: '支持的游戏', query: 'shared-access.community', columns: [{ key: 'label', label: '游戏' }],
+  }])
+  ui.sharedPage(ctx, 'workflows', [{
+    type: 'table', title: '关联工作流', query: 'shared-access.workflows', columns: [
+      { key: 'name', label: '名称' }, { key: 'nodes', label: '节点数' }, { key: 'timed', label: '定时调度' },
+    ],
+  }])
+  ui.sharedPage(ctx, 'blockly', [{
+    type: 'table', title: '已发布节点', query: 'shared-access.blockly', columns: [
+      { key: 'name', label: '节点名称' }, { key: 'version', label: '版本' },
+    ],
+  }])
+  ui.sharedPage(ctx, 'market', [{
+    type: 'table', title: '插件目录', query: 'shared-access.market', fields: [{ key: 'search', label: '插件名称' }],
+    submitLabel: '搜索', columns: [
+      { key: 'name', label: '插件' }, { key: 'version', label: '版本' }, { key: 'description', label: '说明' },
+    ],
+  }])
+  ui.sharedPage(ctx, 'access', [hostedTable])
+  ui.sharedPage(ctx, 'plugins', [{
+    type: 'table', title: '插件状态', query: 'shared-access.plugins', columns: [
+      { key: 'name', label: '插件' }, { key: 'version', label: '版本' }, { key: 'status', label: '状态' },
+    ],
+  }])
+
+  const accounts = (scripts: Script[]) => {
+    const ids = new Set(scripts.map(script => script.id))
+    return store.list<Account>('accounts').filter(account => ids.has(account.scriptId))
+  }
+  function profiles(collection: string, ids: (string | undefined)[]) {
+    return [...new Set(ids)].flatMap(id => {
+      const profile = id ? store.get<Profile>(collection, id) : undefined
+      return profile ? [{ id, name: profile.name, availability: profile.enabled === false ? '已停用' : '可用' }] : []
+    })
+  }
+
+  ui.scope(ctx, undefined, {
+    'shared-access.emulators': (_input, actor) => {
+      const scripts = allowedScripts(actor)
+      return profiles('emulators', [...scripts.map(script => script.emulatorId), ...accounts(scripts).map(account => account.emulatorId)])
+    },
+    'shared-access.games': (_input, actor) => profiles('games', allowedScripts(actor).map(script => script.gameId)),
+    'shared-access.plans': (_input, actor) => profiles('plans', accounts(allowedScripts(actor)).map(account => account.planId)),
+    'shared-access.runtime': async () => {
+      const rows = await ui.queries.get('settings.runtime')?.({}) as Array<{ label: string; value?: string | number }> | undefined
+      return rows?.filter(({ label }) => label === '监听端口' || label === '控制台认证') ?? []
+    },
+    'shared-access.community': () => ui.queries.get('community.calendar.games')?.({}) ?? [],
+    'shared-access.workflows': (_input, actor) => {
+      const ids = new Set(allowedScripts(actor).map(script => script.id))
+      return store.list<Workflow>('workflows')
+        .filter(workflow => workflow.nodes.length > 0 && workflow.nodes.every(node => node.scriptId && ids.has(node.scriptId)))
+        .map(workflow => ({ id: workflow.id, name: workflow.name, nodes: workflow.nodes.length, timed: workflow.schedule?.enabled ? '已启用' : '未启用' }))
+    },
+    'shared-access.blockly': () => store.list<Row & { name: string; version: number }>(publishedNodeCollection)
+      .map(({ id, name, version }) => ({ id, name, version })),
+    'shared-access.market': async input => {
+      const result = await ui.queries.get('market.search')?.({ search: input.search }) as { items: MarketItem[] } | undefined
+      return result?.items.map(({ name, version, description }) => ({ id: name, name, version, description })) ?? []
+    },
+    'shared-access.plugins': async () => {
+      const rows = await ui.queries.get('plugins.list')?.({}) as Array<{ id: string; label?: string; name: string; version?: string; status: string }> | undefined
+      return rows?.map(({ id, label, name, version, status }) => ({ id, name: label ?? name, version, status })) ?? []
+    },
+  }, {}, {
+    queries: {
+      'shared-access.emulators': { routeId: pageGrantId('emulators') },
+      'shared-access.games': { routeId: pageGrantId('games') },
+      'shared-access.plans': { routeId: pageGrantId('plans') },
+      'shared-access.runtime': { routeId: pageGrantId('settings') },
+      'shared-access.community': { routeId: pageGrantId('community') },
+      'shared-access.workflows': { routeId: pageGrantId('workflows') },
+      'shared-access.blockly': { routeId: pageGrantId('blockly') },
+      'shared-access.market': { routeId: pageGrantId('market') },
+      'shared-access.plugins': { routeId: pageGrantId('plugins') },
+    },
+  })
+}

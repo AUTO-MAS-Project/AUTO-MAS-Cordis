@@ -38,7 +38,8 @@ function accountWidgets(userId: string): Component[] {
     { type: 'table', title: '已放行页面', query: 'access.routes.list', queryInput: fixed,
       columns: columns(['title', '页面'], ['path', '地址']), rowActions: [{ id: 'access.routes.revoke', label: '回收页面授权' }] },
     { type: 'form', title: '放行页面', action: 'access.routes.grant', fixed, submitLabel: '放行页面', fields: [
-      field('routeId', '可授权页面', { kind: 'select', source: 'access.routes.options', required: true }),
+      field('routeId', '可授权页面', { kind: 'select', source: 'access.routes.options', required: true,
+        hint: '页面数据按账号已有的授权范围显示，管理操作仍需对应权限。' }),
     ] },
   ]
 }

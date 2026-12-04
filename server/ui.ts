@@ -14,6 +14,12 @@ type Registration = [Map<string, unknown>, string, unknown]
 export type UiGuard<T> = AccessRequirement | ((input: T) => AccessRequirement | undefined)
 export type UiAccess = { actor: AccessPrincipal; allows: (requirement?: AccessRequirement) => boolean }
 export type DelegatedRoute = { id: string; path: string; title: string }
+const pageGrantPrefix = 'page:'
+export const pageGrantId = (pageId: string) => pageGrantPrefix + pageId
+
+function assertDeclaredRouteId(id: string) {
+  if (id.startsWith(pageGrantPrefix)) throw new Error('插件授权路由 ID 不能使用 page: 前缀')
+}
 type ScopeAccess = {
   page?: AccessRequirement
   queries?: Record<string, UiGuard<Input>>
@@ -67,6 +73,7 @@ export class UiRegistry {
   private readonly downloadAccess = new Map<string, UiGuard<URLSearchParams>>()
   private readonly routeAccess = new Map<string, UiGuard<Input>>()
   private readonly delegated = new Map<string, DelegatedRoute>()
+  private readonly shared = new Map<string, Component[]>()
   private clients = new Map<string, ClientView>()
   private images = new Map<string, ClientView>()
   private readonly changed: () => void
@@ -162,8 +169,11 @@ export class UiRegistry {
   }
 
   visiblePages(access: UiAccess) {
-    const visible = new Map([...this.pages.values()]
-      .filter(page => this.allows(access, this.pageAccess.get(page.id))).map(page => [page.id, page]))
+    const visible = new Map<string, Page>()
+    for (const page of this.pages.values()) {
+      const allowed = this.pageFor(page, access)
+      if (allowed) visible.set(allowed.id, allowed)
+    }
     for (const route of this.delegated.values()) {
       if (!this.allows(access, { routeId: route.id })) continue
       const page = this.resolve(route.path, access)
@@ -173,7 +183,27 @@ export class UiRegistry {
   }
 
   delegatedRoutes() {
-    return [...this.delegated.values()].map(route => ({ ...route }))
+    return [...this.pages.values()].flatMap(page => this.pageGrant(page) ?? [])
+      .concat([...this.delegated.values()].map(route => ({ ...route })))
+  }
+
+  sharedPage(ctx: Context, pageId: string, components: Component[]) {
+    this.register(ctx, [[this.shared, pageId, components]], {}, {})
+  }
+
+  private pageGrant(page: Page): DelegatedRoute | undefined {
+    const id = pageGrantId(page.id)
+    if (this.pageAccess.has(page.id)) return
+    return { id, title: page.title, path: !page.path || page.path === '/' ? `/${page.id}` : page.path }
+  }
+
+  private pageFor(page: Page, access?: UiAccess): Page | undefined {
+    if (this.allows(access, this.pageAccess.get(page.id))) return page
+    const grant = this.pageGrant(page)
+    if (!grant || !access?.allows({ routeId: grant.id })) return
+    const { id, title, icon, themeIcon, description } = page
+    return { id, title, icon, themeIcon, description, path: grant.path, nav: true,
+      components: this.shared.get(id) ?? [{ type: 'text', title: '页面访问', text: '此页面已放行。管理功能需使用管理员账号或由相应插件授予。' }] }
   }
 
   allowsHandler(access: UiAccess, mutation: boolean, id: string, input: Input) {
@@ -191,14 +221,17 @@ export class UiRegistry {
   private allows<T>(access: UiAccess | undefined, guard: UiGuard<T> | undefined, input?: T) {
     if (!access || access.actor.role === 'admin') return true
     const requirement = typeof guard === 'function' ? guard(input as T) : guard
-    return !!requirement && (!requirement.routeId || this.delegated.has(requirement.routeId)) && access.allows(requirement)
+    if (!requirement) return false
+    const id = requirement.routeId
+    const page = id?.startsWith(pageGrantPrefix) ? this.pages.get(id.slice(pageGrantPrefix.length)) : undefined
+    return (!id || this.delegated.has(id) || !!page && this.pageGrant(page)?.id === id) && access.allows(requirement)
   }
 
   resolve(path: string, access?: UiAccess): Page | undefined {
     for (const page of this.pages.values()) {
       const canonical = page.path ?? `/${page.id}`
-      if (canonical === path || (access?.actor.role !== 'user' && `/${page.id}` === path)) {
-        return this.allows(access, this.pageAccess.get(page.id)) ? page : undefined
+      if (canonical === path || ((access?.actor.role !== 'user' || canonical === '/') && `/${page.id}` === path)) {
+        return this.pageFor(page, access)
       }
     }
     for (const [resolve, rules] of this.resolvers) {
@@ -213,6 +246,7 @@ export class UiRegistry {
       const routes = access?.routes ?? []
       const routeIds = new Set<string>()
       for (const route of routes) {
+        assertDeclaredRouteId(route.id)
         if (this.delegated.has(route.id) || routeIds.has(route.id)) throw new Error(`重复注册授权路由: ${route.id}`)
         routeIds.add(route.id)
       }
@@ -247,7 +281,10 @@ export class UiRegistry {
     if (page && access?.page) {
       entries.push([this.pageAccess, page.id, access.page])
       const routeId = access.page.routeId
-      if (routeId) entries.push([this.delegated, routeId, { id: routeId, path: page.path ?? `/${page.id}`, title: page.title }])
+      if (routeId) {
+        assertDeclaredRouteId(routeId)
+        entries.push([this.delegated, routeId, { id: routeId, path: page.path ?? `/${page.id}`, title: page.title }])
+      }
     }
     for (const [id, guard] of Object.entries(access?.queries ?? {})) {
       if (Object.hasOwn(queries, id)) entries.push([this.queryAccess, id, guard])

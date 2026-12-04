@@ -12,6 +12,7 @@ import type { MaaRunInput } from './maa/project.ts'
 export type AdapterSpec = {
   id: string; title: string; description: string; group?: string; icon?: string
   scriptFields: Field[]; accountFields?: Field[]; usesPlan?: boolean; run: Adapter
+  hostedScriptFields?: readonly string[]
   hostedAccountFields?: readonly string[]
   prepare?: (input: Input, previous?: Input) => Input | Promise<Input>
   prepareAccount?: (script: Script, input: Input, previous?: Input) => Promise<Input>
@@ -80,6 +81,7 @@ export function adapterFeature(spec: AdapterSpec, options?: { inject?: string[];
 
 const general: AdapterSpec = {
   id: 'general', title: '通用脚本', description: '运行本机程序或命令行脚本，可为每个账号补充参数。', group: '通用',
+  hostedScriptFields: ['command', 'cwd', 'startupTimeout'],
   scriptFields: [
     { key: 'command', label: '可执行文件', kind: 'hostpath', required: true },
     { key: 'args', label: '启动参数（JSON 数组）', kind: 'textarea', hint: '每个参数是独立项。带空格的路径请使用 JSON 字符串。' },
@@ -170,6 +172,7 @@ const runMaaProject: Adapter = async (script, config) => {
 export const runtimeAdapters: AdapterSpec[] = [general, {
   id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
   scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: prepareMaa, run: runMaaProject,
+  hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],
   async validateAccount(script, account) {
     if (!Object.keys(account).length) return
     const input = applyMaaAccountSettings(maaRunInput(script), account)
