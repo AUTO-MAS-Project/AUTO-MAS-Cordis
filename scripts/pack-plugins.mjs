@@ -22,7 +22,8 @@ const setupLock = new Map((await readJson(join(runtimeRoot, 'dist', 'setup-lock.
 async function writeArchive(pkg, archive, integrity) {
   const file = archiveFilename(pkg)
   await writeFile(join(output, file), archive)
-  manifest.push({ name: pkg.name, version: pkg.version, file, bytes: archive.length, integrity })
+  manifest.push({ name: pkg.name, version: pkg.version, file, bytes: archive.length, integrity,
+    ...(pkg.commit && { repository: pkg.repository, commit: pkg.commit }) })
 }
 
 async function pack(path, pkg, expected, entries) {

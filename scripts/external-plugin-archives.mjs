@@ -23,11 +23,19 @@ function validate(rows, candidate) {
   for (const row of rows) {
     const id = names.get(row?.name)
     if (!id && candidate) continue // Combined indexes may also contain the SDK and host packages.
-    if (!id || (!candidate && row.id !== id) || pins.has(id) || !exactVersion(row.version) ||
+    if (!id || ((!candidate || row.id !== undefined) && row.id !== id) || pins.has(id) || !exactVersion(row.version) ||
         typeof row.integrity !== 'string' || !/^sha512-[A-Za-z0-9+/]{86}==$/u.test(row.integrity)) {
       throw new Error('Invalid or ambiguous official release: ' + row?.name)
     }
     const pin = { id, name: row.name, version: row.version, integrity: row.integrity }
+    if (candidate || row.repository !== undefined || row.commit !== undefined) {
+      const repo = externalPluginRepositories[id]
+      const url = 'https://github.com/AUTO-MAS-Project/' + repo
+      if (![repo, url].includes(row.repository) || typeof row.commit !== 'string' || !/^[a-f0-9]{40}$/u.test(row.commit)) {
+        throw new Error('Invalid official repository or commit for ' + row.name)
+      }
+      Object.assign(pin, { repository: url, commit: row.commit })
+    }
     if (candidate && row.file !== archiveFilename(pin)) throw new Error('Invalid archive filename for ' + row.name)
     pins.set(id, pin)
   }
@@ -94,6 +102,14 @@ export async function prepareExternalPlugins() {
         const release = describeRelease(directory, pin.id)
         if (release.version !== pin.version || entry !== 'dist/index.js') {
           throw new Error('Official plugin entry does not match: ' + pin.name)
+        }
+        if (pin.repository) {
+          const manifest = await json(join(directory, 'package.json'))
+          const repository = typeof manifest.repository === 'string' ? manifest.repository : manifest.repository?.url
+          if (typeof repository !== 'string' || repository.replace(/^git\+/u, '').replace(/\.git$/u, '') !== pin.repository ||
+              (manifest.gitHead !== undefined && manifest.gitHead !== pin.commit)) {
+            throw new Error('Archive source disagrees with the official release lock: ' + pin.name)
+          }
         }
         await retryWindowsFileOperation(() => rename(directory, join(packages, pin.id)))
       }))
