@@ -10,6 +10,7 @@ import { gunzip } from 'node:zlib'
 import { Parser } from 'tar'
 import type { Context } from 'cordis'
 import { pluginPackagePrefix } from './builtin-sources.ts'
+import { catalogByteLimit, createCatalogCache, marketCatalogSources } from './market-catalog.ts'
 import type { Feature, FeatureRuntime } from './features.ts'
 import { Schema } from './schema.ts'
 import type { UiRegistry } from './ui.ts'
@@ -18,7 +19,6 @@ export const publicNpmRegistry = 'https://registry.npmjs.org/'
 const searchTerm = pluginPackagePrefix.slice(0, -1)
 const legacyKeyword = 'cordis-mas-plugin'
 const searchLimit = 30
-const catalogLimit = 200
 const manifestConcurrency = 6
 const descriptionLimit = 350
 const compressedLimit = 16 * 1024 * 1024
@@ -54,7 +54,7 @@ export const marketConfig = Schema.object({
     timeout: Schema.natural().min(1000).max(600_000).step(1000).default(defaultTimeout).description('获取插件数据的超时时间（毫秒）。'),
   }).description('插件源设置'),
   search: Schema.object({
-    endpoint: marketEndpoint(normalizeSearchEndpoint).description('插件市场搜索地址。auto 或留空时跟随插件下载源。'),
+    endpoint: marketEndpoint(normalizeSearchEndpoint).description('插件市场搜索地址。auto 或留空时使用官方插件目录，也可填写自建 JSON 目录或 npm 搜索源。'),
     timeout: Schema.natural().min(1000).max(600_000).step(1000).default(defaultTimeout).description('搜索插件市场的超时时间（毫秒）。'),
     proxyAgent: Schema.string().role('link').default('').description('用于搜索插件市场的代理。'),
   }).description('搜索设置'),
@@ -65,10 +65,10 @@ type JsonRecord = Record<string, unknown>
 type Archive = Map<string, Buffer | undefined>
 type Register = (name: string, source: string) => Promise<unknown>
 type Progress = (event: { phase: 'manifest' | 'download' | 'verify'; received?: number; total?: number }) => void
-type RequestOptions = { signal?: AbortSignal; timeout?: number; headers?: Record<string, string>; redirects?: number; progress?: (received: number, total?: number) => void }
+type RequestOptions = { signal?: AbortSignal; timeout?: number; headers?: Record<string, string>; redirects?: number; sameOrigin?: boolean; progress?: (received: number, total?: number) => void }
 type SearchCandidate = { name: string; version: string; description: string; publisher: string; updated: string;
   keywords?: string[]; links?: Record<string, string>; downloads?: number; manifest?: JsonRecord }
-export type MarketItem = Omit<SearchCandidate, 'manifest'> & ReturnType<typeof describeMarketPackage>
+export type MarketItem = Omit<SearchCandidate, 'manifest'> & ReturnType<typeof describeMarketPackage> & { recommended?: string | null }
 export type SearchOptions = {
   /** npm registry base URL, or a static `.json` catalog in npm search response format. */
   endpoint?: string
@@ -134,7 +134,7 @@ export function normalizeSearchEndpoint(value: string): string {
   if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash) {
     throw new Error('搜索网址须为不带凭据和片段的 HTTP(S) 地址')
   }
-  if (!url.pathname.endsWith('/') && !url.pathname.endsWith('.json')) url.pathname += '/'
+  if (!url.pathname.endsWith('/') && !/(?:\.json|\/download(?:\/content)?)$/u.test(url.pathname)) url.pathname += '/'
   return url.href
 }
 
@@ -236,17 +236,24 @@ async function requestBytes(url: URL, maxBytes: number, request: typeof fetch, o
       await response.body?.cancel()
       const next = URL.parse(location, url)
       // Mirrors such as npmmirror serve tarballs from a CDN. The bytes are still checked against the registry's SHA-512.
-      if (hops >= options.redirects || next?.protocol !== 'https:' || next.username || next.password) throw new Error('npm 插件下载被重定向到不受信任的地址')
+      if (!next || next.username || next.password || hops >= options.redirects ||
+          (options.sameOrigin ? next.origin !== url.origin : next.protocol !== 'https:')) throw new Error('请求被重定向到不受信任的地址')
       url = next
     }
   } catch (error) {
     if (timeout.aborted) throw new Error(`请求 ${url.host} 超时`)
     throw error
   }
-  if (!response.ok || !response.body) throw new Error(`npm 注册表请求失败（HTTP ${response.status}）`)
+  if (!response.ok || !response.body) {
+    await response.body?.cancel()
+    throw new Error(`请求 ${url.host} 失败（HTTP ${response.status}）`)
+  }
   const declared = Number(response.headers.get('content-length'))
   const total = Number.isFinite(declared) && declared > 0 ? declared : undefined
-  if (total && total > maxBytes) throw new Error('npm 响应超出允许的大小')
+  if (total && total > maxBytes) {
+    await response.body.cancel()
+    throw new Error('响应超出允许的大小')
+  }
   const reader = response.body.getReader()
   const chunks: Uint8Array[] = []
   let size = 0
@@ -350,6 +357,95 @@ async function readMarketItem(candidate: SearchCandidate, registry: string, requ
   return { ...rest, ...describeMarketPackage(manifest, candidate.description) }
 }
 
+type MarketVersions = { name: string; latest?: string; recommended?: string | null; tags: Record<string, string>; versions: { version: string; deprecated?: boolean }[] }
+type CatalogEntry = { item: MarketItem; text: string[]; history?: MarketVersions }
+
+function catalogVersions(name: string, row: JsonRecord, current?: string): MarketVersions | undefined {
+  if (!Array.isArray(row.versions) || !row.versions.length) return
+  const versions = row.versions.map(value => {
+    const { version, deprecated } = object(value)
+    if (!exactVersion(version) || (deprecated !== undefined && typeof deprecated !== 'string')) throw new Error('插件目录含有无效的版本记录')
+    return { version, ...(typeof deprecated === 'string' && { deprecated: true }) }
+  }).sort((a, b) => compareVersions(b.version, a.version))
+  const published = new Set(versions.map(item => item.version))
+  const entries = Object.entries(object(row.distTags))
+  const tags = Object.fromEntries(entries.filter((entry): entry is [string, string] => exactVersion(entry[1]) && published.has(entry[1])))
+  if (current && (!published.has(current) || published.size !== versions.length || Object.keys(tags).length !== entries.length)) {
+    throw new Error('插件目录的版本与标签不一致')
+  }
+  const available = versions.filter(item => !item.deprecated)
+  const recommended = available.find(item => item.version === tags.latest)?.version
+    ?? available.find(item => !item.version.includes('-'))?.version ?? available[0]?.version
+  return { name, latest: tags.latest ?? recommended, recommended: recommended ?? null, tags, versions }
+}
+
+function parseCatalog(bytes: Buffer, official: boolean) {
+  const data: unknown = JSON.parse(bytes.toString('utf8'))
+  const document = object(data)
+  const versioned = document.schemaVersion !== undefined
+  const rows = Array.isArray(data) ? data : document.objects
+  if (!Array.isArray(rows) || ((official || versioned) && (document.schemaVersion !== 1 ||
+      typeof document.generatedAt !== 'string' || !Number.isFinite(Date.parse(document.generatedAt))))) {
+    throw new Error('插件目录格式或版本无效')
+  }
+  const entries = new Map<string, CatalogEntry>()
+  for (const value of rows) {
+    const row = object(value)
+    const pkg = Object.keys(object(row.package)).length ? object(row.package) : row
+    if (versioned && (!discoverableName(object(row.package).name) || !exactVersion(pkg.version) ||
+        !Array.isArray(row.versions) || !row.versions.length || !row.distTags || typeof row.distTags !== 'object' || Array.isArray(row.distTags))) {
+      throw new Error('插件目录包含不完整的包或版本记录')
+    }
+    const candidate = candidateOf(row)[0]
+    if (!candidate) continue
+    if (versioned && entries.has(candidate.name)) throw new Error('插件目录含有重复的包')
+    if (entries.has(candidate.name)) continue
+    if (!versioned && !candidate.manifest) throw new Error('旧插件目录缺少版本清单')
+    const { manifest = pkg, ...summary } = candidate
+    const history = catalogVersions(candidate.name, row, versioned ? candidate.version : undefined)
+    if (object(manifest.mas).hidden === true) continue
+    const item = { ...summary, ...describeMarketPackage(manifest, candidate.description), ...(history && { recommended: history.recommended }) }
+    const text = [item.name, pkg.description, manifest.description, ...Object.values(object(object(manifest.mas).description)),
+      ...(Array.isArray(pkg.keywords) ? pkg.keywords : [])].filter((value): value is string => typeof value === 'string')
+      .map(value => value.toLowerCase())
+    entries.set(item.name, { item, text, history })
+  }
+  return entries
+}
+
+function searchCatalog(catalog: Map<string, CatalogEntry>, term: string) {
+  const needle = term.toLowerCase()
+  return [...catalog.values()].filter(entry => !needle || entry.text.some(value => value.includes(needle))).map(entry => entry.item)
+}
+
+async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOptions, official: boolean, registry: () => Promise<string>, registryTimeout?: number) {
+  const bytes = await requestBytes(url, catalogByteLimit, request, { ...options, redirects: 3, sameOrigin: true })
+  if (official) return bytes
+  const data: unknown = JSON.parse(bytes.toString('utf8'))
+  if (object(data).schemaVersion !== undefined) return bytes
+  const rows = Array.isArray(data) ? data : object(data).objects
+  if (!Array.isArray(rows)) throw new Error('插件目录缺少 objects 列表')
+  // Unversioned npm-style indexes may omit mas.hidden and localized descriptions.
+  // Resolve missing metadata once before caching, so offline filtering uses the same visibility.
+  const resolved: unknown[] = []
+  let missing = false
+  for (let offset = 0; offset < rows.length; offset += manifestConcurrency) {
+    options.signal?.throwIfAborted()
+    const batch = await Promise.allSettled(rows.slice(offset, offset + manifestConcurrency).map(async value => {
+      const row = object(value)
+      const candidate = candidateOf(row)[0]
+      if (!candidate || candidate.manifest) return value
+      missing = true
+      const metadata = await npmVersionManifest(await registry(), candidate.name, candidate.version, request, { signal: options.signal, timeout: registryTimeout })
+      return { ...row, manifest: { name: candidate.name, version: candidate.version, description: metadata.description, mas: metadata.mas } }
+    }))
+    for (const result of batch) if (result.status === 'fulfilled') resolved.push(result.value)
+  }
+  if (!missing) return bytes
+  if (!resolved.some(row => candidateOf(row).length)) throw new Error('插件目录中的版本信息无法验证')
+  return Buffer.from(JSON.stringify(resolved))
+}
+
 export async function searchMarket(search = '', request: typeof fetch = fetch, options: SearchOptions = {}): Promise<MarketItem[]> {
   const term = search.trim().slice(0, 120)
   const query = (prefix: string) => term ? `${prefix} ${term}` : prefix
@@ -380,19 +476,9 @@ export async function searchMarket(search = '', request: typeof fetch = fetch, o
   }
 
   try {
-    if (new URL(endpoint).pathname.endsWith('.json')) {
-      // A static catalog (such as an official index) is filtered locally, like Koishi's market index.
-      const catalog = await requestBytes(new URL(endpoint), 16 * 1024 * 1024, request, searchRequest)
-      let parsed: unknown
-      try { parsed = JSON.parse(catalog.toString('utf8')) } catch { throw new Error('插件目录不是有效的 JSON') }
-      const list = Array.isArray(parsed) ? parsed : object(parsed).objects
-      if (!Array.isArray(list)) throw new Error('插件目录缺少 objects 列表')
-      const needle = term.toLowerCase()
-      const candidates = list.flatMap(candidateOf).filter(item => !needle ||
-        [item.name, item.description, ...item.keywords ?? []].some(text => text.toLowerCase().includes(needle)))
-      await append(candidates, catalogLimit)
-      if (seen.size && !verified) throw new Error('插件目录中的版本信息无法验证')
-      return rows.slice(0, catalogLimit)
+    if (marketCatalogSources(endpoint).length) {
+      const bytes = await fetchCatalog(new URL(endpoint), request, searchRequest, false, async () => registry, options.registryTimeout)
+      return searchCatalog(parseCatalog(bytes, false), term)
     }
 
     async function appendPage(text: string, from = 0) {
@@ -738,10 +824,12 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
         resolved = undefined
         throw error
       })
-      const searchEndpoint = async () => {
-        const configured = config.search.endpoint
-        return configured === automaticEndpoint ? (await registry()).registry : configured
-      }
+      const sources = marketCatalogSources(config.search.endpoint)
+      const catalog = sources.length ? createCatalogCache(sources, join(dataDir, 'plugins', 'market-catalog'), config.search.timeout,
+        lifecycle.signal, (url, timeout) => fetchCatalog(url, searchRequest, {
+          timeout, signal: AbortSignal.any([lifecycle.signal, AbortSignal.timeout(timeout)]),
+        }, config.search.endpoint === automaticEndpoint, async () => (await registry()).registry, config.registry.timeout),
+        bytes => parseCatalog(bytes, config.search.endpoint === automaticEndpoint)) : undefined
 
       const operations = new Map<string, Operation>()
       const history: Operation[] = []
@@ -797,7 +885,9 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
 
       const searches = new Map<string, { until: number; items: Promise<MarketItem[]> }>()
       async function search(term: string) {
-        const [endpoint, { registry: source }] = await Promise.all([searchEndpoint(), registry()])
+        if (catalog) return searchCatalog(await catalog.read(), term)
+        const endpoint = config.search.endpoint
+        const { registry: source } = await registry()
         const key = JSON.stringify([term, endpoint, source])
         const now = Date.now()
         const cached = searches.get(key)
@@ -825,15 +915,22 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
       const confirmed = (value: Record<string, unknown>) => {
         if (value.confirmed !== true) throw new Error('请先确认此操作')
       }
+      async function versionsFor(name: string): Promise<MarketVersions> {
+        const entry = catalog && (await catalog.read().catch(() => undefined))?.get(name)
+        if (entry?.history) return entry.history
+        return packageVersions(name, fetch, { registry: (await registry()).registry, timeout: config.registry.timeout })
+      }
+
       async function versionOf(name: string, value: unknown) {
         const version = typeof value === 'string' ? value.trim() : ''
         if (version) {
           if (!exactVersion(version)) throw new Error('请输入完整的 SemVer 版本，例如 1.2.3')
           return version
         }
-        const { latest } = await packageVersions(name, fetch, { registry: (await registry()).registry, timeout: config.registry.timeout })
-        if (!latest) throw new Error('该插件没有可安装的版本')
-        return latest
+        const versions = await versionsFor(name)
+        const selected = versions.recommended === undefined ? versions.latest : versions.recommended
+        if (!selected) throw new Error('该插件没有推荐版本，请手动指定完整版本号')
+        return selected
       }
       async function archive(name: string, version: string, step: (text: string) => void, progress: Progress) {
         const cached = await downloads.read(name, version)
@@ -872,26 +969,23 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
         ],
       }, {
         'market.state': async () => {
-          const [source, endpoint, downloaded] = await Promise.all([
+          const [source, downloaded] = await Promise.all([
             registry().catch(error => ({ registry: '', source: error instanceof Error ? error.message : String(error) })),
-            searchEndpoint().catch(() => ''), downloads.list(),
+            downloads.list(),
           ])
           return {
             installed: installedPlugins(), downloads: downloaded,
             operations: history.map(operation => ({ ...operation, steps: [...operation.steps] })),
-            settings: { registry: source.registry, registrySource: source.source, searchEndpoint: endpoint,
+            settings: { registry: source.registry, registrySource: source.source, searchEndpoint: catalog?.endpoint ?? config.search.endpoint,
               proxy: !!proxy, registryTimeout: config.registry.timeout, searchTimeout: config.search.timeout },
             categories: [...marketCategories].map(([id, label]) => ({ id, label })),
           }
         },
         'market.search': async input => {
           const term = typeof input.search === 'string' ? input.search.trim().slice(0, 120) : ''
-          return { items: await search(term) }
+          return { items: await search(term), endpoint: catalog?.endpoint ?? config.search.endpoint }
         },
-        'market.versions': async input => {
-          const { registry: source } = await registry()
-          return packageVersions(nameOf(input.name), fetch, { registry: source, timeout: config.registry.timeout })
-        },
+        'market.versions': input => versionsFor(nameOf(input.name)),
       }, {
         'market.download': async input => {
           confirmed(input)
