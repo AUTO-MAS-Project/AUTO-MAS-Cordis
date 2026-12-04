@@ -30,9 +30,9 @@ import { registerAccess } from './access-plugin.ts'
 import { httpsOrigin, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
-import { listWorkspacePlugins, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
+import { listWorkspacePlugins, officialWorkspaceOverrides, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
 import { addPluginGroup, clearPluginPreferences, customPluginGroups, displayPreferences, publicPluginProfiles, readPluginProfiles, saveDisplayPreferences, savePluginProfiles } from './plugin-preferences.ts'
-import { releaseCollection, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
+import { officialLockUrl, releaseCollection, retainBundledRelease, stageBuiltinRelease, type ReleaseSelection } from './plugin-releases.ts'
 import { describeMarketPackage } from './market.ts'
 import { SetupCoordinator, type SetupInstalled, type SetupLockEntry } from './setup.ts'
 import type { SetupHost } from './setup-flow.ts'
@@ -207,6 +207,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   let pluginsReady = false
   let firstSchedulerStart = true
   let firstCommunityStart = true
+  const overrides = await officialWorkspaceOverrides()
   const builtins = createBuiltinLoader({
     version: appRelease.version, dataDir: options.dataDir, database, auth, desktopHost: options.desktopHost, publish, publishLogs,
     orm: storage.orm, storageStatus: storage.status, storageDrivers: storage.drivers, historyQueries: storage.historyQueries,
@@ -225,7 +226,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       firstCommunityStart = false
       return first
     },
-  }, { hot: hmrCapable, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
+  }, { hot: hmrCapable, overrides, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
   message => context.logger('loader').warn(message))
   context.effect(() => builtins.dispose)
   const catalog = new Map<string, Feature>()
@@ -342,13 +343,15 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   }
   catalog.set('hmr', hmrCapable ? await builtins.hmrFeature(createHmrFeature, sourceRoot, pluginRoot, reloadHooks)
     : createHmrFeature(sourceRoot, pluginRoot, reloadHooks))
-  if (hmrCapable && workspaceRoot && workspaceRoot !== await realpath(pluginRoot)) {
-    context.inject(['hmr'], scope => {
-      scope.effect(() => watchWorkspacePluginModules(workspaceRoot, scope.hmr, reloadHooks, scope.logger('hmr')))
+  if (hmrCapable) {
+    const watched = new Set([...overrides.values()].map(plugin => plugin.repository))
+    if (workspaceRoot && workspaceRoot !== await realpath(pluginRoot)) watched.add(workspaceRoot)
+    for (const root of watched) context.inject(['hmr'], scope => {
+      scope.effect(() => watchWorkspacePluginModules(root, scope.hmr, reloadHooks, scope.logger('hmr')))
     })
   }
   function pendingBuiltinVersion(id: string) {
-    if (builtins.usingSource) return undefined
+    if (builtins.usingSource(id)) return undefined
     const selection = database.get<ReleaseSelection>(releaseCollection, id)
     const active = builtins.release(id)
     if (selection) return active?.key === selection.key ? undefined : selection.version
@@ -444,17 +447,19 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
 
   async function loadSetupAssets(): Promise<SetupAssets | undefined> {
     if (!options.sourceSetup) return packagedSetupAssets()
-    const [yaml, index] = await Promise.all([
+    const [yaml, index, externalLock] = await Promise.all([
       readFile(new URL('../auto-mas.yml', import.meta.url), 'utf8'),
       readFile(new URL('../scripts/published-plugin-integrity.json', import.meta.url), 'utf8'),
+      readFile(officialLockUrl(), 'utf8'),
     ])
-    const published = JSON.parse(index) as SetupLockEntry[]
+    const published = [...JSON.parse(index), ...JSON.parse(externalLock)] as SetupLockEntry[]
     const publishedDigests = new Map(published.map(entry => [`${entry.name}@${entry.version}`, entry.integrity]))
     const lock = (await Promise.all([...builtins.ids, 'hmr'].map(async id => {
       const name = builtinPackageName(id)
       const version = builtins.bundledVersion(id)
-      if (!version) return []
-      const manifest = await readFile(new URL(`../packages/plugins/${id}/package.json`, import.meta.url), 'utf8')
+      const path = builtins.bundledManifest(id)
+      if (!version || !path) return []
+      const manifest = await readFile(path, 'utf8')
       return [{ id, name, version, integrity: publishedDigests.get(`${name}@${version}`),
         presentation: describeMarketPackage(JSON.parse(manifest)) }]
     }))).flat()
@@ -499,7 +504,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const enabled = entry ? !entry.disabled : undefined
       const selection = database.get<ReleaseSelection>(releaseCollection, id)
       const release = builtins.release(id)
-      const pending = selection && (!release || basename(release.root) !== selection.key)
+      const pending = !builtins.usingSource(id) && selection && release?.key !== selection.key
       const savedEnabled = database.get('plugins', enableSetting(id))?.enabled
       return {
         version: feature ? builtins.version(id) : undefined,

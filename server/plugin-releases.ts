@@ -1,4 +1,5 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, symlinkSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { create } from 'tar'
@@ -14,20 +15,41 @@ export type PackageRelease = { id: string; name: string; version: string; root: 
 
 function json(path: string): Record<string, any> { return JSON.parse(readFileSync(path, 'utf8')) }
 
-export function describeRelease(root: string, id: string): PackageRelease {
+export function describeRelease(root: string, id: string, entry = join(root, 'dist', 'index.js')): PackageRelease {
   const metadata = json(join(root, 'package.json'))
   const manifest = metadata.autoMas ?? metadata.autoMasc
   if (typeof metadata.name !== 'string' || builtinPluginId(metadata.name) !== id || manifest?.id !== id || manifest?.abi !== 1 ||
       !exactVersion(metadata.version)) {
     throw new Error('该插件包与当前运行时的 ABI 或插件名称不匹配')
   }
-  const entry = join(root, 'dist', 'index.js')
   if (!lstatSync(entry).isFile()) throw new Error('插件包缺少可执行入口')
   const views: string[] = manifest.views ?? []
   if (!Array.isArray(views) || views.some(view => typeof view !== 'string' || !/^[\w-]+$/u.test(view))) throw new Error('插件包页面声明无效')
   if (views.length && !lstatSync(join(root, 'dist', 'client', 'index.js')).isFile()) throw new Error('插件包缺少页面入口')
   if (id === 'webui' && !lstatSync(join(root, 'dist', 'web', 'index.html')).isFile()) throw new Error('WebUI 包缺少浏览器资源')
   return { id, name: metadata.name, version: metadata.version, root, entry, views }
+}
+
+// Source checkouts consume the same validated distribution packages as the
+// compiled host. The release build prepares this cache from pinned tarballs.
+export function packagedRoots(id: string, resolveInstalled: boolean) {
+  const compiled = import.meta.url.endsWith('.js')
+  const vendor = fileURLToPath(new URL(compiled ? '../packages/' : '../dist/official-plugins/', import.meta.url))
+  const roots = new Set([join(vendor, id)])
+  if (resolveInstalled) {
+    const require = createRequire(import.meta.url)
+    for (const name of builtinPackageNames(id)) {
+      try { roots.add(dirname(dirname(require.resolve(name)))) }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'MODULE_NOT_FOUND') throw error }
+    }
+  }
+  return [...roots].filter(root => existsSync(root))
+}
+
+export function officialLockUrl() {
+  if (import.meta.url.endsWith('.js')) return new URL('../setup-lock.json', import.meta.url)
+  const prepared = new URL('../dist/official-plugins/setup-lock.json', import.meta.url)
+  return existsSync(prepared) ? prepared : new URL('../scripts/external-plugin-lock.json', import.meta.url)
 }
 
 function dependencyRoot() {

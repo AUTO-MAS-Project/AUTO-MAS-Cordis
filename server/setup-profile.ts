@@ -1,12 +1,12 @@
 import { parseDocument } from 'yaml'
-import { builtinPackageName, builtinPluginId, builtinSources } from './builtin-sources.ts'
+import { builtinPackageName, builtinPluginId, officialPluginIds } from './builtin-sources.ts'
 import { exactVersion, normalizeNpmRegistry, publicNpmRegistry, validTarballIntegrity, type describeMarketPackage } from './market.ts'
 
 export type SetupLockEntry = { id: string; name: string; version: string; integrity?: string; presentation?: ReturnType<typeof describeMarketPackage> }
 export type SetupProfileEntry = SetupLockEntry & { enabled?: boolean; config?: unknown }
 export type SetupProfile = { registry: string; entries: SetupProfileEntry[] }
 
-const profiles = new Set([...Object.keys(builtinSources).filter(id => id !== 'setup'), 'hmr'])
+const profiles = new Set(officialPluginIds.filter(id => id !== 'setup'))
 const rootOptions = new Set(['format', 'registry', 'plugins'])
 const entryOptions = new Set(['id', 'name', 'version', 'integrity', 'disabled', 'config'])
 
@@ -52,7 +52,10 @@ export function parseSetupProfile(content: string, lock: readonly SetupLockEntry
     const isId = profiles.has(requested)
     const id = isId ? requested : builtinPluginId(requested)
     if (!id || !profiles.has(id)) throw new Error(`${at}必须指定已登记的官方插件`)
-    const name = isId ? builtinPackageName(id) : requested
+    // A versionless historical alias can follow today's canonical release lock.
+    // An explicit version or digest still identifies that alias's original bytes.
+    const name = isId || (!pins.has(requested) && data.version === undefined && data.integrity === undefined)
+      ? builtinPackageName(id) : requested
     if (seen.has(id)) throw new Error(`${at}重复指定插件 ${builtinPackageName(id)}`)
     seen.add(id)
     if (data.id !== undefined && (typeof data.id !== 'string' || !data.id.trim() || data.id.length > 128)) {

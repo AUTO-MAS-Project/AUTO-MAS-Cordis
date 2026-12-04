@@ -14,9 +14,11 @@ delete process.env.MAS_TOKEN
 delete process.env.MAS_API_TOKEN
 delete process.env.ELECTRON_RUN_AS_NODE
 
-const dataDir = resolve(process.env.MAS_DATA_DIR || resolve(homedir(), '.cordis-mas'))
 const hmr = !process.versions.electron && process.argv.includes('--hmr')
 const sourceSetup = import.meta.url.endsWith('.ts')
+const developmentOverride = sourceSetup && process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
+  && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' && process.env.MAS_IGNORE_PLUGIN_RELEASES !== '1'
+const dataDir = resolve(process.env.MAS_DATA_DIR || resolve(homedir(), developmentOverride ? '.cordis-mas-official-dev' : '.cordis-mas'))
 const startupAbort = new AbortController()
 let app: Awaited<ReturnType<typeof createApp>> | undefined
 let startup: ReturnType<typeof desktopStartup> | undefined
