@@ -1,11 +1,12 @@
 import { cp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { createRequire } from 'node:module'
+import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import vue from '@vitejs/plugin-vue'
 import { build } from 'vite'
-import { builtinPackageName, builtinSources, defaultPluginIds } from '../server/builtin-sources.ts'
+import { builtinPackageName, builtinSources, defaultPluginIds, externalPluginRepositories, officialPluginIds } from '../server/builtin-sources.ts'
+import { prepareExternalPlugins } from './external-plugin-archives.mjs'
 import { writeSetupRelease } from './setup-release.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
@@ -14,7 +15,7 @@ const sourceRoot = join(root, 'server')
 const release = join(root, 'dist', 'release')
 const workspace = (id) => join(root, 'packages', 'plugins', id)
 const sources = { ...builtinSources, hmr: './plugin-hmr.ts' }
-const storageClients = { 'storage-mysql': 'mysql2', 'storage-postgres': 'pg', 'storage-mongodb': 'mongodb' }
+const storageDrivers = new Set(['storage-mysql', 'storage-postgres', 'storage-mongodb'])
 const readJson = async path => JSON.parse(await readFile(path, 'utf8'))
 const portable = path => path.replaceAll('\\', '/')
 const relativeTypescript = /(['"])(\.\.?\/[^'"\r\n]+?\.ts)\1/gu
@@ -31,63 +32,16 @@ async function clearOutput(path) {
 
 const clients = {
   scheduler: { scheduler: 'SchedulerPage', workflows: 'WorkflowPage', 'queue-editor': 'QueueEditorPage' },
-  blockly: { blockly: 'BlocklyPage' },
   scripts: { scripts: 'ScriptsPage' },
   emulators: { emulators: 'TargetsPage' },
   games: { games: 'TargetsPage' },
   plans: { plans: 'PlansPage' },
   history: { history: 'HistoryPage', 'history-run': 'HistoryRunPage' },
-  market: { market: 'MarketPage' },
-  logger: { logger: 'LoggerPage' },
-  community: { community: 'CommunityPage', 'community-qr': 'CommunityQrPage', 'community-gacha': 'CommunityGachaPage',
-    'community-sms': 'CommunitySmsPage', 'community-calendar': 'CommunityCalendarPage', 'community-archives': 'CommunityArchivesPage',
-    'community-endfield': 'CommunityEndfieldPage' },
-  'notification-qqbot': { 'notification-qqbot': 'QqBotPage' },
 }
 
 async function write(path, contents) {
   await mkdir(dirname(path), { recursive: true })
   await writeFile(path, contents)
-}
-
-async function dependencyDirectory(name, from) {
-  const lookup = createRequire(join(from, 'package.json'))
-  try {
-    return dirname(lookup.resolve(`${name}/package.json`))
-  } catch (error) {
-    if (error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED' && error.code !== 'MODULE_NOT_FOUND') throw error
-    const path = lookup.resolve(name)
-    let directory = dirname(path)
-    while (directory !== dirname(directory)) {
-      try {
-        if ((await readJson(join(directory, 'package.json'))).name === name) return directory
-      } catch (cause) {
-        if (cause.code !== 'ENOENT') throw cause
-      }
-      directory = dirname(directory)
-    }
-    throw new Error(`Cannot find the installed package directory for ${name}`)
-  }
-}
-
-async function vendorDependency(name, from, modules, ancestors = new Set()) {
-  const directory = await dependencyDirectory(name, from)
-  if (ancestors.has(directory)) throw new Error(`Cyclic storage client dependency: ${name}`)
-  const target = join(modules, ...name.split('/'))
-  await cp(directory, target, { recursive: true, dereference: true,
-    filter: source => join(directory, 'node_modules') !== source })
-  const manifest = await readJson(join(directory, 'package.json'))
-  const parents = new Set([...ancestors, directory])
-  for (const dependency of Object.keys(manifest.dependencies ?? {})) {
-    await vendorDependency(dependency, directory, join(target, 'node_modules'), parents)
-  }
-  for (const dependency of Object.keys(manifest.optionalDependencies ?? {})) {
-    // A platform-specific optional package can be absent from the locked installation.
-    const installed = await dependencyDirectory(dependency, directory).catch(error => {
-      if (error.code !== 'MODULE_NOT_FOUND') throw error
-    })
-    if (installed) await vendorDependency(dependency, directory, join(target, 'node_modules'), parents)
-  }
 }
 
 const builtSource = new Map()
@@ -168,32 +122,19 @@ async function buildPlugin(id, source) {
   await copyGraph([resolve(sourceRoot, source)], server)
   const from = `./server/${source.replace(/^\.\//u, '').replace(/\.ts$/u, '.js')}`
   await write(join(dist, 'index.js'), id === 'hmr' ? `export { createHmrFeature } from ${JSON.stringify(from)};\n`
-    : `export { default${storageClients[id] ? ', driver' : ''} } from ${JSON.stringify(from)};\n`)
-  if (storageClients[id]) await vendorDependency(storageClients[id], directory, join(dist, 'server', 'vendor', 'node_modules'))
+    : `export { default } from ${JSON.stringify(from)};\n`)
   const iconPath = join('builtin-plugins', 'icons', `${id}.png`)
   const icon = await readFile(join(sourceRoot, iconPath)).catch(error => {
     if (error.code !== 'ENOENT') throw error
   })
   if (icon) await write(join(server, iconPath), icon)
-  if (id === 'theme-suzuran') await cp(join(sourceRoot, 'themes', 'suzuran'), join(server, 'themes', 'suzuran'), { recursive: true })
-  if (id === 'virtual-display') {
-    await mkdir(join(server, 'native'), { recursive: true })
-    await cp(join(sourceRoot, 'native', 'parsec-display.ps1'), join(server, 'native', 'parsec-display.ps1'))
-  }
   if (id === 'webui') await cp(join(root, 'dist', 'web'), join(dist, 'web'), { recursive: true })
   if (clients[id]) await buildClient(id, clients[id], join(dist, 'client'))
-  if (id === 'blockly') await cp(join(root, 'dist', 'web', 'blockly-media'), join(dist, 'client', 'media'), { recursive: true })
   await cp(license, join(dist, 'LICENSE'))
-  if (defaultPluginIds.has(id) || id === 'desktop' || storageClients[id] || process.env.MAS_COMPAT_PLUGIN_BUNDLE === '1') {
-    const target = join(release, 'packages', id)
-    await mkdir(target, { recursive: true })
-    await cp(dist, join(target, 'dist'), { recursive: true })
-    await cp(join(directory, 'package.json'), join(target, 'package.json'))
-    if (storageClients[id]) await cp(target, join(runtimeDir, 'dist', 'packages', id), { recursive: true })
-  }
   return { id, name: metadata.name, version: metadata.version, directory }
 }
 
+execFileSync(process.execPath, [join(root, 'packages', 'plugin-sdk', 'build.mjs')], { cwd: root, stdio: 'inherit' })
 await build({ root })
 await clearOutput(release)
 const runtimeDir = join(root, 'packages', 'runtime')
@@ -211,9 +152,33 @@ await cp(license, join(release, 'LICENSE'))
 const serverEntry = join(runtimeDir, 'dist', 'server', 'main.js')
 await write(serverEntry, `#!/usr/bin/env node\n${await readFile(serverEntry, 'utf8')}`)
 await cp(join(runtimeDir, 'dist', 'server'), join(release, 'server'), { recursive: true })
-const workspaceIds = (await readdir(join(root, 'packages', 'plugins'), { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name)
-if (Object.keys(sources).length !== workspaceIds.length || workspaceIds.some(id => !Object.hasOwn(sources, id))) throw new Error('Plugin workspaces must match the builtin catalog')
-const plugins = []
+const manifests = await readdir(join(root, 'packages', 'plugins'), { withFileTypes: true })
+const workspaceIds = []
+for (const entry of manifests.filter(item => item.isDirectory())) {
+  try { await readFile(join(workspace(entry.name), 'package.json')); workspaceIds.push(entry.name) }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
+}
+if (Object.keys(sources).length !== workspaceIds.length || workspaceIds.some(id => !Object.hasOwn(sources, id))) {
+  throw new Error('Local plugin workspaces must match the retained source catalog')
+}
+const plugins = await prepareExternalPlugins()
 for (const [id, source] of Object.entries(sources)) plugins.push(await buildPlugin(id, source))
-await writeSetupRelease(root, plugins, [join(runtimeDir, 'dist'), release])
-console.log(`Built ${runtime.name} and ${workspaceIds.length} plugin packages`)
+const byId = new Map(plugins.map(plugin => [plugin.id, plugin]))
+if (byId.size !== officialPluginIds.length || officialPluginIds.some(id => !byId.has(id))) {
+  throw new Error('Official plugin archives and local workspaces do not cover the catalog')
+}
+for (const { id, directory } of plugins) {
+  if (!defaultPluginIds.has(id) && id !== 'desktop' && !storageDrivers.has(id) && process.env.MAS_COMPAT_PLUGIN_BUNDLE !== '1') continue
+  const target = join(release, 'packages', id)
+  if (Object.hasOwn(externalPluginRepositories, id)) {
+    // An external tarball may ship its dependencies alongside dist/.
+    await cp(directory, target, { recursive: true })
+  } else {
+    await mkdir(target, { recursive: true })
+    await cp(join(directory, 'dist'), join(target, 'dist'), { recursive: true })
+    await cp(join(directory, 'package.json'), join(target, 'package.json'))
+  }
+  if (storageDrivers.has(id)) await cp(target, join(runtimeDir, 'dist', 'packages', id), { recursive: true })
+}
+await writeSetupRelease(root, officialPluginIds.map(id => byId.get(id)), [join(runtimeDir, 'dist'), release])
+console.log(`Built ${runtime.name} with ${workspaceIds.length} local plugins and ${plugins.length - workspaceIds.length} verified external releases`)

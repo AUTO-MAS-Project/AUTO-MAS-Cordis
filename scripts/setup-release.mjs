@@ -9,10 +9,10 @@ import published from './published-plugin-integrity.json' with { type: 'json' }
 // have different archive contents and need their own digest.
 export async function writeSetupRelease(root, plugins, destinations) {
   const immutable = new Map(published.map(plugin => [`${plugin.name}@${plugin.version}`, plugin.integrity]))
-  const lock = await Promise.all(plugins.map(async ({ id, name, version, directory }) => {
+  const lock = await Promise.all(plugins.map(async ({ id, name, version, directory, integrity }) => {
     const manifest = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
     return { id, name, version, presentation: describeMarketPackage(manifest),
-      integrity: immutable.get(`${name}@${version}`) ?? (await npmPackageArchive(directory)).integrity }
+      integrity: integrity ?? immutable.get(`${name}@${version}`) ?? (await npmPackageArchive(directory)).integrity }
   }))
   const byName = new Map(lock.map(plugin => [plugin.name, plugin]))
   const document = parseDocument(await readFile(join(root, 'auto-mas.yml'), 'utf8'), { uniqueKeys: true })
