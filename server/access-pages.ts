@@ -7,7 +7,7 @@ import type { Component, Input } from './ui.ts'
 
 const accessPath = '/access'
 const accountPath = `${accessPath}/users`
-const password = field('password', '密码', { kind: 'password', required: true, hint: '至少 8 个字符' })
+const password = field('password', '密码', { kind: 'password', required: true })
 
 function readPassword(input: Input) {
   if (typeof input.password !== 'string' || !input.password) throw new Error('请输入密码')

@@ -26,13 +26,12 @@ const SESSION_LIMIT = 512
 const ATTEMPT_WINDOW = 60_000
 const LOCAL_ATTEMPTS = 8
 const GLOBAL_ATTEMPTS = 80
-const MAX_PASSWORD_BYTES = 1024
 const dummySalt = randomBytes(16)
 const dummyVerifier = randomBytes(32)
 
 export const authConfig = Schema.object({
   username: Schema.string().max(128).required().description('用户名'),
-  password: Schema.string().role('secret').description('至少 8 个字符。修改时留空会保留当前密码。'),
+  password: Schema.string().role('secret').description('修改时留空会保留当前密码。'),
 }).description('登录凭据')
 
 function digest(value: string) {
@@ -64,8 +63,8 @@ function checkedUsername(value: unknown) {
 }
 
 async function passwordCredentials(password: unknown) {
-  if (typeof password !== 'string' || Array.from(password).length < 8 || Buffer.byteLength(password) > MAX_PASSWORD_BYTES) {
-    throw new Error('密码至少需要 8 个字符，且不能超过 1024 字节')
+  if (typeof password !== 'string' || !password) {
+    throw new Error('请输入密码')
   }
   const salt = randomBytes(16)
   return { salt: salt.toString('hex'), verifier: (await derive(password, salt)).toString('hex') }
@@ -360,7 +359,7 @@ export class WebAuth {
     if ('retryAfter' in attempt) return { status: 429, retryAfter: attempt.retryAfter }
     const generation = this.generation
     let identity: AuthIdentity | undefined
-    if (this.enabled && typeof password === 'string' && Buffer.byteLength(password) <= MAX_PASSWORD_BYTES) {
+    if (this.enabled && typeof password === 'string' && password) {
       const verified = await this.verifyPassword(attempt.credentials, password)
       if (verified && verified.revision === this.accountRevisions.get(verified.credentials.id)) {
         identity = { kind: 'account', userId: verified.credentials.id, username: verified.credentials.username }
