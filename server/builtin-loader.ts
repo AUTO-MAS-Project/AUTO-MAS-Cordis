@@ -50,7 +50,7 @@ export function officialFeature(factory: Factory, runtime: FeatureRuntime, id: s
 }
 
 export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boolean; preferSource: boolean;
-  overrides: Awaited<ReturnType<typeof officialWorkspaceOverrides>> }, warn: (message: string) => void) {
+  overrides: Awaited<ReturnType<typeof officialWorkspaceOverrides>>; activeDriver?: PackageRelease }, warn: (message: string) => void) {
   const key = options.hot ? randomUUID() : undefined
   const compiled = import.meta.url.endsWith('.js')
   const usingSource = (id: string) => options.overrides.has(id) || !compiled && options.preferSource && (id === 'hmr' || Object.hasOwn(builtinSources, id))
@@ -61,7 +61,9 @@ export function createBuiltinLoader(runtime: FeatureRuntime, options: { hot: boo
   const previous = new Map<string, PackageRelease>()
   const bundled = new Map<string, PackageRelease>()
   for (const id of officialPluginIds) {
-    if (compiled || (id !== 'hmr' && !Object.hasOwn(builtinSources, id))) {
+    if (options.activeDriver?.id === id && !options.overrides.has(id)) {
+      bundled.set(id, options.activeDriver)
+    } else if (compiled || (id !== 'hmr' && !Object.hasOwn(builtinSources, id))) {
       const installed = !compiled || defaultPluginIds.has(id) || compatibilityBundle || (id === 'desktop' && !!runtime.desktopHost)
       for (const root of packagedRoots(id, installed)) {
         try { bundled.set(id, describeRelease(root, id)); break }

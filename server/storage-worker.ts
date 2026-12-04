@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
 import { DatabaseConflictError, queryRows, type DatabaseSession } from './database.ts'
 import { filterRunHistory, type RunStorageQueries } from './storage.ts'
+import type { PackageRelease } from './plugin-releases.ts'
+import { loadStorageDriver } from './storage-driver-loader.ts'
 import { openStorage } from './storage-bootstrap.ts'
 import { sqliteDriver } from './storage-sqlite.ts'
 import type { StorageReply, StorageRequest } from './storage-transport.ts'
@@ -12,7 +14,9 @@ const port = parentPort!
 const rollback = Symbol('rollback')
 
 async function start() {
+  const drivers = new Map<string, PackageRelease>()
   const storage = await openStorage({ dataDir: workerData.dataDir, sqlite: sqliteDriver,
+    resolveDriver: backend => loadStorageDriver(workerData.dataDir, backend, release => drivers.set(backend, release)),
     onLocked: workerData.holdStartup ? async () => {
       const released = once(port, 'message')
       port.postMessage({ locked: true })
@@ -122,7 +126,7 @@ async function start() {
       }
     })()
   })
-  port.postMessage({ ready: true, status: storage.status, fresh: storage.fresh })
+  port.postMessage({ ready: true, status: storage.status, fresh: storage.fresh, activeDriver: drivers.get(storage.status.backend) })
 }
 
 void start().catch(error => port.postMessage({ startupError: error instanceof Error ? error.message : '无法初始化存储' }))

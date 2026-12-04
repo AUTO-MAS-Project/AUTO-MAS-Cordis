@@ -2,17 +2,19 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { MessageChannel, Worker, receiveMessageOnPort } from 'node:worker_threads'
 import { DatabaseConflictError, MasDatabase, StorageDrivers, type DatabaseConnection, type DatabaseSession, type Row, type StoredRecord } from './database.ts'
 import { Store, type RunHistoryFilter, type StoreBridge } from './storage.ts'
+import type { PackageRelease } from './plugin-releases.ts'
 import type { StorageStatus } from './storage-bootstrap.ts'
 import { stageStorageTransaction } from './storage-transaction.ts'
 import type { StorageCommand, StorageReply, StorageRequest } from './storage-transport.ts'
 
 const requestTimeout = 30_000
+type StorageReady = { status: StorageStatus; fresh: boolean; activeDriver?: PackageRelease }
 
 export async function startStorage(dataDir: string, report?: (status: StorageStatus) => void, startupSignal?: AbortSignal,
   onLocked?: () => Promise<void>) {
   startupSignal?.throwIfAborted()
   const worker = new Worker(new URL('./storage-worker.ts', import.meta.url), { workerData: { dataDir, holdStartup: !!onLocked } })
-  const ready = Promise.withResolvers<{ status: StorageStatus; fresh: boolean }>()
+  const ready = Promise.withResolvers<StorageReady>()
   const aborters = new Set<(error: Error) => void>()
   let failure: Error | undefined
   let closing: Promise<void> | undefined
@@ -27,14 +29,14 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
 
   worker.on('error', () => fail(new Error('无法运行数据库进程')))
   worker.on('exit', () => { if (!closing) fail(new Error('数据库进程已停止')) })
-  worker.on('message', (message: { locked?: boolean; status?: StorageStatus; ready?: boolean; fresh?: boolean; startupError?: string }) => {
+  worker.on('message', (message: Partial<StorageReady> & { locked?: boolean; ready?: boolean; startupError?: string }) => {
     if (message.startupError) fail(new Error(message.startupError))
     else if (message.locked && onLocked) {
       void onLocked().then(() => {
         if (!failure) worker.postMessage('continue')
       }).catch(error => fail(error instanceof Error ? error : new Error(String(error))))
     }
-    else if (message.ready && message.status) ready.resolve({ status: message.status, fresh: !!message.fresh })
+    else if (message.ready && message.status) ready.resolve({ status: message.status, fresh: !!message.fresh, activeDriver: message.activeDriver })
     else if (message.status) {
       try { report?.(message.status) } catch { /* Storage progress is advisory. */ }
     }

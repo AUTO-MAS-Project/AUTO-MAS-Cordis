@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { builtinPackageName } from './builtin-sources.ts'
 import type { StorageDriver } from './database.ts'
 import { exactVersion, fetchPluginTarball } from './market.ts'
-import { describeRelease, stageBuiltinArchive } from './plugin-releases.ts'
+import { describeRelease, officialLockUrl, packagedRoots, stageBuiltinArchive, type PackageRelease } from './plugin-releases.ts'
+import { officialWorkspaceOverrides } from './plugin-workspace.ts'
 import { type RemoteBackend, StorageError, writeStorageFile } from './storage-config.ts'
 
 type DriverPin = { id: string; name: string; version: string; integrity: string }
@@ -14,7 +14,7 @@ const archiveLimit = 16 * 1024 * 1024
 const driverIds = new Set(['storage-mysql', 'storage-postgres', 'storage-mongodb'])
 
 async function driverPin(id: string): Promise<DriverPin> {
-  const pins: unknown = JSON.parse(await readFile(new URL('../setup-lock.json', import.meta.url), 'utf8'))
+  const pins: unknown = JSON.parse(await readFile(officialLockUrl(), 'utf8'))
   const name = builtinPackageName(id)
   const pin = Array.isArray(pins) ? pins.find(entry => entry?.id === id) : undefined
   if (pin?.name !== name || !exactVersion(pin.version) || typeof pin.integrity !== 'string' ||
@@ -41,7 +41,7 @@ async function readArchive(path: string, pin: DriverPin) {
 }
 
 export async function retainStorageDriverArchive(dataDir: string, id: string, version: string, body: Buffer) {
-  if (!import.meta.url.endsWith('.js') || !driverIds.has(id)) return
+  if (!driverIds.has(id)) return
   const pin = await driverPin(id)
   if (pin.version !== version || !archiveMatches(body, pin)) return
   const path = archivePath(dataDir, pin)
@@ -56,22 +56,25 @@ function checkDriver(module: { driver?: Partial<StorageDriver> }, backend: Remot
   return driver as StorageDriver
 }
 
-export async function loadStorageDriver(dataDir: string, backend: RemoteBackend): Promise<StorageDriver> {
-  const id = `storage-${backend}`
-  if (import.meta.url.endsWith('.ts')) {
-    const source = new URL(`./builtin-plugins/${id}.ts`, import.meta.url)
-    return checkDriver(await import(source.href), backend)
+export async function loadStorageDriver(dataDir: string, backend: RemoteBackend, loaded?: (release: PackageRelease) => void): Promise<StorageDriver> {
+  async function fromRelease(release: PackageRelease) {
+    const driver = checkDriver(await import(pathToFileURL(release.entry).href), backend)
+    loaded?.(release)
+    return driver
   }
+  const id = `storage-${backend}`
+  const override = (await officialWorkspaceOverrides()).get(id)
+  if (override) return fromRelease(override.release)
   const pin = await driverPin(id)
-  const vendor = fileURLToPath(new URL(`../packages/${id}/`, import.meta.url))
-  const require = createRequire(import.meta.url)
-  const installed = (() => {
-    try { return dirname(dirname(require.resolve(pin.name))) } catch { return undefined }
-  })()
-  for (const root of [vendor, installed]) {
-    if (!root || !await lstat(root).catch(() => undefined)) continue
-    const release = describeRelease(root, id)
-    if (release.version === pin.version) return checkDriver(await import(pathToFileURL(release.entry).href), backend)
+  for (const root of packagedRoots(id, true)) {
+    try {
+      const release = describeRelease(root, id)
+      if (release.version === pin.version && release.name === pin.name) {
+        return await fromRelease(release)
+      }
+    } catch (error) {
+      console.warn(`随包数据库驱动 ${id} 无法加载，尝试其他已锁定来源。${(error as Error).message}`)
+    }
   }
   const path = archivePath(dataDir, pin)
   const marketArchive = join(dataDir, 'plugins', 'market-downloads', `${createHash('sha256').update(`${pin.name}@${pin.version}`).digest('hex')}.tgz`)
@@ -79,7 +82,7 @@ export async function loadStorageDriver(dataDir: string, backend: RemoteBackend)
   const body = cached ?? await readArchive(marketArchive, pin) ??
     await fetchPluginTarball(pin.name, pin.version, fetch, { integrity: pin.integrity, signal: AbortSignal.timeout(15_000) })
   const { release } = await stageBuiltinArchive(dataDir, id, pin.version, body, { name: pin.name })
-  const driver = checkDriver(await import(pathToFileURL(release.entry).href), backend)
+  const driver = await fromRelease(release)
   if (!cached) await retainStorageDriverArchive(dataDir, id, pin.version, body)
   return driver
 }

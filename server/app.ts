@@ -226,7 +226,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       firstCommunityStart = false
       return first
     },
-  }, { hot: hmrCapable, overrides, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
+  }, { hot: hmrCapable, overrides, activeDriver: storage.activeDriver, preferSource: options.hmr === true && process.env.MAS_DEV_USE_PLUGIN_RELEASES !== '1' },
   message => context.logger('loader').warn(message))
   context.effect(() => builtins.dispose)
   const catalog = new Map<string, Feature>()
