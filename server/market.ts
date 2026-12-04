@@ -418,7 +418,7 @@ function searchCatalog(catalog: Map<string, CatalogEntry>, term: string) {
   return [...catalog.values()].filter(entry => !needle || entry.text.some(value => value.includes(needle))).map(entry => entry.item)
 }
 
-async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOptions, official: boolean, registry: () => Promise<string>,
+async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOptions & { legacySearch?: string }, official: boolean, registry: () => Promise<string>,
   registryTimeout?: number, lastCatalog?: () => Promise<Map<string, CatalogEntry> | undefined>) {
   const bytes = await requestBytes(url, catalogByteLimit, request, { ...options, redirects: 3, sameOrigin: true })
   if (official) return bytes
@@ -426,6 +426,7 @@ async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOpt
   if (object(data).schemaVersion !== undefined) return bytes
   const rows = Array.isArray(data) ? data : object(data).objects
   if (!Array.isArray(rows)) throw new Error('插件目录缺少 objects 列表')
+  const needle = options.legacySearch
   // Unversioned npm-style indexes may omit mas.hidden and localized descriptions.
   // Resolve missing metadata once before caching, so offline filtering uses the same visibility.
   const resolved: unknown[] = []
@@ -435,7 +436,14 @@ async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOpt
     const batch = await Promise.all(rows.slice(offset, offset + manifestConcurrency).map(async value => {
       const row = object(value)
       const candidate = candidateOf(row)[0]
-      if (!candidate || candidate.manifest) return value
+      if (!candidate) return
+      // A standalone search only needs manifests for matching rows. The Runtime caches the entire catalog.
+      if (needle) {
+        const fields = [candidate.name, candidate.description, candidate.manifest?.description, ...(candidate.keywords ?? []),
+          ...Object.values(object(object(candidate.manifest?.mas).description))]
+        if (!fields.some(field => typeof field === 'string' && field.toLowerCase().includes(needle))) return
+      }
+      if (candidate.manifest) return value
       missing = true
       try {
         options.signal?.throwIfAborted()
@@ -449,8 +457,8 @@ async function fetchCatalog(url: URL, request: typeof fetch, options: RequestOpt
     }))
     for (const row of batch) if (row) resolved.push(row)
   }
-  if (!missing) return bytes
-  if (!resolved.some(row => candidateOf(row).length) && !await previous) throw new Error('插件目录中的版本信息无法验证')
+  if (!missing && !needle) return bytes
+  if (missing && !resolved.length && !await previous) throw new Error('插件目录中的版本信息无法验证')
   return Buffer.from(JSON.stringify(resolved))
 }
 
@@ -485,7 +493,7 @@ export async function searchMarket(search = '', request: typeof fetch = fetch, o
 
   try {
     if (marketCatalogSources(endpoint).length) {
-      const bytes = await fetchCatalog(new URL(endpoint), request, searchRequest, false, async () => registry, options.registryTimeout)
+      const bytes = await fetchCatalog(new URL(endpoint), request, { ...searchRequest, legacySearch: term.toLowerCase() }, false, async () => registry, options.registryTimeout)
       return searchCatalog(parseCatalog(bytes, false), term)
     }
 
