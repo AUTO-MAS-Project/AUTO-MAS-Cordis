@@ -4,10 +4,10 @@
 
 | 需求 | 对照入口 |
 | --- | --- |
-| 接入新游戏或脚本 | 对照现有专项和 `AdapterSpec`，复用托管、账号、队列与执行阶段。按需订阅 `mas/run-stage`，需要顺序保证时用 `mas/before-script` 和 `mas/after-script`。 [专项说明](../../../../server/game-plugins/README.md) [适配器接口](../../../../server/adapters.ts) |
-| 新通知、模拟器或主题 | 复用同类插件的服务注册，例如 Webhook、SMTP 通知、MuMu 多开和铃兰主题。 [Webhook](../../../../server/builtin-plugins/notifications.ts) [SMTP](../../../../server/builtin-plugins/notification-smtp.ts) [MuMu](../../../../server/builtin-plugins/emulator-mumu.ts) [铃兰主题](../../../../server/builtin-plugins/theme-suzuran.ts) |
-| 共享服务或持久化 | 在组件声明 `inject` 和 `provide`，通过 Cordis 作用域访问服务。可选服务可通过 `ctx.inject` 挂接。新插件持久化优先用 `mas.database`，沿用现有记录 ID 和事务约定。 [设置插件](../../../../server/builtin-plugins/settings.ts) [数据库文档](../../../../docs/development.md#数据库存储) |
-| 配置和页面 | 导出 Schemastery `Config` 或 `schema` 生成配置表单并在后端校验。页面优先用 `mas.ui` 的声明式组件和查询、动作。内置的自定义 Vue 页面从 `builtin:*` 视图表定位。第三方自定义页面用 `ui.client` 注册导出 `mount(element, context)` 的 ES 模块。 [WebUI 接口](../../../../server/ui.ts) [内置视图表](../../../../web/plugin-views.ts) [业务页面](../../../../docs/development.md#插件业务页面) |
+| 接入新游戏或脚本 | 对照现有专项和 `AdapterSpec`，复用托管、账号、队列与执行阶段。按需订阅 `mas/run-stage`，需要顺序保证时用 `mas/before-script` 和 `mas/after-script`。 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters) [适配器接口](../../../../server/adapters.ts) |
+| 新通知、模拟器或主题 | 复用同类插件的服务注册，例如 Webhook、SMTP 通知、MuMu 多开和铃兰主题。 [Webhook](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/main/plugins/notifications) [SMTP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications/tree/main/plugins/notification-smtp) [MuMu](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices/tree/main/plugins/emulator-mumu) [铃兰主题](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/main/plugins/theme-suzuran) |
+| 共享服务或持久化 | 在组件声明 `inject` 和 `provide`，通过 Cordis 作用域访问服务。可选服务可通过 `ctx.inject` 挂接。新插件持久化优先用 `mas.database`，沿用现有记录 ID 和事务约定。 [设置插件](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console/tree/main/plugins/settings) [数据库文档](../../../../docs/development.md#数据库存储) |
+| 配置和页面 | 导出 Schemastery `Config` 或 `schema` 生成配置表单并在后端校验。页面优先用 `mas.ui` 的声明式组件和查询、动作。主仓页面保留宿主视图表。外仓页面和自定义字段通过插件客户端入口提供。第三方自定义页面用 `ui.client` 注册导出 `mount(element, context)` 的 ES 模块。 [WebUI 接口](../../../../server/ui.ts) [内置视图表](../../../../web/plugin-views.ts) [业务页面](../../../../docs/development.md#插件业务页面) |
 
 - `apply(ctx, config)` 在组件自己的作用域运行。用作用域注册服务、事件、界面、路由与定时器，确保停用和热重载时释放监听、子进程等资源。保留已有插件配置和数据可读性。客户端使用 `query`、`act` 和取消信号，卸载时清理监听与视图。
 - 用 `.required()` 声明启动所需的字段，用 `.default(value)` 声明省略时使用的值。两者同时声明时先填默认值，再校验。空白文本视为未填写，布尔值 `false` 和数字 `0` 保持原值。配置未通过校验时宿主不会调用 `apply`。

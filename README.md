@@ -77,7 +77,7 @@ AUTO-MASC 负责调度，实际的游戏操作由各上游脚本完成。请先�
 | 无限暖暖 | [奇想盒](https://github.com/nikkigallery/Whimbox) |
 | 任意游戏 | 通用托管（任意命令行程序）、任意 MaaFramework 项目、Node.js 工作流节点 |
 
-各脚本的版本要求和运行条件见 [专项说明](server/game-plugins/README.md)。想接入的脚本不在表中？可以参考已有专项插件，让 AI 帮你写一个新的专项插件。
+各脚本的版本要求和运行条件见 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/blob/main/docs/game-adapters.md)。想接入的脚本不在表中？可以参考已有专项插件，让 AI 帮你写一个新的专项插件。
 
 ## 快速开始
 
@@ -101,6 +101,7 @@ npx --package=@auto-mas/runtime auto-masc
 git clone https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis.git
 cd AUTO-MAS-Cordis
 corepack yarn install --immutable
+corepack yarn prepare:plugins
 corepack yarn build
 npm start
 ```
@@ -189,6 +190,7 @@ AUTO-MASC 是基于 Cordis 插件框架的新版本，数据独立存放在 `~/.
 git clone https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis.git
 cd AUTO-MAS-Cordis
 corepack yarn install --immutable
+corepack yarn prepare:plugins
 npm run plugin:new -- "my-plugin" --description "我的插件"
 npm run dev
 ```
@@ -199,7 +201,7 @@ npm run dev
 
 在 Claude Code、Codex、Cursor 等 AI 编程工具中打开项目，用自然语言描述需求，例如：
 
-> 参考 `server/builtin-plugins/` 中已有的通知插件，在 `external/plugin-my-plugin` 里实现一个通过 Bark 推送任务结果的通知渠道，配置项包括服务器地址和设备密钥。
+> 参考 官方通知仓 `AUTO-MAS-Cordis-Notifications/plugins` 中的 Webhook 渠道，在 `external/plugin-my-plugin` 里实现一个通过 Bark 推送任务结果的通知渠道，配置项包括服务器地址和设备密钥。
 
 **3. 加载并调试**
 

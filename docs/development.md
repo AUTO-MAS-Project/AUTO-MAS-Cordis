@@ -8,6 +8,7 @@ AUTO-MASC（Make All Script Cordis，简称 MASC）是独立于旧安装目录�
 
 ```sh
 corepack yarn install --immutable
+corepack yarn prepare:plugins
 corepack yarn build
 npm start
 ```
@@ -33,7 +34,30 @@ corepack yarn pack:plugins
 
 Runtime 默认携带 Web 控制台、插件市场、托管与调度、计划、历史、数据管理、通用脚本与设备管理。通用模拟器负责通过 ADB 连接设备和启动前台程序。MuMu、雷电、ModAVD 的多开支持由各自的插件注册，可从市场按需安装。旧版本升级后，装好并启用 `emulator-mumu` 即可继续使用已有 MuMu 托管。Windows 安装包和便携版由桌面项目生成。
 
-`pack:plugins` 将 `@auto-mas/runtime` 与所有内置插件按各自版本输出到 `release/npm`，索引记录文件名和 SHA-512。官方插件命名为 `@auto-mas/auto-mas-plugin-<名称>`，版本在 `packages/plugins/<插件 ID>/package.json` 中维护。构建后可从该工作区运行 `corepack yarn workspace @auto-mas/auto-mas-plugin-scheduler pack`，或在具有 `@auto-mas` 发布权限的环境中上传指定 tarball。先发布插件包，再发布依赖它们的 `@auto-mas/runtime`。
+主仓维护 19 个宿主插件及 `@auto-mas/plugin-sdk`，另有 42 个官方插件按功能归入下表。每行对应一个独立 Git 仓。每个插件在所属仓的 `plugins/<ID>/package.json` 独立维护 npm 版本，主仓插件继续使用 `packages/plugins/<ID>`。安装、卸载和回退以插件 ID 和包版本为单位。
+
+| 功能仓 | 插件 ID |
+| --- | --- |
+| [Adapters](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters) | maa、baah、bettergi、zenless、okww、oknte、whimbox、m9a、mss、hsr、maaend、src、maafw、maa-updates、maafw-projects |
+| [Devices](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Devices) | devices、emulator-mumu、emulator-ldplayer、emulator-modavd、desktop-session、virtual-display、obs-replay |
+| [Notifications](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Notifications) | notifications（Webhook）、notification-windows、notification-smtp、notification-satori、notification-qqbot、notification-serverchan、notification-cmcc |
+| [Console](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Console) | home、market、logger、settings、appearance、theme-suzuran |
+| [Storage](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Storage) | storage-mysql、storage-postgres、storage-mongodb |
+| [Workflows](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Workflows) | blockly、node-module |
+| [Community](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Community) | community |
+| [MCP](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-MCP) | mcp |
+
+普通构建按 `scripts/external-plugin-lock.json` 获取已发布归档并校验 SHA-512。`pack:plugins` 将 61 个插件、SDK 和 Runtime 放到 `release/npm`。每个包的版本和摘要见该目录的 `index.json`。离线构建时把 `MAS_PLUGIN_ARCHIVES` 指向已下载的归档目录。联调候选版本时，把 `MAS_PLUGIN_CANDIDATES` 指向包含全部 42 个归档和候选 `index.json` 的目录，再运行同一组构建命令。
+
+从源码调试单个官方插件时，先在对应仓运行 `corepack yarn install --immutable` 和 `corepack yarn build`，再在宿主根目录运行以下 PowerShell 命令。多个插件可列入同一份 JSON。配置仅由启动宿主的维护者设置，清除后重启即可恢复发行包。
+
+```powershell
+corepack yarn prepare:plugins
+$env:MAS_OFFICIAL_PLUGIN_WORKSPACES = @{ market = (Resolve-Path ../AUTO-MAS-Cordis-Console).Path } | ConvertTo-Json -Compress
+corepack yarn dev
+```
+
+独立发布时先发布 SDK，再发布变更的插件。保留候选目录并运行 `corepack yarn prepare:plugins --promote`，脚本会从公共 npm 复核已发布的归档。随后运行 `corepack yarn install` 更新锁并用 `corepack yarn install --immutable` 复验，最后发布锁定该组合的 Runtime 和 Desktop。
 
 发布到 npm 后，纯 Web 部署可运行 `npm exec --package=@auto-mas/runtime -- auto-masc`。本地测试可将 runtime 及它依赖的默认插件 tarball 一起安装到空 npm 项目，随后运行 `auto-masc`。已有脚本使用的 `auto-mas` 命令仍可启动程序。
 
@@ -301,7 +325,7 @@ export default async function run({ input, signal, log }) {
 
 - Cordis Loader 负责发行版组件的启动和停用。业务插件在服务作用域登记查询、动作及页面，Web 渲染器按声明呈现。自定义模块可放在数据目录的 `plugins/` 中，在插件中心登记后手动启用。
 - 托管管理先选择专项，再进入独立配置页。托管详情里管理账号。调度中心的「新建任务」选择本次托管或队列、运行起点和账号范围。新建队列在独立页面保存定时规则。
-- 游戏专项按上游入口独立注册。适用版本和运行条件见 [专项说明](../server/game-plugins/README.md)。线上市场发现 npm 包名为 `auto-mas-plugin-<名称>` 的插件，也支持 `@scope/auto-mas-plugin-<名称>`。发布时可加 `auto-mas-plugin` 关键词。安装使用固定版本和 SHA-512 校验。插件包应交付可直接导入的 JavaScript 和所需依赖，并在包清单声明入口。新安装的插件由用户单独启用。
+- 游戏专项按上游入口独立注册。适用版本和运行条件见 [专项说明](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Adapters/blob/main/docs/game-adapters.md)。线上市场发现 npm 包名为 `auto-mas-plugin-<名称>` 的插件，也支持 `@scope/auto-mas-plugin-<名称>`。发布时可加 `auto-mas-plugin` 关键词。安装使用固定版本和 SHA-512 校验。插件包应交付可直接导入的 JavaScript 和所需依赖，并在包清单声明入口。新安装的插件由用户单独启用。
 - 支持通用进程和 MaaFramework ProjectInterface V2 项目。MaaFramework 通过官方 `@maaxyz/maa-node` 在独立子进程运行。主机设备插件详情可检查 ADB，Windows 可使用 Win32 控制器。
 - 「游戏社区」按角色提供手动签到与北京时间每日签到。插件配置中可开启「启动时签到」。早期未分组的账号会归入同名用户，凭据卡片可拖拽排序。
 - 在「游戏社区 → 添加用户」保存后，按渠道添加社区凭据。每份凭据可关联该渠道下多个已绑定的游戏角色。添加角色时再选游戏并填写角色 UID 和区服，各角色有自己的签到计划。凭据表单可在独立标签页打开官网，已授权的凭据由用户回到控制台导入。
@@ -382,7 +406,10 @@ export default {
 
 ## 验证
 
+主仓类型检查覆盖宿主源码、宿主测试和浏览器测试。功能仓各自运行 `corepack yarn typecheck` 检查插件源码。拆仓前保留的适配器、社区和日志测试继续由主仓执行，`npm test` 会从校验过的插件包解析旧导入路径。首次运行时先准备插件归档。已显式配置的 `MAS_OFFICIAL_PLUGIN_WORKSPACES` 会让这些测试使用相应检出的 `dist`，更新源码后先在功能仓重新构建。
+
 ```sh
+corepack yarn prepare:plugins
 npm test
 npm run typecheck
 npm run build

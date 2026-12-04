@@ -11,7 +11,7 @@
 | Schemastery 3.18.0 | `server/schema.ts` 提供配置声明与校验，WebUI 根据插件导出的配置声明渲染表单。 |
 | Vue 3.5.46、Element Plus 2.14.8、Vite 8.3.8、`ws` 8.23.0 | `web/main.ts` 挂载 Vue 控制台，`web/App.vue` 管理页面和导航，`web/api.ts` 连接同源 API 与 WebSocket。复用现有组件及样式，对照 `web/main.ts` 确认全局注册范围。 |
 | SQLite、MySQL、PostgreSQL、MongoDB | 默认用 Node 内置 `node:sqlite` 保存 `mas.db`。可选驱动由 `storage-mysql`、`storage-postgres` 和 `storage-mongodb` 插件提供。业务插件通过 `mas.database` 访问数据。 |
-| `@auto-mas/runtime` 0.9.0 | `packages/runtime` 是 npm 工作区，提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop` 入口。`packages/plugins/*` 维护官方插件包清单和各自版本。 |
+| `@auto-mas/runtime` | `packages/runtime` 是 npm 工作区，提供 `auto-masc`（兼容 `auto-mas`）命令和 `./desktop` 入口。主仓的 `packages/plugins/*` 维护 19 个宿主插件，其余官方包在八个功能仓的 `plugins/*` 维护。 |
 | Node 内置测试运行器、Playwright 1.65.1 | `node --test` 运行仓库测试，`e2e/` 由 Playwright 验证浏览器交互。`playwright.config.ts` 支持用 `MAS_BROWSER_EXECUTABLE` 指定已有浏览器。 |
 
 主仓版本来源包括[根清单](../../../../package.json)、[Yarn 配置](../../../../.yarnrc.yml)、[锁文件](../../../../yarn.lock)和 [Runtime 清单](../../../../packages/runtime/package.json)。
@@ -32,7 +32,7 @@
 
 ## Desktop 宿主
 
-Desktop 在独立的 `AUTO-MAS-Cordis-Desktop` 仓库构建。该仓本地清单当前为 Desktop 1.0.0，锁定 Electron 45.4.1、electron-builder 26.18.0、`@auto-mas/runtime` 0.8.1、桌面插件 0.2.1。验证具体安装产物时查它的 `package.json` 和 `package-lock.json`。[Desktop 仓库](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
+Desktop 在独立的 `AUTO-MAS-Cordis-Desktop` 仓库构建。桌面包在自己的 npm lock 中锁定 Electron、构建工具、Runtime 和桌面插件。验证具体安装产物时查它的 `package.json` 和 `package-lock.json`。[Desktop 仓库](https://github.com/AUTO-MAS-Project/AUTO-MAS-Cordis-Desktop)
 
 - Electron 主进程通过 `@auto-mas/runtime/desktop` 在子进程启动锁定版本的 Runtime。Runtime 提供业务和 WebUI，桌面壳负责窗口、托盘、文件对话框、系统通知和登录启动。
 - Runtime 与 Electron 主进程通过私有 IPC 协商启动并交换宿主能力。渲染进程用预加载脚本暴露的 `window.masDesktop` 访问有限能力，浏览器通过同源 Web API 正常工作。业务逻辑留在 Runtime 插件，原生功能在桌面桥接层提供并按平台探测。[Runtime IPC](../../../../server/desktop-host.ts) [WebUI 桥接](../../../../web/desktop.ts)
