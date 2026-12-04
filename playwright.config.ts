@@ -1,3 +1,4 @@
+import './scripts/legacy-plugin-imports.mjs'
 import { defineConfig } from '@playwright/test'
 
 export default defineConfig({

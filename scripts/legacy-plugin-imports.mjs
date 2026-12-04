@@ -7,13 +7,15 @@ import { builtinPluginGroup, officialPluginIds } from '../server/builtin-sources
 // These tests predate the repository split. Only redirect imports made by a
 // server test itself. The host, package entry points and their dependencies
 // continue to use Node's normal resolution.
+const legacyThemeTest = new URL('../e2e/theme.spec.ts', import.meta.url).href
+const themeFixture = new URL('./legacy-theme-fixture.mjs', import.meta.url).href
 const server = fileURLToPath(new URL('../server/', import.meta.url))
 const packages = fileURLToPath(new URL('../dist/official-plugins/', import.meta.url))
 const overrides = process.env.MAS_OFFICIAL_PLUGIN_WORKSPACES
   ? await (await import('../server/plugin-workspace.ts')).officialWorkspaceOverrides() : new Map()
 const adapterIds = officialPluginIds.filter(id => builtinPluginGroup(id) === 'adapter')
 
-function moduleUrl(id, legacyPath, currentPath) {
+export function moduleUrl(id, legacyPath, currentPath) {
   const root = join(overrides.get(id)?.release.root ?? join(packages, id), 'dist')
   for (const path of [currentPath, 'server/' + legacyPath]) {
     const file = join(root, path.replace(/\.ts$/u, '.js'))
@@ -47,6 +49,9 @@ function legacyModule(path) {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (context.parentURL === legacyThemeTest && specifier === 'node:fs/promises') {
+      return { url: themeFixture, shortCircuit: true }
+    }
     if (specifier.startsWith('.') && context.parentURL?.startsWith('file:')) {
       const parent = fileURLToPath(context.parentURL)
       if (parent.startsWith(server) && parent.endsWith('.test.ts')) {
