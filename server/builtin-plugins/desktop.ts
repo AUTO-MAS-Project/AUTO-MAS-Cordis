@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
+import type { DesktopHost, DesktopNativeAction } from '../desktop-host.ts'
 import { ui, type Feature, type FeatureRuntime } from '../features.ts'
+import type { MarketUpgrades } from '../market.ts'
 import { Schema } from '../schema.ts'
 
 const Config = Schema.object({
-  tray: Schema.boolean().default(true).description('在桌面客户端的系统托盘提供打开窗口和退出操作。'),
+  tray: Schema.boolean().default(true).description('在桌面客户端的系统托盘提供窗口和维护操作。'),
   closeToTray: Schema.boolean().default(true).description('托盘可用时，关闭主窗口会将它隐藏到托盘。'),
   openAtLogin: Schema.boolean().default(false).description('登录系统时启动桌面客户端。适用于已打包的 Windows 和 macOS 客户端。'),
 })
@@ -17,15 +19,69 @@ const loginLabels = {
   error: '系统未能应用登录启动设置',
 } as const
 
-export default function createFeature({ desktopHost }: FeatureRuntime): Feature {
+const trayItems = [
+  { id: 'open-data', label: '打开数据文件夹' },
+  { id: 'open-terminal', label: '打开终端' },
+  { id: 'upgrade-plugins', label: '强行升级全部插件' },
+] as const
+
+async function registerTrayActions(ctx: Context, host: DesktopHost, owner: string, dataDir: string) {
+  const { setTrayActions, onTrayAction, performNative } = host
+  if (!setTrayActions || !onTrayAction || !performNative) return
+  let active = true
+  let upgrading = false
+  const native = (operation: DesktopNativeAction) => performNative.call(host, owner, operation)
+  const message = (title: string, text: string, detail?: string) => native({ kind: 'show-message', title, message: text, detail })
+  async function execute(id: string) {
+    if (id === 'open-data') return native({ kind: 'open-folder', directory: dataDir })
+    if (id === 'open-terminal') return native({ kind: 'open-node-terminal', directory: dataDir })
+    if (id !== 'upgrade-plugins' || upgrading) return
+    const market = ctx.get('mas.market.upgrades') as MarketUpgrades | undefined
+    if (!market) throw new Error('请先启用插件市场')
+    upgrading = true
+    try {
+      const result = await market.upgradeAll()
+      if (!active) return
+      const summary = `已升级 ${result.updated} 个，跳过 ${result.skipped} 个，失败 ${result.failures.length} 个。`
+      const failures = result.failures.map(({ name, reason }) => `${name}：${reason}`)
+      if (result.restartRequired) failures.unshift('重启 AUTO-MASC 后应用新版本。')
+      await message('插件批量升级', summary, failures.join('\n').slice(0, 8000))
+    } finally {
+      upgrading = false
+    }
+  }
+  const unsubscribe = onTrayAction.call(host, owner, id => {
+    if (!active) return
+    void execute(id).catch(async error => {
+      if (!active) return
+      ctx.logger('desktop').warn(error)
+      await message('托盘操作失败', error instanceof Error ? error.message : String(error))
+    }).catch(error => ctx.logger('desktop').warn(error))
+  })
+  try {
+    await setTrayActions.call(host, owner, trayItems)
+  } catch (error) {
+    unsubscribe()
+    throw error
+  }
+  return () => { active = false; unsubscribe() }
+}
+
+export default function createFeature({ dataDir, desktopHost }: FeatureRuntime): Feature {
   return {
-    id: 'desktop', name: '桌面集成', description: '管理桌面客户端的托盘、窗口关闭和登录启动行为。', component: {
+    id: 'desktop', name: '桌面强化', description: '管理桌面客户端的托盘、窗口关闭和登录启动行为。', component: {
       Config, inject: ['mas.ui'], async apply(ctx: Context, config: ReturnType<typeof Config>) {
         const owner = randomUUID()
         if (desktopHost) {
           await ctx.effect(async () => {
-            await desktopHost.apply(owner, config)
+            const status = await desktopHost.apply(owner, config)
+            let unregister: (() => void) | undefined
+            if (status.trayActions) {
+              try { unregister = await registerTrayActions(ctx, desktopHost, owner, dataDir) }
+              catch (error) { ctx.logger('desktop').warn(error) }
+            }
             return async () => {
+              unregister?.()
               try { await desktopHost.release(owner) }
               catch (error) { ctx.logger('desktop').warn(error) }
             }

@@ -520,11 +520,11 @@ export async function searchMarket(search = '', request: typeof fetch = fetch, o
 }
 
 /** Reads the published versions of one package, newest first. */
-export async function packageVersions(name: string, request: typeof fetch = fetch, options: { registry?: string; timeout?: number } = {}) {
+export async function packageVersions(name: string, request: typeof fetch = fetch, options: { registry?: string; timeout?: number; signal?: AbortSignal } = {}) {
   if (!validName(name)) throw new Error('请输入有效的 npm 包名')
   const registry = normalizeNpmRegistry(options.registry ?? publicNpmRegistry)
   const packument = await requestJson(new URL(encodeURIComponent(name), registry), 32 * 1024 * 1024, request,
-    { timeout: options.timeout, headers: { accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8' } })
+    { timeout: options.timeout, signal: options.signal, headers: { accept: 'application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8' } })
   if (packument.name !== name) throw new Error('npm 注册表返回的包名不符')
   const tags = Object.fromEntries(Object.entries(object(packument['dist-tags'])).filter(([, version]) => exactVersion(version))) as Record<string, string>
   const versions = Object.entries(object(packument.versions)).filter(([version]) => exactVersion(version))
@@ -802,7 +802,7 @@ export async function removeStagedPackages(dataDir: string, name: string) {
 }
 
 type PluginSummary = { id: string; name: string; label?: string; packageName: string; version?: string; pendingVersion?: string;
-  description: string; enabled: boolean; canUninstall?: boolean; required: boolean; status: string }
+  description: string; enabled: boolean; canUninstall?: boolean; marketInstalled?: boolean; required: boolean; status: string }
 type PluginManager = { install: Register; uninstall(id: string): Promise<void>; list(): PluginSummary[]; builtinId(name: string): string | undefined;
   useVersion(id: string, version: string, archive?: string, packageName?: string): Promise<unknown>; resetVersion(id: string): unknown;
   resetMarketVersion(name: string): unknown; retainOptionalBundle(): Promise<unknown> }
@@ -814,11 +814,22 @@ const operationLabels: Record<OperationKind, string> = {
   download: '下载', install: '安装', update: '更新', uninstall: '卸载', rollback: '回退', 'remove-download': '删除下载',
 }
 
+export const marketUpgradesService = 'mas.market.upgrades'
+export type MarketUpgradeResult = {
+  updated: number
+  skipped: number
+  restartRequired: boolean
+  failures: { name: string; reason: string }[]
+}
+export interface MarketUpgrades {
+  upgradeAll(): Promise<MarketUpgradeResult>
+}
+
 export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'publish'>): Feature {
   const { dataDir } = runtime
   return {
     id: 'market', name: '插件市场', description: '搜索、下载、安装和更新公共 npm 上的 AUTO-MASC 插件',
-    component: { Config: marketConfig, inject: ['mas.ui', 'mas.plugins'], apply(ctx: Context, config: MarketConfig) {
+    component: { Config: marketConfig, inject: ['mas.ui', 'mas.plugins'], provide: [marketUpgradesService], apply(ctx: Context, config: MarketConfig) {
       const ui = ctx.get('mas.ui') as UiRegistry
       const manager = ctx.get('mas.plugins') as PluginManager
       const downloads = new MarketDownloads(join(dataDir, 'plugins', 'market-downloads'))
@@ -972,6 +983,53 @@ export function createMarketFeature(runtime: Pick<FeatureRuntime, 'dataDir' | 'p
         return installMarketPlugin(dataDir, name, version, (label, source) => manager.install(label, source), fetch,
           { archive: body, signal: lifecycle.signal })
       }
+
+      async function upgradeInstalled(): Promise<MarketUpgradeResult> {
+        const result: MarketUpgradeResult = { updated: 0, skipped: 0, restartRequired: false, failures: [] }
+        const candidates = new Map(manager.list().flatMap(plugin => {
+          const name = plugin.packageName
+          const builtin = manager.builtinId(name)
+          return validName(name) && exactVersion(plugin.version) && (plugin.marketInstalled || (builtin && builtin === plugin.id))
+            ? [[name, plugin] as const] : []
+        }))
+        const source = candidates.size ? (await registry()).registry : undefined
+        for (const [name, plugin] of candidates) {
+          lifecycle.signal.throwIfAborted()
+          try {
+            await track(name, 'update', undefined, async (step, progress) => {
+              const published = await packageVersions(name, fetch, { registry: source, timeout: config.registry.timeout, signal: lifecycle.signal })
+              const stable = (version: string) => !version.split('+')[0].includes('-')
+              const version = published.versions.find(item => item.version === published.latest && stable(item.version) && !item.deprecated)?.version
+                ?? published.versions.find(item => stable(item.version) && !item.deprecated)?.version
+              const activePlugin = manager.list().find(current => current.id === plugin.id && current.packageName === name)
+              if (!activePlugin || !exactVersion(activePlugin.version)) {
+                result.skipped++
+                return { message: '插件已不在安装列表' }
+              }
+              const current = [activePlugin.version, activePlugin.pendingVersion].filter(exactVersion)
+              if (!version || current.some(active => compareVersions(version, active) <= 0)) {
+                result.skipped++
+                return { message: '没有较新的稳定版本' }
+              }
+              step(`${activePlugin.pendingVersion ?? activePlugin.version} → ${version}`)
+              const installed = await install(name, version, step, progress)
+              result.updated++
+              result.restartRequired ||= object(installed).restartRequired === true
+              return installed
+            })
+          } catch (error) {
+            lifecycle.signal.throwIfAborted()
+            result.failures.push({ name, reason: error instanceof Error ? error.message : String(error) })
+          }
+        }
+        return result
+      }
+
+      let batch: Promise<MarketUpgradeResult> | undefined
+      const upgrades: MarketUpgrades = {
+        upgradeAll: () => batch ??= upgradeInstalled().finally(() => { batch = undefined }),
+      }
+      ctx.provide(marketUpgradesService, upgrades)
 
       ui.scope(ctx, {
         id: 'market', path: '/market', title: '插件市场', icon: 'market', view: 'builtin:market',

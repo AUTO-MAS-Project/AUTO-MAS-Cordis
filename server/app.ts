@@ -382,7 +382,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       ? plugin.pending?.name.match(/@([^@]+)$/u)?.[1]
       : pendingBuiltinVersion(feature.id)
     return { id: feature.id, name: feature.name, packageName, version, pendingVersion, ...displayPreferences(database, feature.id, group),
-      description: feature.description, enabled: !entry?.disabled, canUninstall: !!plugin, required: feature.required === true, status,
+      description: feature.description, enabled: !entry?.disabled, canUninstall: !!plugin, marketInstalled: !!(plugin && marketplaceName(plugin)),
+      required: feature.required === true, status,
       canManageProfiles: schemas.has(feature.id) && feature.id !== 'setup' && feature.id !== 'auth' && !unreadableConfigs.has(feature.id),
       configurable: schemas.has(feature.id) || !!database.get('plugin-schema', feature.id) }
   }

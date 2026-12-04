@@ -1,4 +1,7 @@
 export type DesktopPreferences = { tray: boolean; closeToTray: boolean; openAtLogin: boolean }
+export type DesktopTrayItem = { id: string; label: string }
+export type DesktopNativeAction = { kind: 'open-folder' | 'open-node-terminal'; directory: string }
+  | { kind: 'show-message'; title: string; message: string; detail?: string }
 
 export type DesktopStatus = {
   platform: string
@@ -6,6 +9,7 @@ export type DesktopStatus = {
   closeToTray: boolean
   login: 'enabled' | 'disabled' | 'requires-approval' | 'unsupported' | 'error'
   trayError: boolean
+  trayActions?: boolean
 }
 
 export interface DesktopHost {
@@ -13,11 +17,14 @@ export interface DesktopHost {
   release(owner: string): Promise<void>
   status(): Promise<DesktopStatus>
   notify?(content: { title: string; body: string }): Promise<boolean>
+  setTrayActions?(owner: string, items: readonly DesktopTrayItem[]): Promise<void>
+  onTrayAction?(owner: string, handler: (id: string) => void): () => void
+  performNative?(owner: string, operation: DesktopNativeAction): Promise<void>
 }
 
 const requestType = 'mas-desktop-request'
 const responseType = 'mas-desktop-response'
-type Message = { type?: string; id?: number; status?: DesktopStatus; shown?: boolean }
+type Message = { type?: string; id?: number; status?: DesktopStatus; shown?: boolean; accepted?: boolean; error?: string }
 
 export function processDesktopHost(): DesktopHost | undefined {
   const managed = process.env.MAS_MANAGED_DESKTOP === '1'
@@ -31,7 +38,7 @@ export function processDesktopHost(): DesktopHost | undefined {
       const disconnect = () => finish(new Error('桌面客户端连接已关闭'))
       const response = (message: Message | null) => {
         if (message?.type !== responseType || message.id !== id) return
-        finish(undefined, read(message))
+        finish(message.error ? new Error(message.error) : undefined, read(message))
       }
       const timer = setTimeout(() => finish(new Error('桌面客户端未响应')), 4000)
       timer.unref()
@@ -61,5 +68,18 @@ export function processDesktopHost(): DesktopHost | undefined {
     release: async owner => { if (process.connected) await request({ action: 'release', owner }, reply => reply.status) },
     status: () => request({ action: 'status' }, reply => reply.status),
     notify: content => request({ action: 'notify', content }, reply => reply.shown),
+    setTrayActions: async (owner, items) => {
+      await request({ action: 'tray-actions', owner, items }, reply => reply.accepted || undefined)
+    },
+    onTrayAction(owner, handler) {
+      const listener = (message: { type?: unknown; owner?: unknown; id?: unknown } | null) => {
+        if (message?.type === 'mas-desktop-tray-action' && message.owner === owner && typeof message.id === 'string') handler(message.id)
+      }
+      process.on('message', listener)
+      return () => { process.off('message', listener) }
+    },
+    performNative: async (owner, operation) => {
+      await request({ action: 'native', owner, operation }, reply => reply.accepted || undefined)
+    },
   }
 }
