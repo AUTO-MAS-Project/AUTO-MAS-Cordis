@@ -126,11 +126,11 @@ npm start
 
 ## 远程访问与安全
 
-Runtime 默认只监听本机 `127.0.0.1:5141`，Desktop 托管的实例默认使用空闲的回环端口。
+Runtime 默认从本机 `127.0.0.1:5141` 开始监听，遇到占用时依次尝试到 `5150`。在「全局设置 → 服务与访问」可修改地址、起始端口和尝试范围，重启 Runtime 后生效。
 
-- 在「插件配置」启用控制台认证后，管理员和普通用户可以从同一个 Runtime 地址登录。
-- 通过 HTTPS 反代访问时，用 `MAS_PORT` 固定 Runtime 的端口，用 `MAS_WEB_ORIGIN` 设置 HTTPS 地址。反代保留 `Host` 并转发 WebSocket（`/api/ui/v1/events`）。
-- 如需直接绑定非回环地址，设置 `MAS_HOST` 并同时设置 `MAS_TOKEN`。
+- 在「插件配置」启用控制台认证后，管理员和普通用户可以从同一个 Runtime 地址登录。「Desktop 自动登录」默认开启，可以关闭。
+- 通过 HTTPS 反代访问时，在全局设置填写 HTTPS 地址、固定起始端口并将后续尝试端口数设为 `0`。反代保留 `Host` 并转发 WebSocket（`/api/ui/v1/events`）。
+- 监听非回环地址前，启用控制台认证或配置 `MAS_TOKEN`。
 
 > [!WARNING]
 > AUTO-MASC 能在运行它的电脑上启动程序、浏览目录和控制设备。请勿在未设置认证的情况下暴露到局域网或公网，也只安装你信任的插件。
@@ -140,7 +140,8 @@ Runtime 默认只监听本机 `127.0.0.1:5141`，Desktop 托管的实例默认�
 | 变量 | 作用 |
 | --- | --- |
 | `MAS_HOST` / `MAS_PORT` | 监听地址和端口，默认 `127.0.0.1` / `5141` |
-| `MAS_TOKEN` | Web 访问令牌，非本机监听时必填 |
+| `MAS_PORT_RANGE` | 起始端口占用后继续尝试的端口数 |
+| `MAS_TOKEN` | Web 访问令牌 |
 | `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址 |
 | `MAS_DATA_DIR` | 数据目录，默认 `~/.cordis-mas` |
 | `MAS_WORK_ROOTS` | 允许在界面中浏览的目录列表 |

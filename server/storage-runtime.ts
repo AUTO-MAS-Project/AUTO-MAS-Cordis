@@ -8,25 +8,32 @@ import type { StorageCommand, StorageReply, StorageRequest } from './storage-tra
 
 const requestTimeout = 30_000
 
-export async function startStorage(dataDir: string, report?: (status: StorageStatus) => void, startupSignal?: AbortSignal) {
+export async function startStorage(dataDir: string, report?: (status: StorageStatus) => void, startupSignal?: AbortSignal,
+  onLocked?: () => Promise<void>) {
   startupSignal?.throwIfAborted()
-  const worker = new Worker(new URL('./storage-worker.ts', import.meta.url), { workerData: { dataDir } })
+  const worker = new Worker(new URL('./storage-worker.ts', import.meta.url), { workerData: { dataDir, holdStartup: !!onLocked } })
   const ready = Promise.withResolvers<{ status: StorageStatus; fresh: boolean }>()
   const aborters = new Set<(error: Error) => void>()
   let failure: Error | undefined
   let closing: Promise<void> | undefined
+  let terminating: Promise<number> | undefined
 
   function fail(error: Error) {
     failure ??= error
     ready.reject(failure)
     for (const abort of aborters) abort(failure)
-    void worker.terminate()
+    terminating ??= worker.terminate()
   }
 
   worker.on('error', () => fail(new Error('无法运行数据库进程')))
   worker.on('exit', () => { if (!closing) fail(new Error('数据库进程已停止')) })
-  worker.on('message', (message: { status?: StorageStatus; ready?: boolean; fresh?: boolean; startupError?: string }) => {
+  worker.on('message', (message: { locked?: boolean; status?: StorageStatus; ready?: boolean; fresh?: boolean; startupError?: string }) => {
     if (message.startupError) fail(new Error(message.startupError))
+    else if (message.locked && onLocked) {
+      void onLocked().then(() => {
+        if (!failure) worker.postMessage('continue')
+      }).catch(error => fail(error instanceof Error ? error : new Error(String(error))))
+    }
     else if (message.ready && message.status) ready.resolve({ status: message.status, fresh: !!message.fresh })
     else if (message.status) {
       try { report?.(message.status) } catch { /* Storage progress is advisory. */ }
@@ -87,6 +94,7 @@ export async function startStorage(dataDir: string, report?: (status: StorageSta
   startupSignal?.addEventListener('abort', abortStartup, { once: true })
   let startup
   try { startup = await ready.promise }
+  catch (error) { await terminating; throw error }
   finally { startupSignal?.removeEventListener('abort', abortStartup) }
   const transactionScope = new AsyncLocalStorage<boolean>()
 

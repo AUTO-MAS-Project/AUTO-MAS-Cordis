@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { isDeepStrictEqual } from 'node:util'
 import { parentPort, workerData } from 'node:worker_threads'
 import { DatabaseConflictError, queryRows, type DatabaseSession } from './database.ts'
@@ -12,6 +13,11 @@ const rollback = Symbol('rollback')
 
 async function start() {
   const storage = await openStorage({ dataDir: workerData.dataDir, sqlite: sqliteDriver,
+    onLocked: workerData.holdStartup ? async () => {
+      const released = once(port, 'message')
+      port.postMessage({ locked: true })
+      await released
+    } : undefined,
     report: status => port.postMessage({ status }) })
   const connection = storage.connection
   type Transaction = {

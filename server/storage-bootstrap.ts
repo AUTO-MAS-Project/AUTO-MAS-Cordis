@@ -25,6 +25,7 @@ type StorageBootstrapOptions = {
   resolveDriver?: (backend: RemoteBackend) => Promise<StorageDriver>
   env?: NodeJS.ProcessEnv
   report?: (status: StorageStatus) => void
+  onLocked?: () => Promise<void>
 }
 
 type Prepared = ReturnType<typeof prepareStorageProfile>
@@ -162,7 +163,7 @@ function failMessage(error: unknown, fallback: string) {
 }
 
 export async function openStorage({ dataDir, sqlite, resolveDriver = backend => loadStorageDriver(dataDir, backend),
-  env = process.env, report }: StorageBootstrapOptions) {
+  env = process.env, report, onLocked }: StorageBootstrapOptions) {
   dataDir = resolve(dataDir)
   await mkdir(dataDir, { recursive: true })
   const lock = acquireSessionLock(dataDir)
@@ -195,6 +196,7 @@ export async function openStorage({ dataDir, sqlite, resolveDriver = backend => 
   }
 
   try {
+    await onLocked?.()
     let state = await readStorageState(statePath)
     const legacy = prepare(defaultStorageProfile())
     const prior: StorageLocation = state.active ?? { profile: legacy.profile, identity: legacy.identity, generation: 'legacy' }

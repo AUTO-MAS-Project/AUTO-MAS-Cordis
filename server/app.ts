@@ -27,6 +27,7 @@ import { describeSchema, isSchema, mergeConfig, parseConfig, prepareConfigSchema
 import { primaryAccountId, WebAuth, type AuthIdentity } from './auth.ts'
 import type { AccessPrincipal, AccessService } from './access.ts'
 import { registerAccess } from './access-plugin.ts'
+import { httpsOrigin, isLoopback, loadListenerSettings, registerListenerSettings, type ListenerSettings } from './runtime-listener.ts'
 import { LoaderConsoleExporter } from './lifecycle-logs.ts'
 import { createHmrFeature, externalComponent, isDevelopmentModule, isPluginModuleEntry, reloadablePluginUrl, watchWorkspacePluginModules } from './plugin-hmr.ts'
 import { listWorkspacePlugins, pathInWorkspace, readWorkspacePlugin, workspaceFolder, workspacePluginId, workspaceSource, type PluginLoadKind } from './plugin-workspace.ts'
@@ -71,10 +72,11 @@ function declaredServices(component?: Pick<Component, 'provide' | 'inject'>) {
 }
 
 type SetupAssets = { yaml: string; lock: SetupLockEntry[]; agreement?: string }
-type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; webOrigin?: string; token?: string; remote?: boolean; headless?: boolean;
+type AppOptions = { dataDir: string; workspaceRoot?: string; webDir?: string; webOrigin?: string; token?: string; desktopToken?: string; remote?: boolean; headless?: boolean;
   hmr?: boolean; hmrCapable?: boolean; loaderLogs?: boolean; logWebAddress?: boolean; desktopHost?: DesktopHost;
   setupAssets?: SetupAssets; sourceSetup?: boolean; listenerSource?: string; primaryServer?: Server;
-  startupSignal?: AbortSignal; storageProgress?: (status: StorageStatus) => void }
+  startupSignal?: AbortSignal; storageProgress?: (status: StorageStatus) => void;
+  listenerSettings?: ListenerSettings; onStorageLocked?: () => Promise<void> }
 
 async function packagedSetupAssets(): Promise<SetupAssets | undefined> {
   if (!import.meta.url.endsWith('.js')) return undefined
@@ -94,32 +96,28 @@ function setupPlatformIssue(id: string, desktopHost?: DesktopHost) {
   if (id === 'notification-windows' && (process.platform !== 'win32' || !desktopHost?.notify)) return '此插件需要 Windows 桌面客户端启动后端'
 }
 
-function httpsOrigin(value: unknown) {
-  const url = typeof value === 'string' && URL.parse(value)
-  if (url && url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) return url
-}
-
 export async function createApp(options: AppOptions) {
-  if (options.remote && !options.token) throw new Error('远程访问需要 MAS_TOKEN')
   if (options.webOrigin && !httpsOrigin(options.webOrigin)) throw new Error('MAS_WEB_ORIGIN 必须是 HTTPS 源地址')
+  const listenerSettings = options.listenerSettings ?? await loadListenerSettings(options.dataDir)
   const storage = await startStorage(options.dataDir, status => {
     if (status.message) console.info(`[storage] ${status.message}`)
     if (status.confirmOverwrite) console.info(`[storage] confirmOverwrite=${status.confirmOverwrite}`)
     options.storageProgress?.(status)
-  }, options.startupSignal)
+  }, options.startupSignal, options.onStorageLocked)
   const context = new Context()
   try {
-    return await assembleApp(context, storage, options)
+    return await assembleApp(context, storage, options, listenerSettings)
   } catch (error) {
     try { await context.fiber.dispose() } finally { await storage.close() }
     throw error
   }
 }
 
-async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions) {
+async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof startStorage>>, options: AppOptions, listenerSettings: ListenerSettings) {
   const { legacy: database, fresh } = storage
   const previousBrowser = database.get<Row & { enabled?: boolean; origin?: string }>('webui', 'browser-access')
-  const webOrigin = httpsOrigin(options.webOrigin ?? (previousBrowser?.enabled ? previousBrowser.origin : undefined))
+  const inheritedOrigin = previousBrowser?.enabled ? previousBrowser.origin : undefined
+  const webOrigin = httpsOrigin(options.webOrigin ?? listenerSettings.active.webOrigin ?? inheritedOrigin)
   const viaHttpsProxy = (request: IncomingMessage) => !!webOrigin && request.headers.host?.toLowerCase() === webOrigin.host
   const hmrCapable = options.hmrCapable ?? options.hmr ?? false
   if (options.loaderLogs || options.logWebAddress || hmrCapable) {
@@ -133,7 +131,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
     client.send(JSON.stringify({ type: 'auth-changed' }))
     client.close(4001, 'Authentication changed')
   }
-  const auth = await WebAuth.load(database, storage.orm, { token: options.token, secure: options.remote, requireCredentials: !!webOrigin,
+  const auth = await WebAuth.load(database, storage.orm, { token: options.token, desktopToken: options.desktopToken,
+    requireCredentials: !!(webOrigin || options.remote),
     changed: () => {
       for (const client of ws.clients) closeAuthSocket(client)
     } })
@@ -141,7 +140,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   if (authEnabled && !auth.configuration().configured) {
     throw new Error('控制台认证已启用，但保存的凭据无法读取。请从备份恢复认证配置。')
   }
+  if (options.remote && !authEnabled && !auth.hasApiToken()) throw new Error('监听非回环地址需要启用控制台认证或配置 MAS_TOKEN')
   auth.setEnabled(authEnabled)
+  const authPluginConfig = () => ({ username: auth.configuration().username, desktopAutoLogin: auth.desktopAutoLogin() })
   function principalFor(identity: AuthIdentity | undefined): AccessPrincipal | undefined {
     if (!identity) return
     if (identity.kind === 'trusted') return { role: 'admin' }
@@ -665,7 +666,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       const placement = (context.get('mas.settings') as SettingsService | undefined)?.locationFor(id)
       const credential = id === 'auth' ? auth.configuration() : undefined
       const profiles = schema && id !== 'auth' && id !== 'setup' ? publicPluginProfiles(readPluginProfiles(database, id)) : undefined
-      const config = credential ? { username: credential.username } : await readConfig(id).catch(() => undefined)
+      const config = credential ? authPluginConfig() : await readConfig(id).catch(() => undefined)
       const summary = describe(feature)
       const target = placement ?? (feature.adapter ? `/scripts/new/${feature.id}` : featureLinks[id])
       const href = summary.status === '已启用' && target && getUI().resolve(target) ? target : undefined
@@ -714,8 +715,8 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       adding.add(id)
       try {
         if (id === 'auth') {
-          const { username } = await auth.configure(draft)
-          return { username }
+          await auth.configure(draft)
+          return authPluginConfig()
         }
         const wire = describeSchema(schema)
         const current = await readConfig(id)
@@ -740,7 +741,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
           await entry.innerFiber.restart()
           await loader.await()
         } else if (!entry.disabled) {
-          await loader.update(entryId, { config: id === 'auth' ? { username: auth.configuration().username } : await readConfig(id) })
+          await loader.update(entryId, { config: id === 'auth' ? authPluginConfig() : await readConfig(id) })
           await loader.await()
         }
         if (!entry.disabled && pluginFailed(id, entryId)) throw new Error('插件重载失败，请查看后端日志')
@@ -939,6 +940,12 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
       if (enabled && id === 'hmr' && !hmrCapable) throw new Error('当前后端缺少 HMR 所需的 Node.js 启动参数')
       if (enabled && unreadableConfigs.has(id)) throw new Error(configUnavailable)
       if (enabled && id === 'auth') auth.assertConfigured()
+      if (!enabled && id === 'auth' && options.remote && !auth.hasApiToken()) {
+        throw new Error('正在监听非回环地址。请先配置 MAS_TOKEN 或将监听地址改回本机并重启')
+      }
+      if (!enabled && id === 'auth' && webOrigin && !auth.hasApiToken() && !options.desktopToken) {
+        throw new Error('已配置 HTTPS 访问地址。请先关闭 HTTPS 反代地址并重启，或配置 MAS_TOKEN')
+      }
       if (!enabled || id === 'maa-updates') preventBusyReconfiguration(id)
       adding.add(id)
       try {
@@ -949,7 +956,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
         }
         try {
           await loader.update(entryId, { disabled: !enabled,
-            ...(enabled && id === 'auth' ? { config: { username: auth.configuration().username } } : {}) })
+            ...(enabled && id === 'auth' ? { config: authPluginConfig() } : {}) })
           await loader.await()
           if (enabled && pluginFailed(id, entryId)) throw new Error('Plugin start failed')
         } catch {
@@ -969,7 +976,7 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   for (const feature of catalog.values()) {
     const authEntry = feature.id === 'auth'
     const credential = authEntry ? auth.configuration() : undefined
-    const config = credential ? { username: credential.username } : await readConfig(feature.id).catch(() => undefined)
+    const config = credential ? authPluginConfig() : await readConfig(feature.id).catch(() => undefined)
     const persisted = getStore()?.get('plugins', enableSetting(feature.id))?.enabled
     const defaultEnabled = feature.id === 'setup' ? !!agreement : feature.id === 'hmr' ? !!options.hmr : feature.id === 'desktop' ? !!options.desktopHost
       : feature.id.startsWith('storage-') ? false
@@ -1022,14 +1029,13 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   pluginsReady = true
   setup?.reconcile()
   const root = options.webDir || builtins.webRoot() || fileURLToPath(new URL('../dist/web/', import.meta.url))
-  const loopback = new Set(['localhost', '127.0.0.1', '[::1]'])
   function sameOrigin(request: IncomingMessage): boolean {
     try {
       const host = request.headers.host
       if (!host) return false
       const origin = request.headers.origin
       if (viaHttpsProxy(request)) return !origin || new URL(origin).origin === webOrigin?.origin
-      if (!options.remote && !loopback.has(new URL(`http://${host}`).hostname)) return false
+      if (!options.remote && !isLoopback(new URL(`http://${host}`).hostname.replace(/^\[|\]$/gu, ''))) return false
       if (!origin) return true
       const address = new URL(origin)
       return (address.protocol === 'http:' || address.protocol === 'https:') && address.host.toLowerCase() === host.toLowerCase()
@@ -1243,6 +1249,9 @@ async function assembleApp(context: Context, storage: Awaited<ReturnType<typeof 
   if (options.logWebAddress && !options.headless) {
     if (server.listening) announceAddress()
     else server.on('listening', announceAddress)
+  }
+  if (!options.headless) {
+    context.inject(['mas.settings', 'mas.ui'], ctx => registerListenerSettings(ctx, listenerSettings, auth, inheritedOrigin))
   }
   let closing: Promise<void> | undefined
   const close = () => closing ??= (async () => {

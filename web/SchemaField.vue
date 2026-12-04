@@ -416,7 +416,7 @@ function updateDate(value: string) {
         <el-option label="是" :value="true" />
         <el-option label="否" :value="false" />
       </el-select>
-      <el-switch v-else-if="node.type === 'boolean'" :model-value="actual === true" :aria-label="label" :disabled="disabled" @update:model-value="update" />
+      <el-switch v-else-if="node.type === 'boolean'" :model-value="actual === true" :aria-label="heading" :disabled="disabled" @update:model-value="update" />
       <template v-else-if="node.type === 'number'">
         <div v-if="isSlider" class="s-range">
           <input type="range" :aria-label="label" :value="actual as number" :min="meta.min as number" :max="meta.max as number" :step="meta.step as number || 'any'" :disabled="disabled"

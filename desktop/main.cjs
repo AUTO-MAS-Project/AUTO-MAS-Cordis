@@ -9,7 +9,8 @@ const { createDesktopCapabilities } = require('./capabilities.cjs')
 
 const projectRoot = join(__dirname, '..')
 const iconPath = join(__dirname, 'app-icon.png')
-let token = process.env.MAS_TOKEN
+const apiToken = process.env.MAS_TOKEN
+let token = apiToken
 let backend
 let origin
 let window
@@ -40,7 +41,7 @@ const capabilities = createDesktopCapabilities({
 function startBackend() {
   return new Promise((resolve, reject) => {
     const cwd = app.isPackaged ? process.resourcesPath : projectRoot
-    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_HOST: '127.0.0.1', MAS_PORT: process.env.MAS_PORT || '0', MAS_TOKEN: token,
+    const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', MAS_TOKEN: token, MAS_API_TOKEN: apiToken || '',
       MAS_HEADLESS: '0', MAS_MANAGED_DESKTOP: '1' }
     if (app.isPackaged) delete env.MAS_WEB_DIR
     const entry = app.isPackaged ? join(projectRoot, 'dist', 'release', 'server', 'main.js') : join(projectRoot, 'server', 'main.ts')
@@ -61,9 +62,19 @@ function startBackend() {
         child.send(reply, () => {})
         return
       }
+      if (message?.type === 'mas-start-error' && typeof message.message === 'string') {
+        clearTimeout(timeout)
+        reject(new Error(message.message))
+        return
+      }
       if (message?.type !== 'mas-listening' || !Number.isInteger(message.port) || message.port < 1 || message.port > 65535) return
       clearTimeout(timeout)
-      resolve(`http://127.0.0.1:${message.port}`)
+      const address = URL.parse(message.origin ?? `http://127.0.0.1:${message.port}`)
+      if (!address || address.protocol !== 'http:' || Number(address.port || 80) !== message.port || address.origin !== (message.origin ?? address.origin)) {
+        reject(new Error('The AUTO-MASC Runtime reported an invalid origin.'))
+        return
+      }
+      resolve(address.origin)
     })
     child.once('error', error => { clearTimeout(timeout); reject(error) })
     child.once('exit', code => {
@@ -101,7 +112,7 @@ function notifyWindows(content) {
 
 async function desktopOrigin() {
   if (!process.env.MAS_DESKTOP_URL) {
-    token ||= randomBytes(32).toString('base64url')
+    token = apiToken || randomBytes(32).toString('base64url')
     return startBackend()
   }
   const address = URL.parse(process.env.MAS_DESKTOP_URL)
@@ -148,7 +159,10 @@ function showWindow() {
     const authorization = `Bearer ${token}`
     const requestHeaders = Object.fromEntries(Object.entries(details.requestHeaders).filter(([name, value]) =>
       name.toLowerCase() !== 'authorization' || (!owner && value !== authorization)))
-    if (owner) requestHeaders.Authorization = authorization
+    if (owner) {
+      requestHeaders.Authorization = authorization
+      requestHeaders['X-MAS-Desktop'] = '1'
+    }
     done({ requestHeaders })
   })
 
@@ -256,11 +270,13 @@ function registerNativeActions() {
     owner.hide()
     return true
   })
-  nativeAction('restart', async () => {
+  nativeAction('restart', async owner => {
     if (!backend?.connected || !origin || !token || quitting) return false
     try {
+      const [sessionCookie] = await owner.webContents.session.cookies.get({ url: origin, name: 'mas_session' })
       const response = await fetch(new URL('/api/ui/v1/actions', origin), {
-        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'X-MAS-Desktop': '1', 'content-type': 'application/json',
+          ...(sessionCookie && { Cookie: `${sessionCookie.name}=${sessionCookie.value}` }) },
         body: JSON.stringify({ id: 'setup.restart' }), redirect: 'error', signal: AbortSignal.timeout(4000),
       })
       if (!response.ok || (await response.json()).data !== true || quitting) return false

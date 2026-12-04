@@ -14,7 +14,7 @@ npm start
 
 浏览器入口为 `http://127.0.0.1:5141`。首次启动或修改正式版前端资源后执行 `npm run build`，日常基准测试直接运行 `npm start`。正式版默认使用 `~/.cordis-mas` 并输出 Cordis Loader 的组件应用、重载和卸载日志。关掉浏览器窗口后，后端继续调度。
 
-开发时运行 `npm run dev`，打开终端给出的 Vite 地址（默认 `http://127.0.0.1:5173`）。这条命令同时启动 Vite 和启用 Cordis HMR 的后端，并把同源 API 和 WebSocket 代理到实际的后端端口。开发后端默认选择空闲的回环端口，可以用 `MAS_PORT` 指定。只调试后端可运行 `npm run dev:server`。已有后端时，可运行 `npm run dev:web` 单独启动 Vite，并用 `CORDIS_MAS_WEB_BACKEND` 指定代理地址。
+开发时运行 `npm run dev`，打开终端给出的 Vite 地址（默认 `http://127.0.0.1:5173`）。这条命令同时启动 Vite 和启用 Cordis HMR 的后端，并把同源 API 和 WebSocket 代理到 Runtime 实际绑定的地址。Runtime 使用全局监听配置，启动时可用环境变量覆盖。只调试后端可运行 `npm run dev:server`。已有后端时，可运行 `npm run dev:web` 单独启动 Vite，并用 `CORDIS_MAS_WEB_BACKEND` 指定代理地址。
 
 `npm start`、`npm run dev` 和 `npm run dev:server` 默认共用 `~/.cordis-mas`。同一数据目录由一个后端独占，切换启动方式时先退出旧后端。需要同时运行两套配置时，用 `MAS_DATA_DIR` 显式指定另一份数据目录。旧版开发数据可通过指定 `~/.cordis-mas-dev` 继续访问。
 
@@ -96,10 +96,11 @@ npm run plugin:new -- hello
 
 | 环境变量 | 作用 |
 | --- | --- |
-| `MAS_HOST`、`MAS_PORT` | Runtime 监听地址和端口，默认 `127.0.0.1:5141`。开发模式与 Desktop 托管模式默认使用回环地址和空闲端口，也接受显式的 `MAS_PORT` |
+| `MAS_HOST`、`MAS_PORT` | 覆盖全局设置中的监听地址和起始端口。`MAS_PORT=0` 由操作系统选端口 |
+| `MAS_PORT_RANGE` | 覆盖起始端口占用后继续尝试的端口数。显式设置 `MAS_PORT` 时，省略此变量表示固定端口 |
 | `MAS_DATA_DIR` | SQLite 和本地插件目录，可以显式指定独立的测试配置 |
 | `MAS_WORK_ROOTS` | 允许浏览的后端目录，用系统路径列表分隔符连接 |
-| `MAS_TOKEN` | 设置 Web 管理令牌，非回环监听必填 |
+| `MAS_TOKEN` | 设置 Web 管理令牌。监听非回环地址需启用账号认证或配置令牌 |
 | `MAS_WEB_ORIGIN` | HTTPS 反向代理的访问地址，例如 `https://mas.example.com`。需要启用控制台账号认证 |
 | `MAS_HEADLESS=1` | 保留调度和健康检查，关闭 Web 控制台 |
 | `MAS_DESKTOP_URL` | 桌面端连接已经运行的回环地址，桌面退出后独立后端继续运行 |
@@ -108,11 +109,13 @@ npm run plugin:new -- hello
 
 ### 浏览器访问与反向代理
 
-Desktop 窗口、本机浏览器和 HTTPS 反代共用 Runtime 的监听。Desktop 使用宿主凭据直接打开控制台。管理员在「账号与权限」创建普通账号，分配托管、立即运行权限和额外页面。普通用户登录后从「我的托管」查看获授权的托管、业务参数和运行记录。
+Desktop、本机浏览器和 HTTPS 反代共用 Runtime 的监听。在「插件配置 → 控制台认证」可配置「Desktop 自动登录」，默认开启。启用控制台认证后关闭此项，Desktop 也会要求账号登录。管理员在「账号与权限」创建普通账号，分配托管、立即运行权限和额外页面。
 
-有 HTTPS 反代时，先启用账号认证，再为 Runtime 设置 `MAS_PORT` 固定端口，并将 `MAS_WEB_ORIGIN` 设为反代的 HTTPS 地址。将反代上游指向 Runtime 的回环地址和端口，保留请求的 `Host`，并转发 `/api/ui/v1/events` 的 WebSocket 升级。配置 HTTPS 地址后，Runtime 会要求访问凭据。HTTPS 入口使用账号密码，Desktop 继续使用宿主凭据。
+在「全局设置 → 服务与访问 → Runtime 监听配置」设置监听地址、起始端口、后续尝试端口数和 HTTPS 反代地址。保存后重启 Runtime 生效。默认从 `127.0.0.1:5141` 开始，端口占用时依次尝试到 `5150`，用尽后启动失败。实际端口显示在 Runtime 连接信息中。同一数据目录仅允许一个 Runtime。
 
-从旧的独立浏览器监听升级时，Runtime 会读取已启用配置里的 HTTPS 地址。将 `MAS_PORT` 设为旧浏览器端口，再核对反代上游的回环地址。Desktop 托管模式使用 `127.0.0.1`，旧上游若使用 `[::1]`，需要调整为 IPv4。若要停用继承的 HTTPS 地址，可显式将 `MAS_WEB_ORIGIN` 设为空。账号和授权继续使用原有数据目录。
+有 HTTPS 反代时，先启用账号认证，再填写 HTTPS 地址、固定起始端口并将后续尝试端口数设为 `0`。反代上游使用对应的 Runtime 地址和端口，保留请求的 `Host`，转发 `/api/ui/v1/events` 的 WebSocket 升级。HTTPS 地址使用账号密码认证。
+
+从旧的独立浏览器监听升级时，Runtime 会读取已启用配置里的 HTTPS 地址。可在全局设置中沿用旧浏览器监听的地址和端口，继续使用原反代上游。清空 HTTPS 地址并保存可关闭继承的地址。账号和授权继续使用原有数据目录。
 
 ### 插件页面的权限声明
 

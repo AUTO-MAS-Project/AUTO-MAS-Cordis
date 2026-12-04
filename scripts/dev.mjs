@@ -6,7 +6,7 @@ const args = process.argv.slice(2)
 const workspaceFlag = '--plugin-workspace'
 const viteCli = fileURLToPath(new URL('./bin/vite.js', import.meta.resolve('vite/package.json')))
 const backend = fork(fileURLToPath(new URL('../server/main.ts', import.meta.url)), ['--hmr', ...args.filter(arg => arg === workspaceFlag)], {
-  env: { ...process.env, MAS_HOST: host, MAS_PORT: process.env.MAS_PORT ?? '0', MAS_HEADLESS: '0' },
+  env: { ...process.env, MAS_HEADLESS: '0' },
   execArgv: ['--expose-internals', '--experimental-transform-types', '--disable-warning=ExperimentalWarning'],
   stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
 })
@@ -31,7 +31,7 @@ backend.once('exit', code => stop(code ?? 1))
 backend.on('message', message => {
   if (closing || frontend || message?.type !== 'mas-listening') return
   frontend = spawn(process.execPath, [viteCli, '--host', host, '--clearScreen', 'false', ...args.filter(arg => arg !== workspaceFlag)], {
-    env: { ...process.env, CORDIS_MAS_WEB_BACKEND: `http://${host}:${message.port}` },
+    env: { ...process.env, CORDIS_MAS_WEB_BACKEND: message.origin ?? `http://${host}:${message.port}` },
     stdio: 'inherit',
   })
   frontend.once('error', failed)

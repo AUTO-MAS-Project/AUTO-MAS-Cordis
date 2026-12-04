@@ -5,13 +5,13 @@ import { Schema } from './schema.ts'
 import type { Row, Store } from './storage.ts'
 
 type RequestAuth = Pick<IncomingMessage, 'headers'> & { socket: { remoteAddress?: string } }
-type Credentials = Row & { username: string; salt: string; verifier: string; scheme: 'scrypt-v1' }
+type Credentials = Row & { username: string; salt: string; verifier: string; scheme: 'scrypt-v1'; desktopAutoLogin?: boolean }
 type UserCredentials = Credentials & { enabled: boolean }
 type Attempt = { count: number; until: number }
 type LoginAttempt = { key: string; credentials?: Credentials } | { retryAfter: number }
 type Session = { expiry: number; userId?: string }
 type LoginResult = { status: 200; cookie: string; identity: AuthIdentity } | { status: 401 } | { status: 429; retryAfter: number }
-type AuthOptions = { token?: string; secure?: boolean; requireCredentials?: boolean; changed?: () => void; now?: () => number }
+type AuthOptions = { token?: string; desktopToken?: string; secure?: boolean; requireCredentials?: boolean; changed?: () => void; now?: () => number }
 type AuthStorage = { database: MasDatabase; credentials?: Credentials; users: Map<string, UserCredentials> }
 
 export type AuthIdentity = { kind: 'trusted' } | { kind: 'account'; userId: string; username: string }
@@ -29,9 +29,13 @@ const GLOBAL_ATTEMPTS = 80
 const dummySalt = randomBytes(16)
 const dummyVerifier = randomBytes(32)
 
+const desktopAutoLogin = Schema.boolean().default(true).description('启用控制台认证后，关闭此项会要求在桌面窗口登录。')
+Object.assign(desktopAutoLogin.meta, { title: 'Desktop 自动登录' })
+
 export const authConfig = Schema.object({
   username: Schema.string().max(128).required().description('用户名'),
   password: Schema.string().role('secret').description('修改时留空会保留当前密码。'),
+  desktopAutoLogin,
 }).description('登录凭据')
 
 function digest(value: string) {
@@ -91,6 +95,7 @@ export class WebAuth {
   private enabled = false
   private generation = 0
   private readonly tokenDigest?: Buffer
+  private readonly desktopTokenDigest?: Buffer
   private readonly sessions = new Map<string, Session>()
   private readonly accountRevisions = new Map<string, number>()
   private readonly attempts = new Map<string, Attempt>()
@@ -107,10 +112,11 @@ export class WebAuth {
   constructor(privateStore: Store, options: AuthOptions = {}, storage?: AuthStorage) {
     this.store = privateStore
     this.secure = !!options.secure
-    this.requireCredentials = !!options.requireCredentials
+    this.requireCredentials = !!(options.requireCredentials || options.desktopToken)
     this.changed = options.changed ?? (() => {})
     this.now = options.now ?? Date.now
     this.tokenDigest = options.token ? digest(options.token) : undefined
+    this.desktopTokenDigest = options.desktopToken ? digest(options.desktopToken) : undefined
     this.storage = storage
     const saved = storage ? storage.credentials : this.store.get<Credentials>('auth', primaryAccountId)
     if (validCredentials(saved)) this.credentials = saved
@@ -127,19 +133,24 @@ export class WebAuth {
     return { username: this.credentials?.username ?? '', configured: !!this.credentials }
   }
 
+  desktopAutoLogin() { return this.credentials?.desktopAutoLogin !== false }
+  hasApiToken() { return !!this.tokenDigest }
+
   assertConfigured() {
     if (!this.credentials) throw new Error('启用控制台认证前，请先保存用户名和密码')
   }
 
   async prepareCredentials(input: unknown): Promise<Credentials> {
-    const { username: draftName, password } = strings(input)
-    const username = checkedUsername(draftName)
-    if (this.userByName(username)) throw new Error('此用户名已存在')
+    const { username: draftName, password, desktopAutoLogin } = strings(input)
     const previous = this.credentials
+    const username = checkedUsername(draftName ?? previous?.username)
+    if (this.userByName(username)) throw new Error('此用户名已存在')
+    if (desktopAutoLogin !== undefined && typeof desktopAutoLogin !== 'boolean') throw new Error('请选择是否允许 Desktop 自动登录')
+    const autoLogin = desktopAutoLogin ?? this.desktopAutoLogin()
     const changePassword = password !== undefined && password !== ''
-    if (!changePassword && previous?.username === username) return previous
+    if (!changePassword && previous?.username === username && autoLogin === this.desktopAutoLogin()) return previous
     const { salt, verifier } = !previous || changePassword ? await passwordCredentials(password) : previous
-    return { id: primaryAccountId, username, scheme: 'scrypt-v1', salt, verifier }
+    return { id: primaryAccountId, username, scheme: 'scrypt-v1', salt, verifier, desktopAutoLogin: autoLogin }
   }
 
   writePreparedCredentials(credentials: Credentials) {
@@ -156,14 +167,18 @@ export class WebAuth {
     this.credentials = database ? await database.transaction(async tx => {
       const current = await tx.get<Credentials>('auth', primaryAccountId)
       if ((validCredentials(current) ? current?.verifier : undefined) !== previous?.verifier ||
-          (validCredentials(current) ? current?.username : undefined) !== previous?.username) {
+          (validCredentials(current) ? current?.username : undefined) !== previous?.username ||
+          (validCredentials(current) ? current?.desktopAutoLogin : undefined) !== previous?.desktopAutoLogin) {
         throw new Error('管理员凭据已发生变化，请重新保存')
       }
       if ((await tx.list<UserCredentials>(userCollection, { where: { username: credentials.username } }))
         .some(user => user.id !== primaryAccountId)) throw new Error('此用户名已存在')
       return tx.put('auth', credentials)
     }) : this.writePreparedCredentials(credentials)
-    if (this.enabled) this.invalidate()
+    if (this.enabled) {
+      if (credentials.username !== previous?.username || credentials.verifier !== previous.verifier) this.invalidate()
+      else this.changed()
+    }
     return this.configuration()
   }
 
@@ -281,7 +296,10 @@ export class WebAuth {
 
   private bearer(request: RequestAuth) {
     const bearer = request.headers.authorization?.match(/^Bearer (.+)$/iu)?.[1]
-    return !!bearer && this.validToken(bearer)
+    if (!bearer) return false
+    const allowed = !this.enabled || this.desktopAutoLogin()
+    if (request.headers['x-mas-desktop'] === '1' && !allowed) return false
+    return this.validToken(bearer) || (allowed && !!this.desktopTokenDigest && timingSafeEqual(digest(bearer), this.desktopTokenDigest))
   }
 
   private validToken(candidate: string) {
