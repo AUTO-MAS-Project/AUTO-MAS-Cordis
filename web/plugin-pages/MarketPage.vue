@@ -10,7 +10,7 @@ import { act, errorMessage, query, type Page } from '../api'
 
 type Kind = 'download' | 'install' | 'update' | 'uninstall' | 'rollback' | 'remove-download'
 type Item = {
-  name: string; version: string; description: string; publisher: string; updated: string; keywords?: string[]
+  name: string; version: string; recommended?: string | null; description: string; publisher: string; updated: string; keywords?: string[]
   links?: Record<string, string>; downloads?: number; category?: string; categoryId?: string; status?: string; statusId?: string
 }
 type Installed = {
@@ -29,7 +29,7 @@ type State = {
   categories: { id: string; label: string }[]
 }
 type Card = Item & { installed?: Installed; downloaded: string[]; operation?: Operation; updatable: boolean }
-type Versions = { latest?: string; tags: Record<string, string>; versions: { version: string; deprecated?: boolean }[] }
+type Versions = { latest?: string; recommended?: string | null; tags: Record<string, string>; versions: { version: string; deprecated?: boolean }[] }
 
 const props = defineProps<{ page: Page; refresh: number }>()
 const emit = defineEmits<{ changed: []; navigate: [href: string] }>()
@@ -47,10 +47,12 @@ const items = shallowRef<Item[]>([])
 const state = shallowRef<State>()
 const searching = ref(false)
 const searchError = ref('')
+const searchEndpoint = ref('')
 const stateError = ref('')
 const showAdvanced = ref(false)
 const showHistory = ref(false)
 let searchRequest: AbortController | undefined
+let versionRequest: AbortController | undefined
 let poll: ReturnType<typeof setTimeout> | undefined
 
 function compare(left: string, right: string) {
@@ -96,11 +98,12 @@ const cards = computed<Card[]>(() => {
   const decorate = (item: Item): Card => {
     const installed = current?.installed.find(plugin => plugin.name === item.name)
     const active = installed?.pendingVersion ?? installed?.version
+    const target = item.recommended === undefined ? item.version : item.recommended
     return {
       ...item, installed,
       downloaded: current?.downloads.filter(entry => entry.name === item.name).map(entry => entry.version) ?? [],
       operation: running.value.find(operation => operation.name === item.name),
-      updatable: !!installed && !!active && /^\d/.test(item.version) && compare(item.version, active) > 0,
+      updatable: !!installed && !!active && !!target && /^\d/.test(target) && compare(target, active) > 0,
     }
   }
   for (const item of items.value) byName.set(item.name, decorate(item))
@@ -169,9 +172,10 @@ async function loadItems() {
   searchRequest = request
   searching.value = true
   try {
-    const result = await query('market.search', { search: applied.value }, request.signal) as { items: Item[] }
+    const result = await query('market.search', { search: applied.value }, request.signal) as { items: Item[]; endpoint?: string }
     if (request.signal.aborted) return
     items.value = result.items
+    searchEndpoint.value = result.endpoint ?? ''
     searchError.value = ''
   } catch (cause) {
     if (!request.signal.aborted) searchError.value = errorMessage(cause)
@@ -192,6 +196,7 @@ watch(() => props.refresh, loadState, { immediate: true })
 onScopeDispose(() => {
   searchRequest?.abort()
   clearTimeout(poll)
+  versionRequest?.abort()
 })
 
 // Confirmation and progress share one dialog so the user sees the outcome of what they approved.
@@ -212,25 +217,33 @@ const tracked = computed(() => {
 const needsVersion = computed(() => !!pending.value && ['install', 'update', 'download'].includes(pending.value.kind))
 
 async function loadVersions(name: string) {
+  versionRequest?.abort()
+  const request = new AbortController()
+  versionRequest = request
   versions.value = undefined
+  const card = pending.value?.card
+  versionChoice.value = card?.downloaded.includes(card.version) && !items.value.some(item => item.name === name) ? card.version : ''
   versionsError.value = ''
   versionsLoading.value = true
   try {
-    const result = await query('market.versions', { name }) as Versions
-    if (pending.value?.card.name !== name) return
+    const result = await query('market.versions', { name }, request.signal) as Versions
+    if (request.signal.aborted) return
     versions.value = result
-    if (!versionChoice.value || !result.versions.some(item => item.version === versionChoice.value)) versionChoice.value = result.latest ?? ''
+    const suggested = result.recommended === undefined ? result.latest : result.recommended
+    if (!versionChoice.value) versionChoice.value = suggested ?? ''
   } catch (cause) {
+    if (request.signal.aborted) return
     versionsError.value = errorMessage(cause)
+    if (!versionChoice.value) versionChoice.value = pending.value?.card.version ?? ''
   } finally {
-    versionsLoading.value = false
+    if (versionRequest === request) versionsLoading.value = false
   }
 }
 
-function open(kind: Kind, card: Card, version?: string) {
+function open(kind: Kind, card: Card) {
   pending.value = { kind, card }
   manual.value = false
-  versionChoice.value = version ?? (kind === 'install' || kind === 'download' || kind === 'update' ? card.version : '')
+  versionChoice.value = ''
   dialog.value = true
   if (needsVersion.value) void loadVersions(card.name)
 }
@@ -305,6 +318,7 @@ const warning = computed(() => {
 const manualBuiltin = (name: string) => name.startsWith('@auto-mas/')
 
 function closeDialog() {
+  versionRequest?.abort()
   dialog.value = false
   if (!submitting.value) pending.value = undefined
 }
@@ -323,7 +337,7 @@ function closeDialog() {
 
     <div v-if="state" class="market-sources" aria-label="插件源">
       <span title="插件的下载源">下载源 <b>{{ host(state.settings.registry) || '不可用' }}</b> · {{ state.settings.registrySource }}</span>
-      <span title="用于搜索插件市场的网址">搜索 <b>{{ host(state.settings.searchEndpoint) || '不可用' }}</b></span>
+      <span title="用于搜索插件市场的网址">搜索 <b>{{ host(searchEndpoint || state.settings.searchEndpoint) || '不可用' }}</b></span>
       <span v-if="state.settings.proxy">搜索代理已启用</span>
       <a href="/plugins?plugin=market" @click.prevent="emit('navigate', '/plugins?plugin=market')"><ElIcon><Setting /></ElIcon>市场设置</a>
     </div>
@@ -409,8 +423,8 @@ function closeDialog() {
                 <el-button v-else size="small" :icon="Delete" :disabled="!!card.operation" @click="open('remove-download', card)">删除下载</el-button>
               </template>
               <template v-else>
-                <el-button v-if="card.updatable" type="primary" size="small" :icon="Upload" :disabled="!!card.operation" @click="open('update', card, card.version)">
-                  更新到 v{{ card.version }}
+                <el-button v-if="card.updatable" type="primary" size="small" :icon="Upload" :disabled="!!card.operation" @click="open('update', card)">
+                  更新到 v{{ card.recommended ?? card.version }}
                 </el-button>
                 <el-button v-else size="small" :icon="Upload" :disabled="!!card.operation" @click="open('update', card)">切换版本</el-button>
                 <el-button v-if="card.installed.pendingVersion" size="small" :icon="RefreshLeft" :disabled="!!card.operation" @click="open('rollback', card)">撤销更新</el-button>
